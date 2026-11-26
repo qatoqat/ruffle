@@ -378,19 +378,40 @@ fn get_or_create_value<'gc>(
     serialize_value(activation, val, amf_version, object_table)
 }
 
+/// Objects already deserialized, for resolving references back to them.
+#[derive(Default)]
+pub struct References<'gc> {
+    /// AMF3 objects by id.
+    objects: BTreeMap<ObjectId, Object<'gc>>,
+    /// AMF0 objects and arrays in wire order; an AMF0 reference is an index into this.
+    amf0: Vec<Value<'gc>>,
+}
+
+impl<'gc> References<'gc> {
+    fn insert(&mut self, id: ObjectId, object: Object<'gc>) {
+        if id == ObjectId::INVALID {
+            // AMF0 reference indices are unsigned 16-bit integers.
+            if self.amf0.len() <= usize::from(u16::MAX) {
+                self.amf0.push(object.into());
+            }
+        } else {
+            self.objects.insert(id, object);
+        }
+    }
+}
+
 /// Deserialize a AmfValue to a Value
 pub fn deserialize_value<'gc>(
     activation: &mut Activation<'_, 'gc>,
     val: &AmfValue,
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let mut x = BTreeMap::new();
-    deserialize_value_impl(activation, val, &mut x)
+    deserialize_value_impl(activation, val, &mut References::default())
 }
 
 pub fn deserialize_value_impl<'gc>(
     activation: &mut Activation<'_, 'gc>,
     val: &AmfValue,
-    object_map: &mut BTreeMap<ObjectId, Object<'gc>>,
+    object_map: &mut References<'gc>,
 ) -> Result<Value<'gc>, Error<'gc>> {
     Ok(match val {
         AmfValue::Null => Value::Null,
@@ -583,17 +604,18 @@ pub fn deserialize_value_impl<'gc>(
             tracing::error!("Deserialization not yet implemented for Custom: {:?}", val);
             Value::Undefined
         }
-        AmfValue::Reference(_) => {
-            tracing::error!(
-                "Deserialization not yet implemented for Reference: {:?}",
-                val
-            );
-            Value::Undefined
+        AmfValue::Reference(reference) => {
+            let value = object_map.amf0.get(usize::from(reference.index())).copied();
+            value.unwrap_or_else(|| {
+                // Invalid references in malformed data resolve to undefined.
+                tracing::warn!("AMF0 reference {reference:?} to an object we've not seen yet");
+                Value::Undefined
+            })
         }
         AmfValue::AMF3(val) => deserialize_value_impl(activation, val, object_map)?,
         AmfValue::Unsupported => Value::Undefined,
         AmfValue::Amf3ObjectReference(r) => {
-            if let Some(o) = object_map.get(r) {
+            if let Some(o) = object_map.objects.get(r) {
                 (*o).into()
             } else {
                 tracing::error!(
