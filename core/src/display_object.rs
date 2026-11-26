@@ -112,6 +112,10 @@ pub struct BitmapCache {
 
     /// Whether we warned that this bitmap was too large to be cached
     warned_for_oversize: bool,
+
+    /// Sub-pixel offset of the bitmap's top-left from the object's origin, in twips, and the
+    /// scale/skew it was taken at; kept while only the contents change (see `stable_bounds`).
+    phase: Option<((i32, i32), [f32; 4])>,
 }
 
 impl BitmapCache {
@@ -121,6 +125,32 @@ impl BitmapCache {
         // Setting the old transform to something invalid is a cheap way of making it invalid,
         // without reserving an extra field for.
         self.matrix_a = f32::NAN;
+    }
+
+    /// The bitmap is anchored at its bounds' top-left and drawn pixel-snapped, which puts the
+    /// contents at that corner's sub-pixel phase. When an animated child moves the corner (a
+    /// flame's tip), every static part of the bitmap shifted with it and visibly shook. This
+    /// widens `bounds` up and left to the phase of the first render until the object is scaled,
+    /// skewed or rotated, so the first frame matches Flash and later frames hold still.
+    fn stable_bounds(&mut self, bounds: Rectangle<Twips>, matrix: &Matrix) -> Rectangle<Twips> {
+        if !bounds.is_valid() {
+            return bounds;
+        }
+        let pixel = Twips::TWIPS_PER_PIXEL;
+        let current = (
+            (bounds.x_min - matrix.tx).get().rem_euclid(pixel),
+            (bounds.y_min - matrix.ty).get().rem_euclid(pixel),
+        );
+        let shape = [matrix.a, matrix.b, matrix.c, matrix.d];
+        let (x, y) = match self.phase {
+            Some((phase, kept)) if kept == shape => phase,
+            _ => self.phase.insert((current, shape)).0,
+        };
+        Rectangle {
+            x_min: bounds.x_min - Twips::new((current.0 - x).rem_euclid(pixel)),
+            y_min: bounds.y_min - Twips::new((current.1 - y).rem_euclid(pixel)),
+            ..bounds
+        }
     }
 
     fn is_dirty(&self, other: &Matrix, source_width: u32, source_height: u32) -> bool {
@@ -1001,6 +1031,7 @@ pub fn render_base<'gc>(
         filters.retain(|f| !f.impotent());
 
         if let Some(cache) = &mut *this.base().bitmap_cache_mut() {
+            let bounds = cache.stable_bounds(bounds, &base_transform.matrix);
             let width = bounds.width().to_pixels().ceil().max(0.0);
             let height = bounds.height().to_pixels().ceil().max(0.0);
             if width <= u16::MAX as f64 && height <= u16::MAX as f64 {
