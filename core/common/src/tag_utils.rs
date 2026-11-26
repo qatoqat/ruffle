@@ -1,6 +1,6 @@
 use crate::sandbox::SandboxType;
 
-use gc_arena::{Collect, Gc, GcWeak, Mutation};
+use gc_arena::{Collect, Finalization, Gc, GcWeak, Mutation};
 use std::fmt::{Debug, Formatter};
 use std::hash::{Hash, Hasher};
 use std::ops::Deref;
@@ -30,6 +30,11 @@ impl<'gc> SwfMovie<'gc> {
 
     pub fn ptr_eq(this: &Self, other: &Self) -> bool {
         std::ptr::eq(this.as_ptr(), other.as_ptr())
+    }
+
+    /// Whether marking found no strong path to this movie (see `Gc::is_dead`).
+    pub fn is_dead(self, fc: &Finalization<'gc>) -> bool {
+        Gc::is_dead(fc, self.0)
     }
 }
 

@@ -62,6 +62,7 @@ use crate::vminterface::Instantiator;
 use async_channel::Sender;
 use enumset::EnumSet;
 use fnv::FnvHashSet;
+use gc_arena::arena::CollectionPhase;
 use gc_arena::lock::GcRefLock;
 use gc_arena::{Collect, DynamicRootSet, Mutation, Rootable};
 use ruffle_common::duration::FloatDuration;
@@ -2407,10 +2408,39 @@ impl Player {
         });
         self.update_mouse_state(EnumSet::empty(), false, &mut false);
 
-        // GC
-        self.gc_arena.borrow_mut().collect_debt();
+        Self::collect(&mut self.gc_arena.borrow_mut());
 
         rval
+    }
+
+    /// Pays the arena's GC debt, stopping once marking has finished to settle the movie
+    /// libraries (see `Library::keep_live_movies`) before anything is swept.
+    fn collect(arena: &mut GcArena) {
+        if arena.collection_phase() == CollectionPhase::Sweeping {
+            return arena.cycle_debt();
+        }
+        let Some(mut marked) = arena.mark_debt() else {
+            return;
+        };
+        loop {
+            let changed = marked.finalize(|fc, root| {
+                let data = root.data;
+                // New boxes start out unmarked, so they always need another round.
+                let boxed = data.borrow().library.has_fresh_movies();
+                if boxed {
+                    data.borrow_mut(fc).library.box_fresh_movies(fc);
+                }
+                if data.borrow().library.keep_live_movies(fc) || boxed {
+                    return true;
+                }
+                data.borrow_mut(fc).library.drop_dead_movies(fc);
+                false
+            });
+            marked = arena.finish_marking().expect("marking can always finish");
+            if !changed {
+                return marked.start_sweeping();
+            }
+        }
     }
 
     pub fn flush_shared_objects(&mut self) {

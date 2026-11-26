@@ -6,7 +6,7 @@ use crate::display_object::{Bitmap, DisplayObject, Graphic, MorphShape, Text};
 use crate::font::{Font, FontDescriptor, FontLike, FontQuery, FontType};
 use crate::string::AvmString;
 use crate::tag_utils::{SwfMovie, SwfSlice};
-use gc_arena::{Collect, Mutation};
+use gc_arena::{Collect, Finalization, Gc, Mutation, collect::Trace};
 use ruffle_render::backend::RenderBackend;
 use ruffle_render::bitmap::BitmapHandle;
 use ruffle_wstr::{WStr, WString};
@@ -15,6 +15,7 @@ use swf::CharacterId;
 use crate::backend::ui::{FontDefinition, UiBackend};
 use crate::font::DefaultFont;
 use fnv::{FnvHashMap, FnvHashSet};
+use std::cell::UnsafeCell;
 use std::collections::HashMap;
 
 #[derive(Clone, Collect)]
@@ -367,9 +368,46 @@ impl ruffle_render::bitmap::BitmapSource for MovieLibrarySource<'_, '_> {
     }
 }
 
-#[derive(Collect)]
-#[collect(no_drop)]
-struct MovieLibraries<'gc>(HashMap<SwfMovie<'gc>, MovieLibrary<'gc>>);
+/// A movie's library, reachable only through `MovieLibraries`.
+struct LibraryBox<'gc>(UnsafeCell<MovieLibrary<'gc>>);
+
+// SAFETY: tracing only happens between mutations, when no reference handed out by
+// `MovieLibraries` is alive.
+unsafe impl<'gc> Collect<'gc> for LibraryBox<'gc> {
+    fn trace<C: Trace<'gc>>(&self, cc: &mut C) {
+        cc.trace(unsafe { &*self.0.get() });
+    }
+}
+
+enum Slot<'gc> {
+    /// Created since the last collection; holds its movie like any other pointer would.
+    Fresh(Box<MovieLibrary<'gc>>),
+    /// Traced weakly, and kept by [`MovieLibraries::keep_live`] while its movie is reachable.
+    Boxed(Gc<'gc, LibraryBox<'gc>>),
+}
+
+/// Each movie's library, kept for as long as something other than the library itself holds
+/// the movie. The characters in a library point back at their movie, so tracing libraries
+/// as usual would keep every movie ever loaded alive; instead they are traced weakly and
+/// settled once marking has finished, like an ephemeron table (see `Player::collect`).
+struct MovieLibraries<'gc>(HashMap<SwfMovie<'gc>, Slot<'gc>>);
+
+unsafe impl<'gc> Collect<'gc> for MovieLibraries<'gc> {
+    fn trace<C: Trace<'gc>>(&self, cc: &mut C) {
+        for (movie, slot) in &self.0 {
+            match slot {
+                Slot::Fresh(library) => {
+                    cc.trace(movie);
+                    cc.trace(&**library);
+                }
+                Slot::Boxed(library) => {
+                    cc.trace(&movie.downgrade());
+                    cc.trace(&Gc::downgrade(*library));
+                }
+            }
+        }
+    }
+}
 
 impl<'gc> MovieLibraries<'gc> {
     fn new() -> Self {
@@ -377,17 +415,64 @@ impl<'gc> MovieLibraries<'gc> {
     }
 
     fn get(&self, key: SwfMovie<'gc>) -> Option<&MovieLibrary<'gc>> {
-        self.0.get(&key)
+        self.0.get(&key).map(|slot| match slot {
+            Slot::Fresh(library) => &**library,
+            // SAFETY: the box never leaves this map, and `&self` excludes `get_or_insert_mut`.
+            Slot::Boxed(library) => unsafe { &*library.0.get() },
+        })
     }
 
     fn get_or_insert_mut(&mut self, movie: SwfMovie<'gc>) -> &mut MovieLibrary<'gc> {
-        self.0
+        let slot = self
+            .0
             .entry(movie)
-            .or_insert_with(|| MovieLibrary::new(movie))
+            .or_insert_with(|| Slot::Fresh(Box::new(MovieLibrary::new(movie))));
+        match slot {
+            Slot::Fresh(library) => library,
+            // SAFETY: as in `get`, with `&mut self` making this the only reference. Boxes are
+            // marked only while the map is settled, all at once after marking, so a mutator
+            // only sees a marked box while sweeping, when every object it can reach is live.
+            Slot::Boxed(library) => unsafe { &mut *library.0.get() },
+        }
     }
 
     fn known_movies(&self) -> impl Iterator<Item = SwfMovie<'gc>> {
         self.0.keys().copied()
+    }
+
+    fn has_fresh(&self) -> bool {
+        self.0.values().any(|slot| matches!(slot, Slot::Fresh(_)))
+    }
+
+    fn box_fresh(&mut self, mc: &Mutation<'gc>) {
+        let fresh: Vec<_> = (self.0.iter())
+            .filter_map(|(movie, slot)| matches!(slot, Slot::Fresh(_)).then_some(*movie))
+            .collect();
+        for movie in fresh {
+            if let Some(Slot::Fresh(library)) = self.0.remove(&movie) {
+                let library = Gc::new(mc, LibraryBox(UnsafeCell::new(*library)));
+                self.0.insert(movie, Slot::Boxed(library));
+            }
+        }
+    }
+
+    /// Marks the library of each movie that marking reached, returning whether any were.
+    fn keep_live(&self, fc: &Finalization<'gc>) -> bool {
+        let mut kept = false;
+        for (movie, slot) in &self.0 {
+            if let Slot::Boxed(library) = slot
+                && !movie.is_dead(fc)
+                && Gc::is_dead(fc, *library)
+            {
+                Gc::resurrect(fc, *library);
+                kept = true;
+            }
+        }
+        kept
+    }
+
+    fn drop_dead(&mut self, fc: &Finalization<'gc>) {
+        self.0.retain(|movie, _| !movie.is_dead(fc));
     }
 }
 
@@ -448,6 +533,25 @@ impl<'gc> Library<'gc> {
 
     pub fn known_movies(&self) -> impl Iterator<Item = SwfMovie<'gc>> {
         self.movie_libraries.known_movies()
+    }
+
+    /// Settles the movie libraries once marking has finished: returns true if anything was
+    /// marked or moved, after which marking has to finish again before calling this again.
+    pub fn keep_live_movies(&self, fc: &Finalization<'gc>) -> bool {
+        self.movie_libraries.keep_live(fc)
+    }
+
+    pub fn has_fresh_movies(&self) -> bool {
+        self.movie_libraries.has_fresh()
+    }
+
+    pub fn box_fresh_movies(&mut self, mc: &Mutation<'gc>) {
+        self.movie_libraries.box_fresh(mc)
+    }
+
+    /// Forgets the libraries of movies that nothing reaches any more.
+    pub fn drop_dead_movies(&mut self, fc: &Finalization<'gc>) {
+        self.movie_libraries.drop_dead(fc)
     }
 
     /// Returns the default Font implementations behind the built in names (ie `_sans`)
