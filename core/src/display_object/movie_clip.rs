@@ -3809,6 +3809,7 @@ impl<'gc, 'a> MovieClipShared<'gc> {
             .into_iter()
             .map(|g| swf::Glyph {
                 shape_records: g,
+                raw_shape: None,
                 code: 0,
                 advance: 0,
                 bounds: None,
@@ -3843,7 +3844,7 @@ impl<'gc, 'a> MovieClipShared<'gc> {
         context: &mut UpdateContext<'gc>,
         reader: &mut SwfStream<'a>,
     ) -> Result<(), Error> {
-        let font = reader.read_define_font_2(2)?;
+        let font = reader.read_define_font_2_lazy(2)?;
         let font_id = font.id;
         let font_object = Font::from_swf_tag(
             context.gc(),
@@ -3863,7 +3864,7 @@ impl<'gc, 'a> MovieClipShared<'gc> {
         context: &mut UpdateContext<'gc>,
         reader: &mut SwfStream<'a>,
     ) -> Result<(), Error> {
-        let font = reader.read_define_font_2(3)?;
+        let font = reader.read_define_font_2_lazy(3)?;
         let font_id = font.id;
         let font_object = Font::from_swf_tag(
             context.gc(),

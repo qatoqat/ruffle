@@ -540,6 +540,7 @@ pub fn tag_tests() -> Vec<TagTestData> {
                 }),
                 glyphs: vec![
                     Glyph {
+                        raw_shape: None,
                         shape_records: vec![
                             ShapeRecord::StyleChange(Box::new(StyleChangeData {
                                 move_to: Some(Point::from_pixels(205.5, -527.5)),
@@ -558,6 +559,7 @@ pub fn tag_tests() -> Vec<TagTestData> {
                         bounds: Some(Rectangle { x_min: 0.0, x_max: 0.0, y_min: 0.0, y_max: 0.0 })
                     },
                     Glyph {
+                        raw_shape: None,
                         shape_records: vec![
                             ShapeRecord::StyleChange(Box::new(StyleChangeData {
                                 move_to: Some(Point::from_pixels(249.0, -694.0)),

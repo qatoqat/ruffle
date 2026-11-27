@@ -1228,9 +1228,18 @@ pub struct Font4<'a> {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Glyph {
     pub shape_records: Vec<ShapeRecord>,
+    /// The shape as stored in the tag, left unparsed by `Reader::read_define_font_2_lazy`
+    /// (`shape_records` is then empty); see `Glyph::records`.
+    pub raw_shape: Option<RawGlyphShape>,
     pub code: u16,
     pub advance: u16,
     pub bounds: Option<Rectangle<Twips>>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RawGlyphShape {
+    pub(crate) swf_version: u8,
+    pub(crate) data: Box<[u8]>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

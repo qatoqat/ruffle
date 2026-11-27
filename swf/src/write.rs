@@ -1984,7 +1984,7 @@ impl<W: Write> Writer<W> {
 
                     shape_writer.write_u8(0b0001_0000)?;
                     let mut bits = shape_writer.bits();
-                    for shape_record in &glyph.shape_records {
+                    for shape_record in glyph.records().iter() {
                         Self::write_shape_record(shape_record, &mut bits, &mut shape_context)?;
                     }
                     // End shape record.
@@ -2780,6 +2780,7 @@ mod tests {
             language: Language::Unknown,
             layout: None,
             glyphs: vec![Glyph {
+                raw_shape: None,
                 shape_records: vec![
                     ShapeRecord::StraightEdge {
                         delta: PointDelta::new(Twips::ONE_PX, -Twips::ONE_PX),

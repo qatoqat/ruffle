@@ -1011,6 +1011,16 @@ impl<'a> Reader<'a> {
     }
 
     pub fn read_define_font_2(&mut self, version: u8) -> Result<Font<'a>> {
+        self.read_define_font_2_with(version, false)
+    }
+
+    /// Like `read_define_font_2`, but keeps each glyph's shape as raw bytes in
+    /// `Glyph::raw_shape`, a fraction of the size of the parsed records.
+    pub fn read_define_font_2_lazy(&mut self, version: u8) -> Result<Font<'a>> {
+        self.read_define_font_2_with(version, true)
+    }
+
+    fn read_define_font_2_with(&mut self, version: u8, lazy: bool) -> Result<Font<'a>> {
         let id = self.read_character_id()?;
         let flags = FontFlag::from_bits_truncate(self.read_u8()?);
         let language = self.read_language()?;
@@ -1022,6 +1032,7 @@ impl<'a> Reader<'a> {
         let mut glyphs = vec![
             Glyph {
                 shape_records: vec![],
+                raw_shape: None,
                 code: 0,
                 advance: 0,
                 bounds: None,
@@ -1064,18 +1075,17 @@ impl<'a> Reader<'a> {
             // GlyphShapeTable
             for (i, glyph) in glyphs.iter_mut().enumerate() {
                 self.seek_absolute(offsets_ref, offsets[i] as usize);
-
-                let num_bits = self.read_u8()?;
-                let mut shape_context = ShapeContext {
-                    swf_version: self.version,
-                    shape_version: 1,
-                    num_fill_bits: num_bits >> 4,
-                    num_line_bits: num_bits & 0b1111,
-                };
-
-                let mut bits = self.bits();
-                while let Some(record) = Self::read_shape_record(&mut bits, &mut shape_context)? {
-                    glyph.shape_records.push(record);
+                let start = self.input;
+                // Parsed even when lazy, so a broken glyph still fails the tag as before.
+                let records = self.read_glyph_shape()?;
+                if lazy {
+                    let data = start[..start.len() - self.input.len()].into();
+                    glyph.raw_shape = Some(RawGlyphShape {
+                        swf_version: self.version,
+                        data,
+                    });
+                } else {
+                    glyph.shape_records = records;
                 }
             }
 
@@ -1140,6 +1150,23 @@ impl<'a> Reader<'a> {
             glyphs,
             flags,
         })
+    }
+
+    fn read_glyph_shape(&mut self) -> Result<Vec<ShapeRecord>> {
+        let num_bits = self.read_u8()?;
+        let mut shape_context = ShapeContext {
+            swf_version: self.version,
+            shape_version: 1,
+            num_fill_bits: num_bits >> 4,
+            num_line_bits: num_bits & 0b1111,
+        };
+
+        let mut bits = self.bits();
+        let mut records = vec![];
+        while let Some(record) = Self::read_shape_record(&mut bits, &mut shape_context)? {
+            records.push(record);
+        }
+        Ok(records)
     }
 
     pub fn read_define_font_4(&mut self) -> Result<Font4<'a>> {
@@ -2611,6 +2638,27 @@ pub fn read_compression_type<R: Read>(mut input: R) -> Result<Compression> {
     Ok(compression)
 }
 
+impl Glyph {
+    /// The shape records, parsed from `raw_shape` when the reader left them unparsed.
+    pub fn records(&self) -> std::borrow::Cow<'_, [ShapeRecord]> {
+        match &self.raw_shape {
+            // The reader already parsed these bytes once, so this cannot fail.
+            Some(raw) => Reader::new(&raw.data, raw.swf_version)
+                .read_glyph_shape()
+                .unwrap_or_default()
+                .into(),
+            None => self.shape_records.as_slice().into(),
+        }
+    }
+
+    pub fn into_records(self) -> Vec<ShapeRecord> {
+        match self.raw_shape {
+            Some(_) => self.records().into_owned(),
+            None => self.shape_records,
+        }
+    }
+}
+
 #[cfg(test)]
 #[expect(clippy::unusual_byte_groupings)]
 pub mod tests {
@@ -3085,6 +3133,24 @@ pub mod tests {
                 parsed_tag, expected_tag,
                 "Incorrectly parsed tag.\nRead:\n{parsed_tag:#?}\n\nExpected:\n{expected_tag:#?}",
             );
+        }
+    }
+
+    #[test]
+    fn read_define_font_2_lazy() {
+        for (swf_version, expected_tag, tag_bytes) in test_data::tag_tests() {
+            let Tag::DefineFont2(expected) = expected_tag else {
+                continue;
+            };
+            let mut reader = Reader::new(&tag_bytes[..], swf_version);
+            let (_, length) = reader.read_tag_code_and_length().unwrap();
+            let mut reader = Reader::new(&reader.as_slice()[..length], swf_version);
+            let font = reader.read_define_font_2_lazy(expected.version).unwrap();
+            assert_eq!(font.glyphs.len(), expected.glyphs.len());
+            for (glyph, expected) in font.glyphs.iter().zip(&expected.glyphs) {
+                assert!(glyph.shape_records.is_empty());
+                assert_eq!(glyph.records(), expected.shape_records);
+            }
         }
     }
 
