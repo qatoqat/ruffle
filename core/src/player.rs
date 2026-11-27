@@ -6,8 +6,11 @@ use crate::avm1::Object;
 use crate::avm1::Value;
 use crate::avm1::{Activation, ActivationIdentifier};
 use crate::avm2::object::EventObject as Avm2EventObject;
+use crate::avm2::bytearray::ByteArrayStorage;
+use crate::avm2::object::ByteArrayObject;
 use crate::avm2::{
     Activation as Avm2Activation, Avm2, CallStack, OptimizerSettings, SharedObjectObject,
+    FunctionArgs, Value as Avm2Value,
 };
 use crate::backend::navigator::ErrorResponse;
 use crate::backend::navigator::FetchReason;
@@ -2527,6 +2530,47 @@ impl Player {
                 tracing::warn!("Calling unknown internal interface: {}", name);
                 ExternalValue::Null
             }
+        })
+    }
+
+    /// Loads a SWF with `flash.display.Loader.loadBytes` and adds the loader on top of the stage,
+    /// as the root movie would: a frontend's own UI, drawn and scaled with the content. The SWF
+    /// shares the root movie's security domain. Returns false, loading nothing, until an AVM2
+    /// root movie is on the stage.
+    pub fn load_stage_overlay(&mut self, bytes: Vec<u8>) -> bool {
+        self.mutate_with_update_context(|context| {
+            let root = context.stage.root_clip();
+            let Some(stage) = context.stage.object2() else {
+                return false;
+            };
+            let Some(root) = root.filter(|root| root.movie().is_action_script_3()) else {
+                return false;
+            };
+            let Some(library) = context.library.library_for_movie(root.movie()) else {
+                return false;
+            };
+            // As if the root movie's own code called `loadBytes`.
+            let domain = library.avm2_domain();
+            let mut activation = Avm2Activation::from_domain(context, domain);
+            let loader = activation.avm2().classes().loader;
+            let result = loader.construct(&mut activation, &[]).and_then(|loader| {
+                let storage = ByteArrayStorage::from_vec(activation.context, bytes);
+                let data = ByteArrayObject::from_storage(activation.context, storage);
+                loader.call_public_property(
+                    AvmString::new_utf8(activation.gc(), "loadBytes"),
+                    FunctionArgs::from_slice(&[data.into()]),
+                    &mut activation,
+                )?;
+                Avm2Value::from(stage).call_public_property(
+                    AvmString::new_utf8(activation.gc(), "addChild"),
+                    FunctionArgs::from_slice(&[loader]),
+                    &mut activation,
+                )
+            });
+            if let Err(e) = result {
+                tracing::error!("Couldn't load the stage overlay: {e:?}");
+            }
+            true
         })
     }
 
