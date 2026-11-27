@@ -3568,9 +3568,12 @@ impl<'gc, 'a> MovieClipShared<'gc> {
         reader: &mut SwfStream<'a>,
         version: u8,
     ) -> Result<(), Error> {
+        let tag = SwfSlice::from(self.movie()).to_subslice(reader.get_ref());
         let swf_shape = reader.read_define_shape(version)?;
         let id = swf_shape.id;
-        let graphic = Graphic::from_swf_tag(context, swf_shape, self.movie());
+        // A tag outside the movie's data (empty slice) can't be read again later.
+        let tag = (!tag.is_empty()).then_some((tag, version));
+        let graphic = Graphic::from_swf_tag(context, swf_shape, tag, self.movie());
         self.library_mut(context)
             .register_character(id, Character::Graphic(graphic));
         Ok(())

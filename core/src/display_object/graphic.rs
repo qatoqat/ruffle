@@ -7,7 +7,7 @@ use crate::context::{RenderContext, UpdateContext};
 use crate::display_object::{BoundsMode, DisplayObjectBase, HitTestOptions, TDisplayObject};
 use crate::drawing::Drawing;
 use crate::library::MovieLibrarySource;
-use crate::tag_utils::SwfMovie;
+use crate::tag_utils::{SwfMovie, SwfSlice};
 use crate::tessellation_cache::TessellationCache;
 use crate::vminterface::Instantiator;
 use core::fmt;
@@ -46,17 +46,23 @@ pub struct GraphicData<'gc> {
 }
 
 impl<'gc> Graphic<'gc> {
-    /// Construct a `Graphic` from it's associated `Shape` tag.
+    /// Construct a `Graphic` from its DefineShape tag. Given the tag's body and version,
+    /// the parsed shape is dropped and read again from the tag when first needed.
     pub fn from_swf_tag(
         context: &mut UpdateContext<'gc>,
         swf_shape: swf::Shape,
+        tag: Option<(SwfSlice, u8)>,
         movie: SwfMovie<'gc>,
     ) -> Self {
         let shared = GraphicShared {
             id: swf_shape.id,
             shape_bounds: swf_shape.shape_bounds,
             edge_bounds: swf_shape.edge_bounds,
-            shape: swf_shape,
+            shape: match tag {
+                Some(_) => OnceCell::new(),
+                None => OnceCell::from(swf_shape),
+            },
+            tag,
             movie,
             scaled_handle: RefCell::new(TessellationCache::new()),
         };
@@ -79,18 +85,8 @@ impl<'gc> Graphic<'gc> {
             id: 0,
             shape_bounds: Default::default(),
             edge_bounds: Default::default(),
-            shape: swf::Shape {
-                version: 32,
-                id: 0,
-                shape_bounds: Default::default(),
-                edge_bounds: Default::default(),
-                flags: swf::ShapeFlag::empty(),
-                styles: swf::ShapeStyles {
-                    fill_styles: Vec::new(),
-                    line_styles: Vec::new(),
-                },
-                shape: Vec::new(),
-            },
+            shape: OnceCell::from(empty_shape()),
+            tag: None,
             movie: *context.root_swf,
             scaled_handle: RefCell::new(TessellationCache::new()),
         };
@@ -150,7 +146,7 @@ impl<'gc> Graphic<'gc> {
             .library_for_movie(shared.movie)
             .expect("Graphic's movie has a library");
         let new_handle = context.renderer.register_shape_with_scale(
-            (&shared.shape).into(),
+            shared.shape().into(),
             &MovieLibrarySource { library },
             current_scale,
         );
@@ -248,7 +244,7 @@ impl<'gc> TDisplayObject<'gc> for Graphic<'gc> {
 
         if let Some(drawing) = self.0.drawing.get() {
             drawing.borrow().render(context);
-        } else if !self.0.shared.get().shape.shape.is_empty() {
+        } else if !self.0.shared.get().shape().shape.is_empty() {
             let transform = context.transform_stack.transform();
 
             // Calculate the current scale from the transform, to determine if
@@ -283,8 +279,8 @@ impl<'gc> TDisplayObject<'gc> for Graphic<'gc> {
                     return true;
                 }
             } else {
-                let shape = &self.0.shared.get().shape;
-                return ruffle_render::shape_utils::shape_hit_test(shape, point, &local_matrix);
+                let shared = self.0.shared.get();
+                return ruffle_render::shape_utils::shape_hit_test(shared.shape(), point, &local_matrix);
             }
         }
 
@@ -332,8 +328,12 @@ struct GraphicShared<'gc> {
     movie: SwfMovie<'gc>,
     id: CharacterId,
 
+    /// Parsed on first draw or hit test from `tag`: most shapes in a library are never shown.
     #[collect(require_static)]
-    shape: swf::Shape,
+    shape: OnceCell<swf::Shape>,
+
+    #[collect(require_static)]
+    tag: Option<(SwfSlice, u8)>,
 
     #[collect(require_static)]
     shape_bounds: Rectangle<Twips>,
@@ -343,4 +343,31 @@ struct GraphicShared<'gc> {
 
     #[collect(require_static)]
     scaled_handle: RefCell<TessellationCache>,
+}
+
+impl GraphicShared<'_> {
+    fn shape(&self) -> &swf::Shape {
+        self.shape.get_or_init(|| {
+            let (tag, version) = self.tag.as_ref().expect("unparsed shapes keep their tag");
+            // Parsed once already when the shape was defined.
+            tag.read_from(0)
+                .read_define_shape(*version)
+                .unwrap_or_else(|_| empty_shape())
+        })
+    }
+}
+
+fn empty_shape() -> swf::Shape {
+    swf::Shape {
+        version: 32,
+        id: 0,
+        shape_bounds: Default::default(),
+        edge_bounds: Default::default(),
+        flags: swf::ShapeFlag::empty(),
+        styles: swf::ShapeStyles {
+            fill_styles: Vec::new(),
+            line_styles: Vec::new(),
+        },
+        shape: Vec::new(),
+    }
 }
