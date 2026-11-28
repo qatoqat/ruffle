@@ -227,6 +227,7 @@ pub trait TDisplayObjectContainer<'gc>:
             // manager's `stop_sounds_on_parent_and_children` method.
             // (See https://github.com/ruffle-rs/ruffle/issues/21500)
             removed_child.avm1_unload(context);
+            detach_removed_movie(removed_child, self.into(), context);
         }
 
         let this: DisplayObject<'_> = self.into();
@@ -389,6 +390,7 @@ pub trait TDisplayObjectContainer<'gc>:
             crate::display_object::release_bitmap_caches(child);
             if !this.raw_container().is_action_script_3() {
                 child.avm1_unload(context);
+                detach_removed_movie(child, this.into(), context);
             } else if child.object2().is_some() {
                 //TODO: This is an awful, *awful* hack to deal with the fact
                 //that unloaded AVM1 clips see their parents, while AVM2 clips
@@ -633,6 +635,32 @@ pub struct ChildContainer<'gc> {
 
     /// Specifies whether children are present in the tab ordering.
     tab_children: bool,
+}
+
+/// Gives each clip in a removed AVM1 subtree that holds a loaded movie an empty movie instead,
+/// keeping its script object, variables and display properties. AS2 classes defined in a
+/// loaded SWF (`#initclip`) keep that clip in their scope, and they live in `_global` for good:
+/// Club Penguin's room classes held every room ever visited, with its display tree and library.
+fn detach_removed_movie<'gc>(
+    child: DisplayObject<'gc>,
+    parent: DisplayObject<'gc>,
+    context: &mut UpdateContext<'gc>,
+) {
+    let Some(clip) = child.as_movie_clip() else {
+        return;
+    };
+    let movie = clip.movie();
+    if movie == parent.movie() || clip.loader_info().is_some() {
+        let children: Vec<_> = clip.iter_render_list().collect();
+        for grandchild in children {
+            detach_removed_movie(grandchild, child, context);
+        }
+        return;
+    }
+    let mut empty = crate::tag_utils::SwfMovieData::empty(movie.version(), None);
+    empty.set_url(movie.url().to_string());
+    let empty = crate::tag_utils::SwfMovie::new(context.gc(), empty);
+    clip.release_movie(context, empty);
 }
 
 impl<'gc> ChildContainer<'gc> {

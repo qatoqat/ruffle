@@ -410,6 +410,21 @@ impl<'gc> MovieClip<'gc> {
         write.audio_stream.take();
     }
 
+    /// Points a removed clip at `movie` (an empty one) and drops its children and sound, so
+    /// that a script still holding the clip no longer keeps its old movie and library alive.
+    /// Unlike `replace_with_movie`, its name, transform and other state are kept.
+    pub fn release_movie(self, context: &mut UpdateContext<'gc>, movie: SwfMovie<'gc>) {
+        let write = Gc::write(context.gc(), self.0);
+        unlock!(write, MovieClipData, cell).borrow_mut().container = ChildContainer::new(&movie);
+        unlock!(write, MovieClipData, shared).set(Gc::new(
+            context.gc(),
+            MovieClipShared::for_full_movie(movie, None, None),
+        ));
+        write.tag_stream_pos.set(0);
+        write.current_frame.set(0);
+        write.audio_stream.take();
+    }
+
     pub fn set_initialized(self) {
         self.0.set_initialized(true);
     }
