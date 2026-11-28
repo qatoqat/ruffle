@@ -32,11 +32,15 @@ pub fn button_generation() -> u64 {
     BUTTON_GENERATION.load(Ordering::Relaxed)
 }
 
-fn touched(key: &WStr) {
+/// `key` was set or removed; `existed` whether it was there before. An object getting its
+/// first `__proto__` is a new object, which no clip inherits from yet: that doesn't count, or
+/// every object created anywhere would throw away every clip's cached answer.
+fn touched(key: &WStr, existed: impl FnOnce() -> bool) {
     if (7..=16).contains(&key.len())
         && BUTTON_PROPERTIES
             .iter()
             .any(|name| key.eq_ignore_case(WStr::from_units(*name)))
+        && (!key.eq_ignore_case(WStr::from_units(b"__proto__")) || existed())
     {
         BUTTON_GENERATION.fetch_add(1, Ordering::Relaxed);
     }
@@ -68,7 +72,7 @@ impl<'gc, V> PropertyMap<'gc, V> {
     }
 
     pub fn entry<'a>(&'a mut self, key: AvmString<'gc>, case_sensitive: bool) -> Entry<'gc, 'a, V> {
-        touched(&key);
+        touched(&key, || self.contains_key(key, case_sensitive));
         if case_sensitive {
             match self.0.get_index_of(&CaseSensitive(key.as_ref())) {
                 Some(index) => Entry::Occupied(OccupiedEntry {
@@ -105,7 +109,7 @@ impl<'gc, V> PropertyMap<'gc, V> {
 
     /// Gets a mutable reference to the value for the specified property.
     pub fn get_mut<T: AsRef<WStr>>(&mut self, key: T, case_sensitive: bool) -> Option<&mut V> {
-        touched(key.as_ref());
+        touched(key.as_ref(), || true);
         if case_sensitive {
             self.0.get_mut(&CaseSensitive(key.as_ref()))
         } else {
@@ -139,7 +143,7 @@ impl<'gc, V> PropertyMap<'gc, V> {
     }
 
     pub fn remove<T: AsRef<WStr>>(&mut self, key: T, case_sensitive: bool) -> Option<V> {
-        touched(key.as_ref());
+        touched(key.as_ref(), || true);
         // Note that we must use shift_remove to maintain order in case this object is enumerated.
         if case_sensitive {
             self.0.shift_remove(&CaseSensitive(key.as_ref()))
