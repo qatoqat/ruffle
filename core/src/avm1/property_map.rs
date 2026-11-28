@@ -288,6 +288,10 @@ impl Hash for Prehashed<'_> {
 
 impl<'gc> Equivalent<PropertyName<'gc>> for Prehashed<'_> {
     fn equivalent(&self, key: &PropertyName<'gc>) -> bool {
+        // Interned names are often the very same string: no need to compare them.
+        if std::ptr::eq(key.0.as_wstr(), self.name) {
+            return true;
+        }
         if self.case_sensitive {
             key.0.as_wstr() == self.name
         } else {

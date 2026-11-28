@@ -770,20 +770,30 @@ impl<'gc> Object<'gc> {
 
     /// Checks if the object has a given named property.
     pub fn has_property(self, activation: &mut Activation<'_, 'gc>, name: AvmString<'gc>) -> bool {
+        self.has_property_hashed(activation, name, name_hash(&name))
+    }
+
+    /// Like `has_property`, with the name's hash already worked out (once for the chain).
+    fn has_property_hashed(
+        self,
+        activation: &mut Activation<'_, 'gc>,
+        name: AvmString<'gc>,
+        hash: NameHash,
+    ) -> bool {
         let dobj = match self.native_no_super() {
             // `super` forwards property membership tests to its underlying object.
             NativeObject::Super(zuper) => {
-                return zuper.this().has_property(activation, name);
+                return zuper.this().has_property_hashed(activation, name, hash);
             }
             native => native.as_display_object(),
         };
 
         // Normal property checks
         if dobj.is_none_or(|o| !o.avm1_removed()) {
-            if self.has_own_property(activation, name) {
+            if self.has_own_property_hashed(activation, name, hash) {
                 return true;
             } else if let Value::Object(proto) = self.proto(activation)
-                && proto.has_property(activation, name)
+                && proto.has_property_hashed(activation, name, hash)
             {
                 return true;
             }
@@ -807,10 +817,24 @@ impl<'gc> Object<'gc> {
         }
 
         // Note that `hasOwnProperty` does NOT return true for display object properties.
+        self.has_own_property_hashed(activation, name, name_hash(&name))
+    }
+
+    /// Like `has_own_property`, with the name's hash already worked out.
+    pub fn has_own_property_hashed(
+        self,
+        activation: &mut Activation<'_, 'gc>,
+        name: AvmString<'gc>,
+        hash: NameHash,
+    ) -> bool {
+        if let Some(zuper) = self.as_super_object() {
+            return zuper.this().has_own_property_hashed(activation, name, hash);
+        }
         self.0
             .borrow()
             .properties
-            .contains_key(name, activation.is_case_sensitive())
+            .get_hashed(&name, hash, activation.is_case_sensitive())
+            .is_some()
     }
 
     /// Checks if the object has a given named property on itself that is
@@ -825,11 +849,24 @@ impl<'gc> Object<'gc> {
             // even though it can't be enumerated.
             return zuper.this().has_own_virtual(activation, name);
         }
+        self.has_own_virtual_hashed(activation, name, name_hash(&name))
+    }
+
+    /// Like `has_own_virtual`, with the name's hash already worked out.
+    pub(crate) fn has_own_virtual_hashed(
+        self,
+        activation: &mut Activation<'_, 'gc>,
+        name: AvmString<'gc>,
+        hash: NameHash,
+    ) -> bool {
+        if let Some(zuper) = self.as_super_object() {
+            return zuper.this().has_own_virtual_hashed(activation, name, hash);
+        }
 
         self.0
             .borrow()
             .properties
-            .get(name, activation.is_case_sensitive())
+            .get_hashed(&name, hash, activation.is_case_sensitive())
             .is_some_and(|property| {
                 property.is_virtual() && property.allow_swf_version(activation.swf_version())
             })

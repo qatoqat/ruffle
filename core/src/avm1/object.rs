@@ -210,13 +210,14 @@ impl<'gc> Object<'gc> {
     ) -> Result<Value<'gc>, Error<'gc>> {
         let mut depth = 0;
         let mut proto = Value::Object(self);
+        let hash = crate::avm1::property_map::name_hash(&name);
 
         while let Value::Object(p) = proto {
             if depth == 255 {
                 return Err(Error::PrototypeRecursionLimit);
             }
 
-            if let Some(value) = p.get_local_stored(name, activation) {
+            if let Some(value) = p.get_local_stored_hashed(name, hash, activation) {
                 return Ok(value);
             }
 
@@ -257,12 +258,13 @@ impl<'gc> Object<'gc> {
             (self, Value::Object(self))
         };
         let watcher_result = self.call_watcher(activation, name, &mut value, this);
+        let hash = crate::avm1::property_map::name_hash(&name);
 
-        if !self.has_own_property(activation, name) {
+        if !self.has_own_property_hashed(activation, name, hash) {
             // Before actually inserting a new property, we need to crawl the
             // prototype chain for virtual setters.
             while let Value::Object(this_proto) = proto {
-                if this_proto.has_own_virtual(activation, name) {
+                if this_proto.has_own_virtual_hashed(activation, name, hash) {
                     let result = this_proto.call_setter(name, this.into(), value, activation);
                     match result {
                         Ok(_) => {}
