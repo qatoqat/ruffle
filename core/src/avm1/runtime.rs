@@ -54,6 +54,11 @@ pub struct Avm1<'gc> {
     /// The Flash Player version we're emulating.
     player_version: u8,
 
+    /// Whether a clip was queued for delayed removal (it has an unload handler) since the last
+    /// sweep for them, which otherwise walks the whole display list every frame.
+    #[collect(require_static)]
+    has_pending_removals: bool,
+
     /// The constant pool to use for new activations from code sources that
     /// don't close over the constant pool they were defined with.
     constant_pool: Gc<'gc, Vec<Value<'gc>>>,
@@ -116,6 +121,7 @@ impl<'gc> Avm1<'gc> {
 
         Self {
             player_version,
+            has_pending_removals: false,
             constant_pool: Gc::new(gc_context, vec![]),
             env_case_insensitive: GlobalEnv::create(context),
             env_case_sensitive: GlobalEnv::create(context),
@@ -130,6 +136,11 @@ impl<'gc> Avm1<'gc> {
             use_new_invalid_bounds_value: false,
             lazy_initialized_prototypes: Vec::new(),
         }
+    }
+
+    /// A clip was queued for delayed removal (see `remove_pending`).
+    pub fn note_pending_removal(&mut self) {
+        self.has_pending_removals = true;
     }
 
     pub fn load_player_globals(context: &mut UpdateContext<'gc>) {
@@ -468,6 +479,11 @@ impl<'gc> Avm1<'gc> {
     /// Remove all display objects pending removal
     /// See [`find_display_objects_pending_removal`] for details
     fn remove_pending(context: &mut UpdateContext<'gc>) {
+        // Nothing was queued for delayed removal since the last sweep: no need to walk every
+        // display object to find out.
+        if !std::mem::take(&mut context.avm1.has_pending_removals) {
+            return;
+        }
         // Storage for objects to remove
         // Have to do this in two passes to avoid borrow-mut while already borrowed
         let mut out = Vec::new();
@@ -488,6 +504,8 @@ impl<'gc> Avm1<'gc> {
                     .raw_container_mut(context.gc())
                     .update_pending_removals();
             } else {
+                // Still pending: look again next frame.
+                context.avm1.has_pending_removals = true;
                 // TODO Investigate it. This situation seems impossible, yet it happens.
                 tracing::warn!(
                     "AVM1 object pending removal doesn't have a parent, object={:?}, pending removal={:?}",

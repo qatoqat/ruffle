@@ -121,6 +121,10 @@ impl<'gc> Graphic<'gc> {
             current_scale,
         );
 
+        let first = shared.scaled_handle.borrow().is_none();
+        if first {
+            context.library.note_tessellated(shared);
+        }
         {
             let mut cache = shared.scaled_handle.borrow_mut();
             let cache = cache.get_or_insert_with(|| Box::new(TessellationCache::new()));
@@ -374,10 +378,13 @@ impl<'gc> GraphicShared<'gc> {
     /// Drops this shape's tessellations (its meshes) if it hasn't been drawn for `idle` frames:
     /// a library outlives the clips that drew it, often for good (a client's closure holding
     /// its room), and the next draw tessellates again.
-    pub fn release_idle_tessellation(&self, now: u32, idle: u32) {
-        if now.wrapping_sub(self.last_drawn.get()) > idle {
+    /// Returns whether it did.
+    pub fn release_idle_tessellation(&self, now: u32, idle: u32) -> bool {
+        let idle = now.wrapping_sub(self.last_drawn.get()) > idle;
+        if idle {
             self.scaled_handle.take();
         }
+        idle
     }
 
     pub fn set_avm2_class(this: Gc<'gc, Self>, mc: &Mutation<'gc>, class: Avm2ClassObject<'gc>) {
@@ -387,7 +394,7 @@ impl<'gc> GraphicShared<'gc> {
     fn shape(&self) -> &swf::Shape {
         self.shape.get_or_init(|| {
             let (tag, version) = self.tag.as_ref().expect("unparsed shapes keep their tag");
-            // Parsed once already when the shape was defined.
+            // Only its header was read when the shape was defined.
             Box::new(
                 tag.read_from(0)
                     .read_define_shape(*version)

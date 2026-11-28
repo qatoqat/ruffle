@@ -6,7 +6,7 @@ use crate::display_object::{Bitmap, DisplayObject, Graphic, GraphicShared, Morph
 use crate::font::{Font, FontDescriptor, FontLike, FontQuery, FontType};
 use crate::string::AvmString;
 use crate::tag_utils::{SwfMovie, SwfSlice};
-use gc_arena::{Collect, Finalization, Gc, Mutation, collect::Trace};
+use gc_arena::{Collect, Finalization, Gc, GcWeak, Mutation, collect::Trace};
 use ruffle_render::backend::RenderBackend;
 use ruffle_render::bitmap::BitmapHandle;
 use ruffle_wstr::{WStr, WString};
@@ -483,6 +483,10 @@ pub struct Library<'gc> {
     /// All the movie libraries.
     movie_libraries: MovieLibraries<'gc>,
 
+    /// The library shapes that have meshes, for dropping idle ones without walking every shape
+    /// of every movie (weak: this list keeps none of them).
+    tessellated: Vec<GcWeak<'gc, GraphicShared<'gc>>>,
+
     /// A cache of seen device fonts.
     // TODO: Descriptors shouldn't be stored in fonts. Fonts should be a list that we iterate and ask "do you match". A font can have zero or many names.
     device_fonts: FontMap<'gc>,
@@ -513,6 +517,7 @@ impl<'gc> Library<'gc> {
     pub fn empty() -> Self {
         Self {
             movie_libraries: MovieLibraries::new(),
+            tessellated: Vec::new(),
             device_fonts: Default::default(),
             global_fonts: Default::default(),
             font_lookup_cache: Default::default(),
@@ -531,19 +536,18 @@ impl<'gc> Library<'gc> {
         self.movie_libraries.get_or_insert_mut(movie)
     }
 
+    /// A shape got its first mesh (see `release_idle_tessellations`).
+    pub fn note_tessellated(&mut self, shape: Gc<'gc, GraphicShared<'gc>>) {
+        self.tessellated.push(Gc::downgrade(shape));
+    }
+
     /// Drops the meshes of library shapes not drawn for `idle` frames (see
-    /// `GraphicShared::release_idle_tessellation`).
-    pub fn release_idle_tessellations(&self, now: u32, idle: u32) {
-        for movie in self.known_movies() {
-            let Some(library) = self.library_for_movie(movie) else {
-                continue;
-            };
-            for character in library.characters().values() {
-                if let Character::Graphic(shared) = character {
-                    shared.release_idle_tessellation(now, idle);
-                }
-            }
-        }
+    /// `GraphicShared::release_idle_tessellation`); only shapes noted as having meshes are visited.
+    pub fn release_idle_tessellations(&mut self, mc: &Mutation<'gc>, now: u32, idle: u32) {
+        self.tessellated.retain(|shape| match shape.upgrade(mc) {
+            Some(shape) => !shape.release_idle_tessellation(now, idle),
+            None => false,
+        });
     }
 
     pub fn known_movies(&self) -> impl Iterator<Item = SwfMovie<'gc>> {
