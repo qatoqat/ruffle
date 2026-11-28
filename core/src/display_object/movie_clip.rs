@@ -2371,7 +2371,9 @@ impl<'gc> MovieClip<'gc> {
                 istr!(&activation, "onRollOut"),
                 istr!(&activation, "onRollOver"),
             ];
-            let any = handlers.into_iter().any(|handler| object.has_property(&mut activation, handler));
+            let any = handlers
+                .into_iter()
+                .any(|handler| object.has_property(&mut activation, handler));
             self.0.button_handlers.set(Some((generation, any)));
             any
         } else {
@@ -4403,9 +4405,11 @@ impl<'gc, 'a> MovieClip<'gc> {
                             Some(Character::EditText(edit_text)) => {
                                 edit_text.set_avm2_class(activation.gc(), class_object)
                             }
-                            Some(Character::Graphic(graphic)) => {
-                                GraphicShared::set_avm2_class(graphic, activation.gc(), class_object)
-                            }
+                            Some(Character::Graphic(graphic)) => GraphicShared::set_avm2_class(
+                                graphic,
+                                activation.gc(),
+                                class_object,
+                            ),
                             Some(Character::MovieClip(mc)) => {
                                 mc.set_avm2_class(activation.gc(), Some(class_object))
                             }

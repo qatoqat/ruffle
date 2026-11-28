@@ -34,7 +34,9 @@ pub fn button_generation() -> u64 {
 
 fn touched(key: &WStr) {
     if (7..=16).contains(&key.len())
-        && BUTTON_PROPERTIES.iter().any(|name| key.eq_ignore_case(WStr::from_units(*name)))
+        && BUTTON_PROPERTIES
+            .iter()
+            .any(|name| key.eq_ignore_case(WStr::from_units(*name)))
     {
         BUTTON_GENERATION.fetch_add(1, Ordering::Relaxed);
     }

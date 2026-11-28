@@ -5,12 +5,12 @@ use crate::avm1::Avm1;
 use crate::avm1::Object;
 use crate::avm1::Value;
 use crate::avm1::{Activation, ActivationIdentifier};
-use crate::avm2::object::EventObject as Avm2EventObject;
 use crate::avm2::bytearray::ByteArrayStorage;
 use crate::avm2::object::ByteArrayObject;
+use crate::avm2::object::EventObject as Avm2EventObject;
 use crate::avm2::{
-    Activation as Avm2Activation, Avm2, CallStack, OptimizerSettings, SharedObjectObject,
-    FunctionArgs, Value as Avm2Value,
+    Activation as Avm2Activation, Avm2, CallStack, FunctionArgs, OptimizerSettings,
+    SharedObjectObject, Value as Avm2Value,
 };
 use crate::backend::navigator::ErrorResponse;
 use crate::backend::navigator::FetchReason;

@@ -248,7 +248,11 @@ impl<'gc> TDisplayObject<'gc> for Graphic<'gc> {
                 }
             } else {
                 let shared = self.0.shared.get();
-                return ruffle_render::shape_utils::shape_hit_test(shared.shape(), point, &local_matrix);
+                return ruffle_render::shape_utils::shape_hit_test(
+                    shared.shape(),
+                    point,
+                    &local_matrix,
+                );
             }
         }
 
@@ -320,7 +324,9 @@ pub struct GraphicShared<'gc> {
 
 impl fmt::Debug for GraphicShared<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("GraphicShared").field("id", &self.id).finish()
+        f.debug_struct("GraphicShared")
+            .field("id", &self.id)
+            .finish()
     }
 }
 
@@ -357,7 +363,11 @@ impl<'gc> GraphicShared<'gc> {
         self.shape.get_or_init(|| {
             let (tag, version) = self.tag.as_ref().expect("unparsed shapes keep their tag");
             // Parsed once already when the shape was defined.
-            Box::new(tag.read_from(0).read_define_shape(*version).unwrap_or_else(|_| empty_shape()))
+            Box::new(
+                tag.read_from(0)
+                    .read_define_shape(*version)
+                    .unwrap_or_else(|_| empty_shape()),
+            )
         })
     }
 }
