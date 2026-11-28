@@ -980,6 +980,11 @@ impl Player {
         self.mutate_with_update_context(|context| context.stage.set_letterbox(letterbox))
     }
 
+    /// Fills the letterbox bars with this instead of black.
+    pub fn set_letterbox_color(&mut self, color: Color) {
+        self.mutate_with_update_context(|context| context.stage.set_letterbox_color(color))
+    }
+
     pub fn movie_width(&mut self) -> u32 {
         self.mutate_with_update_context(|context| context.stage.movie_size().0)
     }

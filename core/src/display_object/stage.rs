@@ -107,6 +107,9 @@ pub struct StageData<'gc> {
     /// Determines how player content is resized to fit the stage.
     letterbox: Cell<Letterbox>,
 
+    /// What the letterbox bars are filled with.
+    letterbox_color: Cell<Color>,
+
     /// The quality settings of the stage.
     quality: Cell<StageQuality>,
 
@@ -162,6 +165,7 @@ impl<'gc> Stage<'gc> {
                 child: RefLock::new(ChildContainer::new(&movie)),
                 background_color: Cell::new(None),
                 letterbox: Cell::new(Letterbox::Fullscreen),
+                letterbox_color: Cell::new(Color::BLACK),
                 // This is updated when we set the root movie
                 movie_size: Cell::new((0, 0)),
                 quality: Default::default(),
@@ -223,6 +227,10 @@ impl<'gc> Stage<'gc> {
 
     pub fn set_letterbox(self, letterbox: Letterbox) {
         self.0.letterbox.set(letterbox)
+    }
+
+    pub fn set_letterbox_color(self, color: Color) {
+        self.0.letterbox_color.set(color)
     }
 
     /// Get the size of the SWF file.
@@ -664,6 +672,7 @@ impl<'gc> Stage<'gc> {
         let viewport_height = viewport_height as f32;
 
         let letterbox_matrix = self.0.letterbox_matrix.get();
+        let color = self.0.letterbox_color.get();
 
         let (movie_width, movie_height) = self.0.movie_size.get();
         let movie_width = movie_width as f32 * letterbox_matrix.a;
@@ -679,7 +688,7 @@ impl<'gc> Stage<'gc> {
             // Top + bottom
             if margin_top > 0.0 {
                 context.commands.draw_rect(
-                    Color::BLACK,
+                    color,
                     Matrix::create_box(
                         viewport_width,
                         margin_top,
@@ -690,7 +699,7 @@ impl<'gc> Stage<'gc> {
             }
             if margin_bottom > 0.0 {
                 context.commands.draw_rect(
-                    Color::BLACK,
+                    color,
                     Matrix::create_box(
                         viewport_width,
                         margin_bottom,
@@ -703,7 +712,7 @@ impl<'gc> Stage<'gc> {
             // Left + right
             if margin_left > 0.0 {
                 context.commands.draw_rect(
-                    Color::BLACK,
+                    color,
                     Matrix::create_box(
                         margin_left,
                         viewport_height,
@@ -714,7 +723,7 @@ impl<'gc> Stage<'gc> {
             }
             if margin_right > 0.0 {
                 context.commands.draw_rect(
-                    Color::BLACK,
+                    color,
                     Matrix::create_box(
                         margin_right,
                         viewport_height,
