@@ -36,6 +36,7 @@ mod graphic;
 mod interactive;
 mod loader_display;
 mod morph_shape;
+pub mod motion;
 mod movie_clip;
 mod stage;
 mod text;
@@ -299,6 +300,8 @@ pub struct DisplayObjectBase<'gc> {
     // The transform of this display object.
     // (Split into several fields for easier access)
     matrix: Cell<Matrix>,
+    #[collect(require_static)]
+    motion: Cell<motion::Motion>,
     color_transform: Cell<ColorTransform>,
     perspective_projection: Cell<Option<PerspectiveProjection>>,
     tz: Cell<f64>,
@@ -381,6 +384,7 @@ impl Default for DisplayObjectBase<'_> {
             name: Lock::new(None),
             clip_depth: Default::default(),
             matrix: Default::default(),
+            motion: Default::default(),
             color_transform: Default::default(),
             perspective_projection: Default::default(),
             tz: Cell::new(0.0),
@@ -465,9 +469,27 @@ impl<'gc> DisplayObjectBase<'gc> {
         self.matrix.get()
     }
 
-    pub fn set_matrix(&self, matrix: Matrix) {
-        self.matrix.set(matrix);
+    fn put_matrix(&self, matrix: Matrix) {
+        let old = self.matrix.replace(matrix);
+        if old != matrix
+            && let Some(motion) = self.motion.get().moved(old)
+        {
+            self.motion.set(motion);
+        }
         self.invalidate_bounds();
+    }
+
+    /// The matrix to draw this object at: its own, or with smooth motion, part of the way there.
+    fn drawn_matrix(&self) -> Matrix {
+        let (matrix, motion) = self.motion.get().draw(self.matrix.get());
+        if let Some(motion) = motion {
+            self.motion.set(motion);
+        }
+        matrix
+    }
+
+    pub fn set_matrix(&self, matrix: Matrix) {
+        self.put_matrix(matrix);
         self.set_scale_rotation_cached(false);
     }
 
@@ -499,8 +521,7 @@ impl<'gc> DisplayObjectBase<'gc> {
         let mut matrix = self.matrix.get();
         let changed = matrix.tx != x;
         matrix.tx = x;
-        self.matrix.set(matrix);
-        self.invalidate_bounds();
+        self.put_matrix(matrix);
         self.set_transformed_by_script(true);
         changed
     }
@@ -513,8 +534,7 @@ impl<'gc> DisplayObjectBase<'gc> {
         let mut matrix = self.matrix.get();
         let changed = matrix.ty != y;
         matrix.ty = y;
-        self.matrix.set(matrix);
-        self.invalidate_bounds();
+        self.put_matrix(matrix);
         self.set_transformed_by_script(true);
         changed
     }
@@ -602,8 +622,7 @@ impl<'gc> DisplayObjectBase<'gc> {
         matrix.b = (scale_x * sin_x) as f32;
         matrix.c = (scale_y * -sin_y) as f32;
         matrix.d = (scale_y * cos_y) as f32;
-        self.matrix.set(matrix);
-        self.invalidate_bounds();
+        self.put_matrix(matrix);
 
         changed
     }
@@ -638,8 +657,7 @@ impl<'gc> DisplayObjectBase<'gc> {
         let mut matrix = self.matrix.get();
         matrix.a = (cos * value.unit()) as f32;
         matrix.b = (sin * value.unit()) as f32;
-        self.matrix.set(matrix);
-        self.invalidate_bounds();
+        self.put_matrix(matrix);
 
         changed
     }
@@ -675,8 +693,7 @@ impl<'gc> DisplayObjectBase<'gc> {
         let mut matrix = self.matrix.get();
         matrix.c = (-sin * value.unit()) as f32;
         matrix.d = (cos * value.unit()) as f32;
-        self.matrix.set(matrix);
-        self.invalidate_bounds();
+        self.put_matrix(matrix);
 
         changed
     }
@@ -1045,7 +1062,10 @@ pub fn render_base<'gc>(
     }
 
     if options.apply_transform {
-        let transform = this.base().transform(options.apply_matrix);
+        let mut transform = this.base().transform(options.apply_matrix);
+        if options.apply_matrix && !context.is_offscreen {
+            transform.matrix = this.base().drawn_matrix();
+        }
         context.transform_stack.push(&transform);
     }
 

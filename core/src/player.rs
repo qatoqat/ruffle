@@ -371,6 +371,11 @@ pub struct Player {
     /// This is how we support custom SWF framerates
     /// and compensate for small lags by "catching up" (up to MAX_FRAMES_PER_TICK).
     frame_accumulator: FloatDuration,
+
+    /// Draw moving objects between frames (see `display_object::motion`).
+    smooth_motion: bool,
+    /// The motion epoch of the latest frame run.
+    motion_epoch: u32,
     recent_run_frame_timings: VecDeque<f64>,
 
     /// Faked time passage for fooling hand-written busy-loop FPS limiters.
@@ -989,6 +994,18 @@ impl Player {
 
     pub fn needs_render(&self) -> bool {
         self.needs_render
+    }
+
+    /// Draws objects that moved in the latest frame part of the way there, by how far the
+    /// movie is into the next frame (only drawing changes: scripts see real positions).
+    pub fn set_smooth_motion(&mut self, smooth: bool) {
+        self.smooth_motion = smooth;
+    }
+
+    /// Whether smooth motion is on and something is moving, so that drawing again now would
+    /// show a different picture.
+    pub fn in_motion(&self) -> bool {
+        self.smooth_motion && crate::display_object::motion::moved_in(self.motion_epoch)
     }
 
     pub fn background_color(&mut self) -> Option<Color> {
@@ -2031,6 +2048,7 @@ impl Player {
 
     #[instrument(level = "debug", skip_all)]
     pub fn run_frame(&mut self) {
+        self.motion_epoch = crate::display_object::motion::next_epoch();
         let frame_time = self.frame_time(750_000_000.0);
         let frame_time = Duration::from_nanos(frame_time as u64);
         let (mut execution_limit, may_execute_while_streaming) = match self.load_behavior {
@@ -2099,6 +2117,12 @@ impl Player {
 
         let mut background_color = Color::WHITE;
 
+        if self.smooth_motion {
+            let alpha = self.frame_accumulator.as_millis() / self.frame_duration().as_millis();
+            let draw = (self.motion_epoch, alpha.clamp(0.0, 1.0) as f32);
+            crate::display_object::motion::set_draw(Some(draw));
+        }
+
         let (cache_draws, commands) = self.enter_arena_mut(|gc_context, gc_root, this| {
             let stage = gc_root.stage;
 
@@ -2117,6 +2141,7 @@ impl Player {
             };
 
             stage.render_viewport(&mut render_context);
+            crate::display_object::motion::set_draw(None);
 
             #[cfg(feature = "egui")]
             {
@@ -3190,6 +3215,8 @@ impl PlayerBuilder {
                 forced_frame_rate,
                 frame_phase: Default::default(),
                 frame_accumulator: FloatDuration::ZERO,
+                smooth_motion: false,
+                motion_epoch: 0,
                 recent_run_frame_timings: VecDeque::with_capacity(10),
                 start_time: Instant::now(),
                 time_offset: 0,
