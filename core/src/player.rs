@@ -616,13 +616,24 @@ impl Player {
         });
         self.frame_accumulator += FloatDuration::from_secs(audio_skew);
 
-        self.update_sockets();
+        // Like run_frame, anything that ran scripts ends with `update`'s bookkeeping (queued
+        // actions, hover state, GC); a tick that ran none (most, between frames) skips it, as it
+        // walks the whole display list.
+        let mut ran = self.update_sockets();
         self.update_net_connections();
-        self.update_workers();
+        ran |= self.mutate_with_update_context(|context| context.timers.due_within(dt));
         self.update_timers(dt);
-        self.update(|context| {
-            StreamManager::tick(context, dt);
+        ran |= self.mutate_with_update_context(|context| {
+            !context.avm2.pending_worker_updates.is_empty()
+                || context.stream_manager.has_active_streams()
+                || !context.action_queue.is_empty()
         });
+        if ran {
+            self.update(|context| {
+                Avm2::update_pending_workers(context);
+                StreamManager::tick(context, dt);
+            });
+        }
         self.audio.tick();
     }
 
@@ -2263,7 +2274,14 @@ impl Player {
                 }
                 // Event handler method call (e.g. onEnterFrame).
                 ActionType::Method { object, name, args } => {
-                    Avm1::run_stack_frame_for_method(action.clip, object, name, &args, context);
+                    let absent = action.clip.as_movie_clip().is_some_and(|clip| {
+                        clip.object1()
+                            .is_some_and(|own| own.as_ptr() == object.as_ptr())
+                            && !clip.may_have_event_method(context, name)
+                    });
+                    if !absent {
+                        Avm1::run_stack_frame_for_method(action.clip, object, name, &args, context);
+                    }
                 }
 
                 // Event handler method call (e.g. onEnterFrame).
@@ -2509,11 +2527,9 @@ impl Player {
             self.mutate_with_update_context(|context| Timers::update_timers(context, dt));
     }
 
-    /// Update connected Sockets.
-    pub fn update_sockets(&mut self) {
-        self.mutate_with_update_context(|context| {
-            Sockets::update_sockets(context);
-        })
+    /// Update connected Sockets; returns whether anything arrived.
+    pub fn update_sockets(&mut self) -> bool {
+        self.mutate_with_update_context(|context| Sockets::update_sockets(context))
     }
 
     /// Apply worker state changes and dispatch their `workerState` events.

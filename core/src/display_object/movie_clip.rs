@@ -221,6 +221,10 @@ pub struct MovieClipData<'gc> {
     #[collect(require_static)]
     button_handlers: Cell<Option<(u64, bool)>>,
 
+    /// `may_have_event_method`'s answers, each with the `event_generation` it was made at.
+    #[collect(require_static)]
+    event_methods: Cell<[(u64, bool); 4]>,
+
     has_pending_script: Cell<bool>,
 
     /// Force enable button mode, which causes all mouse-related events to
@@ -260,6 +264,7 @@ impl<'gc> MovieClipData<'gc> {
             clip_event_handlers: OnceCell::new(),
             clip_event_flags: Cell::new(ClipEventFlag::empty()),
             button_handlers: Cell::new(None),
+            event_methods: Cell::new([(u64::MAX, true); 4]),
             flags: Cell::new(MovieClipFlags::empty()),
             drawing: OnceCell::new(),
             avm2_enabled: Cell::new(true),
@@ -2395,6 +2400,39 @@ impl<'gc> MovieClip<'gc> {
         } else {
             false
         }
+    }
+
+    /// Whether calling the event method `name` on this clip's AVM1 object may do anything: it or
+    /// what it inherits from has a property `name`, or a `__resolve`. Event methods are queued
+    /// for every clip, every frame or mouse event, and most clips have none of them, so for the
+    /// `EVENT_METHODS` the answer is kept until a property of that name changes anywhere.
+    pub fn may_have_event_method(
+        self,
+        context: &mut UpdateContext<'gc>,
+        name: AvmString<'gc>,
+    ) -> bool {
+        let Some(object) = self.0.object1.get() else {
+            return true;
+        };
+        let Some(index) = crate::avm1::property_map::event_method_index(&name) else {
+            return true;
+        };
+        let generation = crate::avm1::property_map::event_generation(index);
+        let mut cache = self.0.event_methods.get();
+        if cache[index].0 == generation {
+            return cache[index].1;
+        }
+        let mut activation = Avm1Activation::from_nothing(
+            context,
+            ActivationIdentifier::root("[Event Method]"),
+            self.avm1_root(),
+        );
+        let resolve = istr!(&activation, "__resolve");
+        let present = object.has_property(&mut activation, name)
+            || object.has_property(&mut activation, resolve);
+        cache[index] = (generation, present);
+        self.0.event_methods.set(cache);
+        present
     }
 
     /// Remove all tags matching the given filter off the internal tag queue.

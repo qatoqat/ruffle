@@ -32,17 +32,58 @@ pub fn button_generation() -> u64 {
     BUTTON_GENERATION.load(Ordering::Relaxed)
 }
 
+/// The event methods run for every clip that may have them (`onEnterFrame` each frame, the mouse
+/// ones on each mouse event), each with a generation like `BUTTON_GENERATION`: bumped when a
+/// property of that name, `__proto__` or `__resolve` may have appeared, gone or changed.
+pub const EVENT_METHODS: [&[u8]; 4] = [
+    b"onEnterFrame",
+    b"onMouseMove",
+    b"onMouseDown",
+    b"onMouseUp",
+];
+static EVENT_GENERATIONS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+
+pub fn event_generation(index: usize) -> u64 {
+    EVENT_GENERATIONS[index].load(Ordering::Relaxed)
+}
+
+/// The index of `name` in `EVENT_METHODS`.
+pub fn event_method_index(name: &WStr) -> Option<usize> {
+    EVENT_METHODS
+        .iter()
+        .position(|method| name == WStr::from_units(*method))
+}
+
 /// `key` was set or removed; `existed` whether it was there before. An object getting its
 /// first `__proto__` is a new object, which no clip inherits from yet: that doesn't count, or
 /// every object created anywhere would throw away every clip's cached answer.
 fn touched(key: &WStr, existed: impl FnOnce() -> bool) {
-    if (7..=16).contains(&key.len())
-        && BUTTON_PROPERTIES
-            .iter()
-            .any(|name| key.eq_ignore_case(WStr::from_units(*name)))
-        && (!key.eq_ignore_case(WStr::from_units(b"__proto__")) || existed())
+    if !(7..=16).contains(&key.len()) {
+        return;
+    }
+    if key.eq_ignore_case(WStr::from_units(b"__resolve")) {
+        bump_events();
+    } else if key.eq_ignore_case(WStr::from_units(b"__proto__")) {
+        if existed() {
+            BUTTON_GENERATION.fetch_add(1, Ordering::Relaxed);
+            bump_events();
+        }
+    } else if BUTTON_PROPERTIES
+        .iter()
+        .any(|name| key.eq_ignore_case(WStr::from_units(*name)))
     {
         BUTTON_GENERATION.fetch_add(1, Ordering::Relaxed);
+    } else if let Some(index) = EVENT_METHODS
+        .iter()
+        .position(|name| key.eq_ignore_case(WStr::from_units(*name)))
+    {
+        EVENT_GENERATIONS[index].fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+fn bump_events() {
+    for generation in &EVENT_GENERATIONS {
+        generation.fetch_add(1, Ordering::Relaxed);
     }
 }
 
@@ -274,6 +315,11 @@ fn swf_hash_string_ignore_case<H: Hasher>(s: &WStr, state: &mut H) {
 pub struct NameHash(u64);
 
 /// The hash `name` has in every property map.
+/// The case-insensitive hash of an SWF name (as `name_hash`), for sets of names.
+pub fn name_word(name: &WStr) -> u64 {
+    swf_name_word(name)
+}
+
 pub fn name_hash(name: &WStr) -> NameHash {
     NameHash(swf_name_word(name))
 }

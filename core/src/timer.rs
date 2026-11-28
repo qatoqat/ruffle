@@ -257,6 +257,15 @@ impl<'gc> Timers<'gc> {
     }
 
     /// Whether there are no timers active.
+    /// Whether a timer will be due once `dt` more time has passed.
+    pub fn due_within(&self, dt: FloatDuration) -> bool {
+        let time = self.current_time + dt.to_std();
+        self.timers
+            .range(TimerKey::due_before(time))
+            .next()
+            .is_some()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.timers.is_empty()
     }

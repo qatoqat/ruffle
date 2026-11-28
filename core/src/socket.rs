@@ -199,12 +199,14 @@ impl<'gc> Sockets<'gc> {
         }
     }
 
-    pub fn update_sockets(context: &mut UpdateContext<'gc>) {
+    /// Dispatches what the sockets received; returns whether there was anything.
+    pub fn update_sockets(context: &mut UpdateContext<'gc>) -> bool {
         let mut actions = vec![];
 
         while let Ok(action) = context.sockets.receiver.try_recv() {
             actions.push(action)
         }
+        let any = !actions.is_empty();
 
         for action in actions {
             match action {
@@ -395,6 +397,8 @@ impl<'gc> Sockets<'gc> {
                 }
             }
         }
+
+        any
     }
 }
 

@@ -1917,6 +1917,9 @@ pub trait TDisplayObject<'gc>:
 
     #[no_dynamic]
     fn set_name(self, mc: &Mutation<'gc>, name: AvmString<'gc>) {
+        if self.parent().is_some() {
+            container::note_rename();
+        }
         DisplayObjectBase::set_name(Gc::write(mc, self.base()), name)
     }
 

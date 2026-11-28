@@ -17,7 +17,9 @@ use crate::tag_utils::SwfMovieData;
 use gc_arena::{Collect, Mutation};
 use ruffle_macros::{enum_trait_object, istr};
 use ruffle_render::commands::CommandHandler;
-use std::cell::{Ref, RefMut};
+use fnv::FnvHashSet;
+use std::cell::{Ref, RefCell, RefMut};
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fmt::Debug;
@@ -635,6 +637,19 @@ pub struct ChildContainer<'gc> {
 
     /// Specifies whether children are present in the tab ordering.
     tab_children: bool,
+
+    /// The hashes of the children's names (see `may_have_name`), and the `RENAMES` count they
+    /// were taken at; dropped when the render list changes.
+    #[collect(require_static)]
+    names: RefCell<Option<(u64, FnvHashSet<u64>)>>,
+}
+
+/// Renames of display objects that are in a container, which change what its children are named.
+static RENAMES: AtomicU64 = AtomicU64::new(0);
+
+/// A display object in a container got a new name.
+pub fn note_rename() {
+    RENAMES.fetch_add(1, AtomicOrdering::Relaxed);
 }
 
 /// Gives each clip in a removed AVM1 subtree that holds a loaded movie an empty movie instead,
@@ -667,6 +682,7 @@ impl<'gc> ChildContainer<'gc> {
     pub fn new(movie: &SwfMovieData) -> Self {
         Self {
             render_list: Rc::new(Vec::new()),
+            names: RefCell::new(None),
             depth_list: BTreeMap::new(),
             has_pending_removals: false,
             mouse_children: true,
@@ -870,6 +886,9 @@ impl<'gc> ChildContainer<'gc> {
     /// If multiple children with the same name exist, the one that occurs
     /// first in the render list wins.
     fn get_name(&self, name: &WStr, case_sensitive: bool) -> Option<DisplayObject<'gc>> {
+        if self.render_list.len() >= 8 && !self.may_have_name(name) {
+            return None;
+        }
         if self.has_pending_removals {
             // Find matching children by searching the depth list
             let mut matching_render_children = if case_sensitive {
@@ -1141,7 +1160,30 @@ impl<'gc> ChildContainer<'gc> {
     }
 
     fn render_list_mut(&mut self) -> &mut Vec<DisplayObject<'gc>> {
+        *self.names.get_mut() = None;
         Rc::make_mut(&mut self.render_list)
+    }
+
+    /// False if no child is named `name` (in any case). Scripts look up many names that
+    /// aren't children (`__resolve`, `hitArea`, packages, event methods: each property a clip
+    /// lacks) in containers that may hold hundreds, so a set of the names answers those.
+    fn may_have_name(&self, name: &WStr) -> bool {
+        let renames = RENAMES.load(AtomicOrdering::Relaxed);
+        let mut names = self.names.borrow_mut();
+        let names = match &mut *names {
+            Some((seen, names)) if *seen == renames => names,
+            names => {
+                let set = self
+                    .render_list
+                    .iter()
+                    .chain(self.depth_list.values())
+                    .filter_map(|child| child.name())
+                    .map(|name| crate::avm1::property_map::name_word(&name))
+                    .collect();
+                &mut names.insert((renames, set)).1
+            }
+        };
+        names.contains(&crate::avm1::property_map::name_word(name))
     }
 }
 

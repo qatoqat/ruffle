@@ -539,6 +539,10 @@ impl<'gc> ActionQueue<'gc> {
         }
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.action_queue.values().all(VecDeque::is_empty)
+    }
+
     /// Queues an action to run for the given movie clip.
     /// The action will be skipped if the clip is removed before the action runs.
     pub fn queue_action(
