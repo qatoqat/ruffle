@@ -2,11 +2,13 @@ use crate::avm1::{PropertyMap as Avm1PropertyMap, PropertyMap};
 use crate::avm2::{Class as Avm2Class, Domain as Avm2Domain};
 use crate::backend::audio::SoundHandle;
 use crate::character::Character;
-use crate::display_object::{Bitmap, DisplayObject, Graphic, GraphicShared, MorphShape, Text};
+use crate::display_object::{
+    Bitmap, DisplayObject, Graphic, GraphicShared, MorphShape, ShapeData, Text,
+};
 use crate::font::{Font, FontDescriptor, FontLike, FontQuery, FontType};
 use crate::string::AvmString;
 use crate::tag_utils::{SwfMovie, SwfSlice};
-use gc_arena::{Collect, Finalization, Gc, GcWeak, Mutation, collect::Trace};
+use gc_arena::{Collect, Finalization, Gc, Mutation, collect::Trace};
 use ruffle_render::backend::RenderBackend;
 use ruffle_render::bitmap::BitmapHandle;
 use ruffle_wstr::{WStr, WString};
@@ -17,6 +19,8 @@ use crate::font::DefaultFont;
 use fnv::{FnvHashMap, FnvHashSet};
 use std::cell::UnsafeCell;
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+use std::rc::{Rc, Weak};
 
 #[derive(Clone, Collect)]
 #[collect(no_drop)]
@@ -476,6 +480,14 @@ impl<'gc> MovieLibraries<'gc> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct ShapeKey {
+    url: u64,
+    start: usize,
+    end: usize,
+    version: u8,
+}
+
 /// Symbol library for multiple movies.
 #[derive(Collect)]
 #[collect(no_drop)]
@@ -485,7 +497,22 @@ pub struct Library<'gc> {
 
     /// The library shapes that have meshes, for dropping idle ones without walking every shape
     /// of every movie (weak: this list keeps none of them).
-    tessellated: Vec<GcWeak<'gc, GraphicShared<'gc>>>,
+    #[collect(require_static)]
+    tessellated: Vec<Weak<ShapeData>>,
+
+    /// Shapes by where they are in which movie file, for sharing them between copies of a movie
+    /// (see `shape_data`).
+    #[collect(require_static)]
+    shapes: FnvHashMap<ShapeKey, Weak<ShapeData>>,
+
+    /// `shapes.len()` after dead entries were last dropped.
+    #[collect(require_static)]
+    shapes_kept: usize,
+
+    /// Frames this player has run, for telling which shapes haven't been drawn in a while (per
+    /// player: a process can run several, each at its own frame rate).
+    #[collect(require_static)]
+    frame: u32,
 
     /// A cache of seen device fonts.
     // TODO: Descriptors shouldn't be stored in fonts. Fonts should be a list that we iterate and ask "do you match". A font can have zero or many names.
@@ -518,6 +545,9 @@ impl<'gc> Library<'gc> {
         Self {
             movie_libraries: MovieLibraries::new(),
             tessellated: Vec::new(),
+            shapes: Default::default(),
+            shapes_kept: 0,
+            frame: 0,
             device_fonts: Default::default(),
             global_fonts: Default::default(),
             font_lookup_cache: Default::default(),
@@ -536,18 +566,63 @@ impl<'gc> Library<'gc> {
         self.movie_libraries.get_or_insert_mut(movie)
     }
 
+    pub fn frame(&self) -> u32 {
+        self.frame
+    }
+
+    /// Counts a frame, returning the new count.
+    pub fn next_frame(&mut self) -> u32 {
+        self.frame = self.frame.wrapping_add(1);
+        self.frame
+    }
+
     /// A shape got its first mesh (see `release_idle_tessellations`).
-    pub fn note_tessellated(&mut self, shape: Gc<'gc, GraphicShared<'gc>>) {
-        self.tessellated.push(Gc::downgrade(shape));
+    pub fn note_tessellated(&mut self, shape: &Rc<ShapeData>) {
+        self.tessellated.push(Rc::downgrade(shape));
     }
 
     /// Drops the meshes of library shapes not drawn for `idle` frames (see
-    /// `GraphicShared::release_idle_tessellation`); only shapes noted as having meshes are visited.
-    pub fn release_idle_tessellations(&mut self, mc: &Mutation<'gc>, now: u32, idle: u32) {
-        self.tessellated.retain(|shape| match shape.upgrade(mc) {
+    /// `ShapeData::release_idle_tessellation`); only shapes noted as having meshes are visited.
+    pub fn release_idle_tessellations(&mut self, now: u32, idle: u32) {
+        self.tessellated.retain(|shape| match shape.upgrade() {
             Some(shape) => !shape.release_idle_tessellation(now, idle),
             None => false,
         });
+        if self.shapes.len() > self.shapes_kept * 2 + 1024 {
+            self.shapes.retain(|_, shape| shape.strong_count() > 0);
+            self.shapes_kept = self.shapes.len();
+        }
+    }
+
+    /// The data for the DefineShape tag `tag` of `movie`: the same as for that tag in an earlier
+    /// copy of the movie (one loaded from the same URL with the same bytes there) while that
+    /// copy is alive. Byte-identical tags at the same place of the same file draw the same, the
+    /// bitmaps they fill with included.
+    pub fn shape_data(
+        &mut self,
+        movie: SwfMovie<'gc>,
+        slice: SwfSlice,
+        version: u8,
+    ) -> Rc<ShapeData> {
+        let mut url = fnv::FnvHasher::default();
+        movie.url().hash(&mut url);
+        let key = ShapeKey {
+            url: url.finish(),
+            start: slice.start,
+            end: slice.end,
+            version,
+        };
+        if let Some(data) = self.shapes.get(&key).and_then(Weak::upgrade) {
+            if data
+                .tag()
+                .is_some_and(|(seen, _)| seen.data() == slice.data())
+            {
+                return data;
+            }
+        }
+        let data = Rc::new(ShapeData::new(Some((slice, version)), None));
+        self.shapes.insert(key, Rc::downgrade(&data));
+        data
     }
 
     pub fn known_movies(&self) -> impl Iterator<Item = SwfMovie<'gc>> {

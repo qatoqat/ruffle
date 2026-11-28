@@ -18,7 +18,7 @@ use ruffle_common::utils::HasPrefixField;
 use ruffle_render::backend::ShapeHandle;
 use ruffle_render::commands::CommandHandler;
 use std::cell::{Cell, OnceCell, RefCell, RefMut};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::rc::Rc;
 use swf::{CharacterId, Point, Rectangle, Twips};
 
 #[derive(Clone, Collect, Copy)]
@@ -67,12 +67,9 @@ impl<'gc> Graphic<'gc> {
             id: 0,
             shape_bounds: Default::default(),
             edge_bounds: Default::default(),
-            shape: OnceCell::from(Box::new(empty_shape())),
-            tag: None,
+            data: Rc::new(ShapeData::new(None, Some(empty_shape()))),
             movie: *context.root_swf,
             class: Lock::new(None),
-            scaled_handle: RefCell::new(None),
-            last_drawn: Cell::new(0),
         };
         Self::from_shared(context.gc(), Gc::new(context.gc(), shared))
     }
@@ -101,9 +98,10 @@ impl<'gc> Graphic<'gc> {
         // Since graphics are created from a shared shape, we may be able to reuse a
         // cached tessellation from another instance at a similar scale.
         let shared = self.0.shared.get();
-        shared.last_drawn.set(FRAME.load(Ordering::Relaxed));
+        let data = &shared.data;
+        data.last_drawn.set(context.library.frame());
 
-        if let Some(cache) = shared.scaled_handle.borrow_mut().as_mut() {
+        if let Some(cache) = data.scaled_handle.borrow_mut().as_mut() {
             if let Some(handle) = cache.find_near_and_touch(current_scale) {
                 // Found a cached handle at a similar scale; reuse it.
                 return handle;
@@ -116,17 +114,17 @@ impl<'gc> Graphic<'gc> {
             .library_for_movie(shared.movie)
             .expect("Graphic's movie has a library");
         let new_handle = context.renderer.register_shape_with_scale(
-            shared.shape().into(),
+            data.shape().into(),
             &MovieLibrarySource { library },
             current_scale,
         );
 
-        let first = shared.scaled_handle.borrow().is_none();
+        let first = data.scaled_handle.borrow().is_none();
         if first {
-            context.library.note_tessellated(shared);
+            context.library.note_tessellated(data);
         }
         {
-            let mut cache = shared.scaled_handle.borrow_mut();
+            let mut cache = data.scaled_handle.borrow_mut();
             let cache = cache.get_or_insert_with(|| Box::new(TessellationCache::new()));
             tracing::debug!(
                 "Graphic id={} retessellated: new_scale={:.2}, cache_size={}",
@@ -219,7 +217,7 @@ impl<'gc> TDisplayObject<'gc> for Graphic<'gc> {
 
         if let Some(drawing) = self.0.drawing.get() {
             drawing.borrow().render(context);
-        } else if !self.0.shared.get().shape().shape.is_empty() {
+        } else if !self.0.shared.get().data.shape().shape.is_empty() {
             let transform = context.transform_stack.transform();
 
             // Calculate the current scale from the transform, to determine if
@@ -256,7 +254,7 @@ impl<'gc> TDisplayObject<'gc> for Graphic<'gc> {
             } else {
                 let shared = self.0.shared.get();
                 return ruffle_render::shape_utils::shape_hit_test(
-                    shared.shape(),
+                    shared.data.shape(),
                     point,
                     &local_matrix,
                 );
@@ -312,33 +310,31 @@ pub struct GraphicShared<'gc> {
     /// The AVM2 class the SWF's SymbolClass gives this character.
     class: Lock<Option<Avm2ClassObject<'gc>>>,
 
-    /// Parsed on first draw or hit test from `tag`: most shapes in a library are never shown.
-    #[collect(require_static)]
-    shape: OnceCell<Box<swf::Shape>>,
-
-    #[collect(require_static)]
-    tag: Option<(SwfSlice, u8)>,
-
     #[collect(require_static)]
     shape_bounds: Rectangle<Twips>,
 
     #[collect(require_static)]
     edge_bounds: Rectangle<Twips>,
 
+    /// The parsed shape and its meshes, shared with the same shape in other copies of the movie
+    /// (see `Library::shape_data`).
     #[collect(require_static)]
-    scaled_handle: RefCell<Option<Box<TessellationCache>>>,
-
-    /// The `FRAME` this shape was last drawn on.
-    #[collect(require_static)]
-    last_drawn: Cell<u32>,
+    data: Rc<ShapeData>,
 }
 
-/// Frames run so far, for telling which shapes haven't been drawn in a while.
-static FRAME: AtomicU32 = AtomicU32::new(0);
+/// A shape's parsed form and meshes. A movie loaded many times (a client loads its avatar and
+/// item movies once per player shown) defines the same shapes in each copy; those copies share
+/// one of these, so each shape is parsed and tessellated once.
+pub struct ShapeData {
+    /// Parsed on first draw or hit test from `tag`: most shapes in a library are never shown.
+    shape: OnceCell<Box<swf::Shape>>,
 
-/// Counts a frame, returning the new count.
-pub fn next_frame() -> u32 {
-    FRAME.fetch_add(1, Ordering::Relaxed).wrapping_add(1)
+    tag: Option<(SwfSlice, u8)>,
+
+    scaled_handle: RefCell<Option<Box<TessellationCache>>>,
+
+    /// The frame (`Library::frame`) this shape was last drawn on.
+    last_drawn: Cell<u32>,
 }
 
 impl fmt::Debug for GraphicShared<'_> {
@@ -355,24 +351,39 @@ impl<'gc> GraphicShared<'gc> {
     pub fn from_swf_tag(
         mc: &Mutation<'gc>,
         swf_shape: swf::Shape,
-        tag: Option<(SwfSlice, u8)>,
+        data: Rc<ShapeData>,
         movie: SwfMovie<'gc>,
     ) -> Gc<'gc, Self> {
         let shared = GraphicShared {
             id: swf_shape.id,
             shape_bounds: swf_shape.shape_bounds,
             edge_bounds: swf_shape.edge_bounds,
-            shape: match tag {
-                Some(_) => OnceCell::new(),
-                None => OnceCell::from(Box::new(swf_shape)),
-            },
-            tag,
+            data,
             movie,
             class: Lock::new(None),
-            scaled_handle: RefCell::new(None),
-            last_drawn: Cell::new(0),
         };
         Gc::new(mc, shared)
+    }
+
+    pub fn set_avm2_class(this: Gc<'gc, Self>, mc: &Mutation<'gc>, class: Avm2ClassObject<'gc>) {
+        unlock!(Gc::write(mc, this), GraphicShared, class).set(Some(class));
+    }
+}
+
+impl ShapeData {
+    /// With `tag`, `parsed` may be left out (it is parsed from the tag when first needed).
+    pub fn new(tag: Option<(SwfSlice, u8)>, parsed: Option<swf::Shape>) -> Self {
+        Self {
+            shape: parsed.map(Box::new).map(OnceCell::from).unwrap_or_default(),
+            tag,
+            scaled_handle: RefCell::new(None),
+            last_drawn: Cell::new(0),
+        }
+    }
+
+    /// The tag this was read from, if it can be read again.
+    pub fn tag(&self) -> Option<&(SwfSlice, u8)> {
+        self.tag.as_ref()
     }
 
     /// Drops this shape's tessellations (its meshes) if it hasn't been drawn for `idle` frames:
@@ -385,10 +396,6 @@ impl<'gc> GraphicShared<'gc> {
             self.scaled_handle.take();
         }
         idle
-    }
-
-    pub fn set_avm2_class(this: Gc<'gc, Self>, mc: &Mutation<'gc>, class: Avm2ClassObject<'gc>) {
-        unlock!(Gc::write(mc, this), GraphicShared, class).set(Some(class));
     }
 
     fn shape(&self) -> &swf::Shape {

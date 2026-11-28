@@ -28,7 +28,7 @@ use crate::display_object::interactive::{
 use crate::display_object::{
     Avm1Button, Avm1TextFieldBinding, Avm2Button, BoundsMode, Depth, DisplayObject,
     DisplayObjectBase, DisplayObjectPtr, EditText, GraphicShared, HitTestOptions, MorphShape,
-    TDisplayObject, Text, Video,
+    ShapeData, TDisplayObject, Text, Video,
 };
 use crate::drawing::Drawing;
 use crate::events::{ButtonKeyCode, ClipEvent, ClipEventResult};
@@ -54,6 +54,7 @@ use smallvec::SmallVec;
 use std::cell::{Cell, OnceCell, Ref, RefCell, RefMut};
 use std::cmp::max;
 use std::collections::HashMap;
+use std::rc::Rc;
 use swf::extensions::ReadSwfExt;
 use swf::{
     CharacterId, ClipEventFlag, DefineBitsLossless, FrameLabelData, Point, Rectangle, TagCode,
@@ -3614,14 +3615,19 @@ impl<'gc, 'a> MovieClipShared<'gc> {
         let tag = SwfSlice::from(self.movie()).to_subslice(reader.get_ref());
         // A tag outside the movie's data (empty slice) can't be read again later, so it is
         // parsed now; otherwise only its header is, the rest when the shape is first drawn.
-        let tag = (!tag.is_empty()).then_some((tag, version));
-        let swf_shape = if tag.is_some() {
-            reader.read_define_shape_header(version)?
+        let (swf_shape, data) = if !tag.is_empty() {
+            let header = reader.read_define_shape_header(version)?;
+            (
+                header,
+                context.library.shape_data(self.movie(), tag, version),
+            )
         } else {
-            reader.read_define_shape(version)?
+            let shape = reader.read_define_shape(version)?;
+            let data = Rc::new(ShapeData::new(None, Some(shape.clone())));
+            (shape, data)
         };
         let id = swf_shape.id;
-        let graphic = GraphicShared::from_swf_tag(context.gc(), swf_shape, tag, self.movie());
+        let graphic = GraphicShared::from_swf_tag(context.gc(), swf_shape, data, self.movie());
         self.library_mut(context)
             .register_character(id, Character::Graphic(graphic));
         Ok(())
