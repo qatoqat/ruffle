@@ -2,7 +2,7 @@ use crate::avm1::{PropertyMap as Avm1PropertyMap, PropertyMap};
 use crate::avm2::{Class as Avm2Class, Domain as Avm2Domain};
 use crate::backend::audio::SoundHandle;
 use crate::character::Character;
-use crate::display_object::{Bitmap, DisplayObject, Graphic, MorphShape, Text};
+use crate::display_object::{Bitmap, DisplayObject, Graphic, GraphicShared, MorphShape, Text};
 use crate::font::{Font, FontDescriptor, FontLike, FontQuery, FontType};
 use crate::string::AvmString;
 use crate::tag_utils::{SwfMovie, SwfSlice};
@@ -241,7 +241,7 @@ impl<'gc> MovieLibrary<'gc> {
                 Some(bitmap.instantiate(mc).into())
             }
             Character::EditText(edit_text) => Some(edit_text.instantiate(mc).into()),
-            Character::Graphic(graphic) => Some(graphic.instantiate(mc).into()),
+            Character::Graphic(shared) => Some(Graphic::from_shared(mc, shared).into()),
             Character::MorphShape(morph_shape) => Some(morph_shape.instantiate(mc).into()),
             Character::MovieClip(movie_clip) => Some(movie_clip.instantiate(mc).into()),
             Character::Avm1Button(button) => Some(button.instantiate(mc).into()),
@@ -269,7 +269,7 @@ impl<'gc> MovieLibrary<'gc> {
 
     /// Returns the `Graphic` with the given character ID.
     /// Returns `None` if the ID does not exist or is not a `Graphic`.
-    pub fn get_graphic(&self, id: CharacterId) -> Option<Graphic<'gc>> {
+    pub fn get_graphic(&self, id: CharacterId) -> Option<Gc<'gc, GraphicShared<'gc>>> {
         if let Some(&Character::Graphic(graphic)) = self.characters.get(&id) {
             Some(graphic)
         } else {

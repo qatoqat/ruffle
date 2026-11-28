@@ -27,7 +27,7 @@ use crate::display_object::interactive::{
 };
 use crate::display_object::{
     Avm1Button, Avm1TextFieldBinding, Avm2Button, BoundsMode, Depth, DisplayObject,
-    DisplayObjectBase, DisplayObjectPtr, EditText, Graphic, HitTestOptions, MorphShape,
+    DisplayObjectBase, DisplayObjectPtr, EditText, GraphicShared, HitTestOptions, MorphShape,
     TDisplayObject, Text, Video,
 };
 use crate::drawing::Drawing;
@@ -3599,7 +3599,7 @@ impl<'gc, 'a> MovieClipShared<'gc> {
         let id = swf_shape.id;
         // A tag outside the movie's data (empty slice) can't be read again later.
         let tag = (!tag.is_empty()).then_some((tag, version));
-        let graphic = Graphic::from_swf_tag(context, swf_shape, tag, self.movie());
+        let graphic = GraphicShared::from_swf_tag(context.gc(), swf_shape, tag, self.movie());
         self.library_mut(context)
             .register_character(id, Character::Graphic(graphic));
         Ok(())
@@ -4404,7 +4404,7 @@ impl<'gc, 'a> MovieClip<'gc> {
                                 edit_text.set_avm2_class(activation.gc(), class_object)
                             }
                             Some(Character::Graphic(graphic)) => {
-                                graphic.set_avm2_class(activation.gc(), class_object)
+                                GraphicShared::set_avm2_class(graphic, activation.gc(), class_object)
                             }
                             Some(Character::MovieClip(mc)) => {
                                 mc.set_avm2_class(activation.gc(), Some(class_object))

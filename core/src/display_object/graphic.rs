@@ -46,33 +46,14 @@ pub struct GraphicData<'gc> {
 }
 
 impl<'gc> Graphic<'gc> {
-    /// Construct a `Graphic` from its DefineShape tag. Given the tag's body and version,
-    /// the parsed shape is dropped and read again from the tag when first needed.
-    pub fn from_swf_tag(
-        context: &mut UpdateContext<'gc>,
-        swf_shape: swf::Shape,
-        tag: Option<(SwfSlice, u8)>,
-        movie: SwfMovie<'gc>,
-    ) -> Self {
-        let shared = GraphicShared {
-            id: swf_shape.id,
-            shape_bounds: swf_shape.shape_bounds,
-            edge_bounds: swf_shape.edge_bounds,
-            shape: match tag {
-                Some(_) => OnceCell::new(),
-                None => OnceCell::from(swf_shape),
-            },
-            tag,
-            movie,
-            scaled_handle: RefCell::new(TessellationCache::new()),
-        };
-
+    /// An instance of a shape character placed on the display list.
+    pub fn from_shared(mc: &Mutation<'gc>, shared: Gc<'gc, GraphicShared<'gc>>) -> Self {
         Graphic(Gc::new(
-            context.gc(),
+            mc,
             GraphicData {
                 base: Default::default(),
-                shared: Lock::new(Gc::new(context.gc(), shared)),
-                class: Lock::new(None),
+                shared: Lock::new(shared),
+                class: Lock::new(shared.class.get()),
                 avm2_object: Lock::new(None),
                 drawing: OnceCell::new(),
             },
@@ -85,26 +66,13 @@ impl<'gc> Graphic<'gc> {
             id: 0,
             shape_bounds: Default::default(),
             edge_bounds: Default::default(),
-            shape: OnceCell::from(empty_shape()),
+            shape: OnceCell::from(Box::new(empty_shape())),
             tag: None,
             movie: *context.root_swf,
-            scaled_handle: RefCell::new(TessellationCache::new()),
+            class: Lock::new(None),
+            scaled_handle: RefCell::new(None),
         };
-
-        Graphic(Gc::new(
-            context.gc(),
-            GraphicData {
-                base: Default::default(),
-                shared: Lock::new(Gc::new(context.gc(), shared)),
-                class: Lock::new(None),
-                avm2_object: Lock::new(None),
-                drawing: OnceCell::new(),
-            },
-        ))
-    }
-
-    pub fn instantiate(self, mc: &Mutation<'gc>) -> Self {
-        Self(Gc::new(mc, (*self.0).clone()))
+        Self::from_shared(context.gc(), Gc::new(context.gc(), shared))
     }
 
     pub fn drawing_mut(&self) -> RefMut<'_, Drawing> {
@@ -132,8 +100,7 @@ impl<'gc> Graphic<'gc> {
         // cached tessellation from another instance at a similar scale.
         let shared = self.0.shared.get();
 
-        {
-            let mut cache = shared.scaled_handle.borrow_mut();
+        if let Some(cache) = shared.scaled_handle.borrow_mut().as_mut() {
             if let Some(handle) = cache.find_near_and_touch(current_scale) {
                 // Found a cached handle at a similar scale; reuse it.
                 return handle;
@@ -153,6 +120,7 @@ impl<'gc> Graphic<'gc> {
 
         {
             let mut cache = shared.scaled_handle.borrow_mut();
+            let cache = cache.get_or_insert_with(|| Box::new(TessellationCache::new()));
             tracing::debug!(
                 "Graphic id={} retessellated: new_scale={:.2}, cache_size={}",
                 shared.id,
@@ -225,7 +193,7 @@ impl<'gc> TDisplayObject<'gc> for Graphic<'gc> {
             .library_for_movie_mut(self.movie())
             .get_graphic(id)
         {
-            self.set_shared(context.gc(), new_graphic.0.shared.get());
+            self.set_shared(context.gc(), new_graphic);
         } else {
             tracing::warn!("PlaceObject: expected Graphic at character ID {}", id);
         }
@@ -321,16 +289,21 @@ impl<'gc> TDisplayObject<'gc> for Graphic<'gc> {
     }
 }
 
-/// Data shared between all instances of a Graphic.
+/// A shape character, shared by all its instances: what a movie's library keeps for each
+/// DefineShape (instances are made from it when placed). Movies define many shapes and show
+/// few, so the parsed shape and the tessellations are boxed and made only when drawn.
 #[derive(Collect)]
 #[collect(no_drop)]
-struct GraphicShared<'gc> {
+pub struct GraphicShared<'gc> {
     movie: SwfMovie<'gc>,
     id: CharacterId,
 
+    /// The AVM2 class the SWF's SymbolClass gives this character.
+    class: Lock<Option<Avm2ClassObject<'gc>>>,
+
     /// Parsed on first draw or hit test from `tag`: most shapes in a library are never shown.
     #[collect(require_static)]
-    shape: OnceCell<swf::Shape>,
+    shape: OnceCell<Box<swf::Shape>>,
 
     #[collect(require_static)]
     tag: Option<(SwfSlice, u8)>,
@@ -342,17 +315,49 @@ struct GraphicShared<'gc> {
     edge_bounds: Rectangle<Twips>,
 
     #[collect(require_static)]
-    scaled_handle: RefCell<TessellationCache>,
+    scaled_handle: RefCell<Option<Box<TessellationCache>>>,
 }
 
-impl GraphicShared<'_> {
+impl fmt::Debug for GraphicShared<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GraphicShared").field("id", &self.id).finish()
+    }
+}
+
+impl<'gc> GraphicShared<'gc> {
+    /// The character for a DefineShape tag. Given the tag's body and version, the parsed shape
+    /// is dropped and read again from the tag when first needed.
+    pub fn from_swf_tag(
+        mc: &Mutation<'gc>,
+        swf_shape: swf::Shape,
+        tag: Option<(SwfSlice, u8)>,
+        movie: SwfMovie<'gc>,
+    ) -> Gc<'gc, Self> {
+        let shared = GraphicShared {
+            id: swf_shape.id,
+            shape_bounds: swf_shape.shape_bounds,
+            edge_bounds: swf_shape.edge_bounds,
+            shape: match tag {
+                Some(_) => OnceCell::new(),
+                None => OnceCell::from(Box::new(swf_shape)),
+            },
+            tag,
+            movie,
+            class: Lock::new(None),
+            scaled_handle: RefCell::new(None),
+        };
+        Gc::new(mc, shared)
+    }
+
+    pub fn set_avm2_class(this: Gc<'gc, Self>, mc: &Mutation<'gc>, class: Avm2ClassObject<'gc>) {
+        unlock!(Gc::write(mc, this), GraphicShared, class).set(Some(class));
+    }
+
     fn shape(&self) -> &swf::Shape {
         self.shape.get_or_init(|| {
             let (tag, version) = self.tag.as_ref().expect("unparsed shapes keep their tag");
             // Parsed once already when the shape was defined.
-            tag.read_from(0)
-                .read_define_shape(*version)
-                .unwrap_or_else(|_| empty_shape())
+            Box::new(tag.read_from(0).read_define_shape(*version).unwrap_or_else(|_| empty_shape()))
         })
     }
 }
