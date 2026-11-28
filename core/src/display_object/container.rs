@@ -386,6 +386,7 @@ pub trait TDisplayObjectContainer<'gc>:
             ChildContainer::remove_child_from_render_list(this, child, context);
 
         if removed_from_render_list {
+            crate::display_object::release_bitmap_caches(child);
             if !this.raw_container().is_action_script_3() {
                 child.avm1_unload(context);
             } else if child.object2().is_some() {

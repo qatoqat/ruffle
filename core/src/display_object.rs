@@ -995,6 +995,21 @@ struct DrawCacheInfo {
     filters: Vec<Filter>,
 }
 
+/// Frees the cacheAsBitmap textures of `object` and everything under it, as it leaves the display
+/// list. A removed object can wait a long time for the collector, which doesn't see texture
+/// memory, so a client making a filtered clip each frame piled up hundreds of MB of textures. A
+/// cache is rebuilt on its next render if the object comes back.
+pub fn release_bitmap_caches(object: DisplayObject<'_>) {
+    if let Some(cache) = &mut *object.base().bitmap_cache_mut() {
+        cache.clear();
+    }
+    if let Some(container) = object.as_container() {
+        for child in container.iter_render_list() {
+            release_bitmap_caches(child);
+        }
+    }
+}
+
 pub fn render_base<'gc>(
     this: DisplayObject<'gc>,
     context: &mut RenderContext<'_, 'gc>,
