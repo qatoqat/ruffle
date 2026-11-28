@@ -10,6 +10,64 @@ use url::Url;
 
 pub type SwfStream<'a> = swf::read::Reader<'a>;
 
+/// Shared, immutable SWF bytes: owned, or part of something else that holds them, such as a
+/// memory-mapped file, so that a movie needs no copy of its own.
+#[derive(Clone)]
+pub struct SwfBytes {
+    owner: Arc<dyn AsRef<[u8]> + Send + Sync>,
+    start: usize,
+    end: usize,
+}
+
+impl SwfBytes {
+    pub fn new(owner: Arc<dyn AsRef<[u8]> + Send + Sync>) -> Self {
+        let end = (*owner).as_ref().len();
+        Self {
+            owner,
+            start: 0,
+            end,
+        }
+    }
+
+    /// The same bytes' `range`, sharing their owner.
+    pub fn slice(&self, range: std::ops::Range<usize>) -> Self {
+        assert!(range.start <= range.end && self.start + range.end <= self.end);
+        Self {
+            owner: self.owner.clone(),
+            start: self.start + range.start,
+            end: self.start + range.end,
+        }
+    }
+}
+
+gc_arena::static_collect!(SwfBytes);
+
+impl From<Vec<u8>> for SwfBytes {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self::new(Arc::new(bytes))
+    }
+}
+
+impl Default for SwfBytes {
+    fn default() -> Self {
+        Vec::new().into()
+    }
+}
+
+impl Deref for SwfBytes {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        &(*self.owner).as_ref()[self.start..self.end]
+    }
+}
+
+impl Debug for SwfBytes {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        write!(f, "SwfBytes({} bytes)", self.end - self.start)
+    }
+}
+
 /// A shared pointer to a `SwfMovieData`.
 #[derive(Clone, Collect, Copy, Debug)]
 #[collect(no_drop)]
@@ -80,7 +138,7 @@ pub struct SwfMovieData {
     header: HeaderExt,
 
     /// Uncompressed SWF data.
-    data: Arc<Vec<u8>>,
+    data: SwfBytes,
 
     /// The URL the SWF was downloaded from.
     url: String,
@@ -130,7 +188,7 @@ impl SwfMovieData {
         let sandbox_type = SandboxType::infer(url.as_str(), &header);
         Self {
             header,
-            data: Arc::new(Vec::new()),
+            data: SwfBytes::default(),
             url,
             loader_url,
             parameters: Vec::new(),
@@ -160,7 +218,7 @@ impl SwfMovieData {
         Self {
             header,
             compressed_len,
-            data: Arc::new(Vec::new()),
+            data: SwfBytes::default(),
             url,
             loader_url,
             parameters: Vec::new(),
@@ -187,7 +245,7 @@ impl SwfMovieData {
         Self {
             header,
             compressed_len: compressed_data.len(),
-            data: Arc::new(compressed_data),
+            data: SwfBytes::from(compressed_data),
             url,
             loader_url,
             parameters: Vec::new(),
@@ -211,7 +269,7 @@ impl SwfMovieData {
         let sandbox_type = SandboxType::infer(movie_url.as_str(), &header);
         Self {
             header,
-            data: Arc::new(Vec::new()),
+            data: SwfBytes::default(),
             url: movie_url,
             loader_url: None,
             parameters: Vec::new(),
@@ -248,12 +306,44 @@ impl SwfMovieData {
 
         let mut movie = Self {
             header: swf_buf.header,
-            data: Arc::new(swf_buf.data),
+            data: SwfBytes::from(swf_buf.data),
             url,
             loader_url,
             parameters: Vec::new(),
             encoding,
             compressed_len,
+            is_movie: true,
+            force_avm1: false,
+            is_from_bytes: load_bytes_info.is_some(),
+            sandbox_type,
+        };
+        movie.append_parameters_from_url();
+        Ok(movie)
+    }
+
+    /// Like `from_data`, but an uncompressed SWF is used in place: the movie shares `swf`
+    /// (which may be a memory-mapped file) instead of copying it.
+    pub fn from_shared(
+        swf: SwfBytes,
+        url: String,
+        loader_url: Option<String>,
+        load_bytes_info: Option<LoadBytesInfo>,
+    ) -> Result<Self, swf::error::Error> {
+        let Ok((header, tags)) = swf::read::read_uncompressed_swf_header(&swf) else {
+            return Self::from_data(&swf, url, loader_url, load_bytes_info);
+        };
+        let encoding = swf::SwfStr::encoding_for_version(header.version());
+        let sandbox_type = load_bytes_info
+            .map(|i| i.loader_sandbox_type)
+            .unwrap_or_else(|| SandboxType::infer(url.as_str(), &header));
+        let mut movie = Self {
+            header,
+            data: swf.slice(tags),
+            url,
+            loader_url,
+            parameters: Vec::new(),
+            encoding,
+            compressed_len: swf.len(),
             is_movie: true,
             force_avm1: false,
             is_from_bytes: load_bytes_info.is_some(),
@@ -278,7 +368,7 @@ impl SwfMovieData {
         let sandbox_type = SandboxType::infer(url.as_str(), &header);
         let mut movie = Self {
             header,
-            data: Arc::new(Vec::new()),
+            data: SwfBytes::default(),
             url,
             loader_url: None,
             parameters: Vec::new(),
@@ -433,7 +523,7 @@ impl Debug for SwfMovieData {
 #[derive(Debug, Clone, Collect)]
 #[collect(no_drop)]
 pub struct SwfSlice {
-    entire_data: Arc<Vec<u8>>,
+    entire_data: SwfBytes,
     swf_version: u8,
 
     pub start: usize,

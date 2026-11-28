@@ -131,7 +131,42 @@ pub fn decompress_swf<'a, R: Read + 'a>(mut input: R) -> Result<SwfBuf> {
         log::warn!("SWF length doesn't match header, may be corrupt");
     }
 
-    let mut reader = Reader::new(&data, version);
+    let (header, offset) = read_header_ext(&data, version, compression, uncompressed_len)?;
+    data.drain(..offset);
+    Ok(SwfBuf { header, data })
+}
+
+/// Reads the header of an uncompressed (`FWS`) SWF in place, returning it and the range of
+/// `swf` its tags are in, so that the SWF can be used without copying it. Like
+/// `decompress_swf`, the data stops at the length the header declares.
+pub fn read_uncompressed_swf_header(swf: &[u8]) -> Result<(HeaderExt, std::ops::Range<usize>)> {
+    if swf.len() < 8 || &swf[..3] != b"FWS" {
+        return Err(Error::invalid_data("Not an uncompressed SWF"));
+    }
+    let version = swf[3];
+    if version == 0 {
+        return Err(Error::invalid_data("Invalid SWF version"));
+    }
+    let uncompressed_len = u32::from_le_bytes([swf[4], swf[5], swf[6], swf[7]]);
+    let body_len = uncompressed_len
+        .checked_sub(8)
+        .ok_or_else(|| Error::invalid_data("Malformed SWF length"))? as usize;
+    let end = 8 + body_len.min(swf.len() - 8);
+    let (header, offset) =
+        read_header_ext(&swf[8..end], version, Compression::None, uncompressed_len)?;
+    Ok((header, 8 + offset..end))
+}
+
+/// Parses the stage header at the start of `data` (an SWF after its first 8 bytes) and peeks at
+/// the first tags for FileAttributes and SetBackgroundColor; returns the header and the offset
+/// of the first tag.
+fn read_header_ext(
+    data: &[u8],
+    version: u8,
+    compression: Compression,
+    uncompressed_len: u32,
+) -> Result<(HeaderExt, usize)> {
+    let mut reader = Reader::new(data, version);
     let stage_size = reader.read_rectangle()?;
     let frame_rate = reader.read_fixed8()?;
     let num_frames = reader.read_u16()?;
@@ -142,19 +177,14 @@ pub fn decompress_swf<'a, R: Read + 'a>(mut input: R) -> Result<SwfBuf> {
         frame_rate,
         num_frames,
     };
-
-    // Remove the header.
-    // As an alternative we could return the entire original buffer with header length,
-    // but that's a nontrivial API change, probably not worth the effort.
     let offset = reader.as_slice().as_ptr() as usize - data.as_ptr() as usize;
-    data.drain(..offset);
+    let data = &data[offset..];
 
     // Parse the first two tags, searching for the FileAttributes and SetBackgroundColor tags.
     // This metadata is useful, so we want to return it along with the header.
     // Note that we don't use `read_tag`, as it would parse tags we may not care about, leading
     // to wasted work.
-    let mut reader = Reader::new(&data, version);
-
+    let mut reader = Reader::new(data, version);
     // In SWF8+, FileAttributes should be the first tag in the SWF.
     // FileAttributes anywhere else in the SWF are ignored.
     let mut tag = reader.read_raw_tag();
@@ -183,15 +213,15 @@ pub fn decompress_swf<'a, R: Read + 'a>(mut input: R) -> Result<SwfBuf> {
         tag = reader.read_raw_tag();
     }
 
-    Ok(SwfBuf {
-        header: HeaderExt {
+    Ok((
+        HeaderExt {
             header,
             file_attributes,
             background_color,
             uncompressed_len: uncompressed_len as i32,
         },
-        data,
-    })
+        offset,
+    ))
 }
 
 #[cfg(feature = "flate2")]
@@ -2677,6 +2707,32 @@ pub mod tests {
 
     fn read_from_file(path: &str) -> SwfBuf {
         try_read_from_file(path).unwrap()
+    }
+
+    /// Reading an uncompressed SWF's header in place gives what `decompress_swf` does.
+    #[test]
+    fn read_uncompressed_swf_header_matches_decompress() {
+        let mut checked = 0;
+        for entry in std::fs::read_dir("tests/swfs").unwrap() {
+            let path = entry.unwrap().path();
+            let data = std::fs::read(&path).unwrap();
+            if path.extension().is_none_or(|e| e != "swf") || !data.starts_with(b"FWS") {
+                assert!(read_uncompressed_swf_header(&data).is_err());
+                continue;
+            }
+            let Ok(buf) = decompress_swf(&data[..]) else {
+                continue;
+            };
+            let (header, range) = read_uncompressed_swf_header(&data).unwrap();
+            assert_eq!(
+                format!("{header:?}"),
+                format!("{:?}", buf.header),
+                "{path:?}"
+            );
+            assert_eq!(&data[range], &buf.data[..], "{path:?}");
+            checked += 1;
+        }
+        assert!(checked > 10);
     }
 
     pub fn read_tag_bytes_from_file_with_index(

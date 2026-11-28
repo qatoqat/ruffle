@@ -35,7 +35,7 @@ use crate::limits::ExecutionLimit;
 use crate::player::{Player, PostFrameCallback};
 use crate::streams::{NetStream, NetStreamHandle};
 use crate::string::{AvmString, StringContext};
-use crate::tag_utils::{SwfMovie, SwfMovieData};
+use crate::tag_utils::{SwfBytes, SwfMovie, SwfMovieData};
 use crate::vminterface::Instantiator;
 use chardetng::EncodingDetector;
 use encoding_rs::{UTF_8, WINDOWS_1252};
@@ -509,6 +509,20 @@ impl Default for LoadManager<'_> {
     }
 }
 
+/// Like `wait_for_full_response`, with the body as shared bytes (see `SuccessResponse::shared_body`).
+async fn wait_for_shared_response(
+    response: OwnedFuture<Box<dyn SuccessResponse>, ErrorResponse>,
+) -> Result<(SwfBytes, String, u16, bool), ErrorResponse> {
+    let response = response.await?;
+    let url = response.url().to_string();
+    let status = response.status();
+    let redirected = response.redirected();
+    match response.shared_body().await {
+        Ok(body) => Ok((body, url, status, redirected)),
+        Err(error) => Err(ErrorResponse { url, error }),
+    }
+}
+
 async fn wait_for_full_response(
     response: OwnedFuture<Box<dyn SuccessResponse>, ErrorResponse>,
 ) -> Result<(Vec<u8>, String, u16, bool), ErrorResponse> {
@@ -756,7 +770,7 @@ impl<'gc> MovieLoader<'gc> {
                 MovieLoader::movie_loader_start(handle, uc)
             })?;
 
-            let response = wait_for_full_response(fetch).await;
+            let response = wait_for_shared_response(fetch).await;
             let player = player.lock().unwrap();
             match response {
                 Ok((body, url, status, redirected)) if replacing_root_movie => {
@@ -780,14 +794,14 @@ impl<'gc> MovieLoader<'gc> {
         mut player: MutexGuard<'_, Player>,
         handle: LoaderHandle,
         loader_url: Option<String>,
-        body: Vec<u8>,
+        body: SwfBytes,
         url: String,
         status: u16,
         redirected: bool,
     ) -> Result<(), Error> {
         ContentType::sniff(&body).expect(ContentType::Swf)?;
 
-        let movie = SwfMovieData::from_data(&body, url, loader_url, None)?;
+        let movie = SwfMovieData::from_shared(body.clone(), url, loader_url, None)?;
         player.mutate_with_update_context(|uc| {
             // Make a copy of the properties on the root, so we can put them back after replacing it
             let mut root_properties: IndexMap<AvmString, Value> = IndexMap::new();
@@ -839,7 +853,7 @@ impl<'gc> MovieLoader<'gc> {
         mut player: MutexGuard<'_, Player>,
         handle: LoaderHandle,
         loader_url: Option<String>,
-        body: Vec<u8>,
+        body: SwfBytes,
         url: String,
         status: u16,
         redirected: bool,
@@ -848,7 +862,7 @@ impl<'gc> MovieLoader<'gc> {
             MovieLoader::movie_loader_data(
                 handle,
                 uc,
-                &body,
+                body,
                 url.to_string(),
                 status,
                 redirected,
@@ -919,7 +933,7 @@ impl<'gc> MovieLoader<'gc> {
         MovieLoader::movie_loader_data(
             handle,
             uc,
-            &bytes,
+            bytes.into(),
             generated_url,
             0,
             false,
@@ -1657,19 +1671,28 @@ impl<'gc> MovieLoader<'gc> {
     fn movie_loader_data(
         handle: LoaderHandle,
         uc: &mut UpdateContext<'gc>,
-        data: &[u8],
+        shared: SwfBytes,
         url: String,
         status: u16,
         redirected: bool,
         loader_url: Option<String>,
     ) -> Result<(), Error> {
+        let data: &[u8] = &shared;
         let sniffed_type = ContentType::sniff(data);
         let length = data.len();
 
         if sniffed_type == ContentType::Unknown
             && let Ok(data) = extract_swz(data)
         {
-            return Self::movie_loader_data(handle, uc, &data, url, status, redirected, loader_url);
+            return Self::movie_loader_data(
+                handle,
+                uc,
+                data.into(),
+                url,
+                status,
+                redirected,
+                loader_url,
+            );
         }
         let (clip, vm_data) = match uc.load_manager.get_loader(handle) {
             Some(Self {
@@ -1713,8 +1736,8 @@ impl<'gc> MovieLoader<'gc> {
 
         let movie = match sniffed_type {
             ContentType::Swf => {
-                let mut movie = SwfMovieData::from_data(
-                    data,
+                let mut movie = SwfMovieData::from_shared(
+                    shared.clone(),
                     url.clone(),
                     loader_url.clone(),
                     load_bytes_info,

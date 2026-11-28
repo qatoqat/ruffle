@@ -217,6 +217,13 @@ pub trait SuccessResponse {
     /// This method consumes the response.
     fn body(self: Box<Self>) -> OwnedFuture<Vec<u8>, Error>;
 
+    /// The body as shared bytes, which a frontend may back with something it already holds,
+    /// such as a memory-mapped file, so that a movie needs no copy of its own.
+    fn shared_body(self: Box<Self>) -> OwnedFuture<ruffle_common::tag_utils::SwfBytes, Error> {
+        let body = self.body();
+        Box::pin(async move { body.await.map(Into::into) })
+    }
+
     /// The text encoding listed in the HTTP response header if existing.
     fn text_encoding(&self) -> Option<&'static Encoding>;
 
