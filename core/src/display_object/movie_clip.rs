@@ -2348,13 +2348,18 @@ impl<'gc> MovieClip<'gc> {
                 self.avm1_root(),
             );
 
-            ClipEvent::BUTTON_EVENT_METHODS
-                .iter()
-                .copied()
-                .any(|handler| {
-                    let handler = AvmString::new_utf8(activation.gc(), handler);
-                    object.has_property(&mut activation, handler)
-                })
+            // Runs for every clip on every mouse pick, so the handler names are the interned
+            // strings, not ones allocated each time.
+            let handlers = [
+                istr!(&activation, "onDragOver"),
+                istr!(&activation, "onDragOut"),
+                istr!(&activation, "onPress"),
+                istr!(&activation, "onRelease"),
+                istr!(&activation, "onReleaseOutside"),
+                istr!(&activation, "onRollOut"),
+                istr!(&activation, "onRollOver"),
+            ];
+            handlers.into_iter().any(|handler| object.has_property(&mut activation, handler))
         } else {
             false
         }
