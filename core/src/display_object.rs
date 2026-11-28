@@ -54,7 +54,7 @@ pub use bitmap::{Bitmap, BitmapClass};
 #[allow(unused)]
 pub use edit_text::LayoutDebugBoxesFlag;
 pub use edit_text::{AutoSizeMode, EditText, TextSelection};
-pub use graphic::{Graphic, GraphicShared};
+pub use graphic::{Graphic, GraphicShared, next_frame as next_graphic_frame};
 pub use interactive::{Avm2MousePick, InteractiveObject, TInteractiveObject};
 pub use loader_display::LoaderDisplay;
 pub use morph_shape::MorphShape;

@@ -17,7 +17,8 @@ use gc_arena::{Collect, Gc, Mutation};
 use ruffle_common::utils::HasPrefixField;
 use ruffle_render::backend::ShapeHandle;
 use ruffle_render::commands::CommandHandler;
-use std::cell::{OnceCell, RefCell, RefMut};
+use std::cell::{Cell, OnceCell, RefCell, RefMut};
+use std::sync::atomic::{AtomicU32, Ordering};
 use swf::{CharacterId, Point, Rectangle, Twips};
 
 #[derive(Clone, Collect, Copy)]
@@ -71,6 +72,7 @@ impl<'gc> Graphic<'gc> {
             movie: *context.root_swf,
             class: Lock::new(None),
             scaled_handle: RefCell::new(None),
+            last_drawn: Cell::new(0),
         };
         Self::from_shared(context.gc(), Gc::new(context.gc(), shared))
     }
@@ -99,6 +101,7 @@ impl<'gc> Graphic<'gc> {
         // Since graphics are created from a shared shape, we may be able to reuse a
         // cached tessellation from another instance at a similar scale.
         let shared = self.0.shared.get();
+        shared.last_drawn.set(FRAME.load(Ordering::Relaxed));
 
         if let Some(cache) = shared.scaled_handle.borrow_mut().as_mut() {
             if let Some(handle) = cache.find_near_and_touch(current_scale) {
@@ -320,6 +323,18 @@ pub struct GraphicShared<'gc> {
 
     #[collect(require_static)]
     scaled_handle: RefCell<Option<Box<TessellationCache>>>,
+
+    /// The `FRAME` this shape was last drawn on.
+    #[collect(require_static)]
+    last_drawn: Cell<u32>,
+}
+
+/// Frames run so far, for telling which shapes haven't been drawn in a while.
+static FRAME: AtomicU32 = AtomicU32::new(0);
+
+/// Counts a frame, returning the new count.
+pub fn next_frame() -> u32 {
+    FRAME.fetch_add(1, Ordering::Relaxed).wrapping_add(1)
 }
 
 impl fmt::Debug for GraphicShared<'_> {
@@ -351,8 +366,18 @@ impl<'gc> GraphicShared<'gc> {
             movie,
             class: Lock::new(None),
             scaled_handle: RefCell::new(None),
+            last_drawn: Cell::new(0),
         };
         Gc::new(mc, shared)
+    }
+
+    /// Drops this shape's tessellations (its meshes) if it hasn't been drawn for `idle` frames:
+    /// a library outlives the clips that drew it, often for good (a client's closure holding
+    /// its room), and the next draw tessellates again.
+    pub fn release_idle_tessellation(&self, now: u32, idle: u32) {
+        if now.wrapping_sub(self.last_drawn.get()) > idle {
+            self.scaled_handle.take();
+        }
     }
 
     pub fn set_avm2_class(this: Gc<'gc, Self>, mc: &Mutation<'gc>, class: Avm2ClassObject<'gc>) {

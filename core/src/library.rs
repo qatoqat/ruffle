@@ -531,6 +531,21 @@ impl<'gc> Library<'gc> {
         self.movie_libraries.get_or_insert_mut(movie)
     }
 
+    /// Drops the meshes of library shapes not drawn for `idle` frames (see
+    /// `GraphicShared::release_idle_tessellation`).
+    pub fn release_idle_tessellations(&self, now: u32, idle: u32) {
+        for movie in self.known_movies() {
+            let Some(library) = self.library_for_movie(movie) else {
+                continue;
+            };
+            for character in library.characters().values() {
+                if let Character::Graphic(shared) = character {
+                    shared.release_idle_tessellation(now, idle);
+                }
+            }
+        }
+    }
+
     pub fn known_movies(&self) -> impl Iterator<Item = SwfMovie<'gc>> {
         self.movie_libraries.known_movies()
     }

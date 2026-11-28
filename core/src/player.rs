@@ -2418,6 +2418,17 @@ impl Player {
 
         Self::collect(&mut self.gc_arena.borrow_mut());
 
+        // About every 10 s, drop the meshes of shapes not drawn in the last ~25 s.
+        let frame = crate::display_object::next_graphic_frame();
+        if frame % 240 == 0 {
+            self.gc_arena.borrow().mutate(|_, root| {
+                root.data
+                    .borrow()
+                    .library
+                    .release_idle_tessellations(frame, 600);
+            });
+        }
+
         rval
     }
 
