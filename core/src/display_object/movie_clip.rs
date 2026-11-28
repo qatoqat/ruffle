@@ -3098,7 +3098,10 @@ impl<'gc> TInteractiveObject<'gc> for MovieClip<'gc> {
                 }
             }
 
-            let local_matrix = self.global_to_local_matrix()?;
+            // A zero-scale clip and everything in it can't be hit. Its ancestors passed this same
+            // check, so its own matrix decides; the stage-to-local matrix (a walk up through all
+            // of them, and an inverse) is only made below if its drawing needs testing.
+            self.base().matrix().inverse()?;
 
             // Maybe we could skip recursing down at all if !world_bounds.contains(point),
             // but a child button can have an invisible hit area outside the parent's bounds.
@@ -3152,6 +3155,7 @@ impl<'gc> TInteractiveObject<'gc> for MovieClip<'gc> {
             if self.mouse_enabled()
                 && check_non_interactive
                 && let Some(drawing) = self.drawing()
+                && let Some(local_matrix) = self.global_to_local_matrix()
                 && drawing.hit_test(local_matrix * point, &local_matrix)
             {
                 return Some(this);
