@@ -136,11 +136,7 @@ impl<'gc> TDisplayObject<'gc> for Text<'gc> {
     }
 
     fn render_self(self, context: &mut RenderContext<'_, 'gc>) {
-        if !context.is_offscreen
-            && !self
-                .world_bounds(BoundsMode::Engine)
-                .intersects(&context.stage.view_bounds())
-        {
+        if self.culled(context) {
             // Off-screen; culled
             return;
         }

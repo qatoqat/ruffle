@@ -1464,6 +1464,27 @@ pub trait TDisplayObject<'gc>:
         self.bounds_with_transform(&self.local_to_global_matrix_without_own_scroll_rect(), mode)
     }
 
+    /// Whether drawing this object now would land entirely outside the stage's view, so it
+    /// can be skipped. Uses the matrix already on the transform stack rather than walking
+    /// up the parents (as `world_bounds` does) for every shape drawn; with a scroll rect of
+    /// its own, it takes the long way.
+    #[no_dynamic]
+    fn culled(self, context: &RenderContext<'_, 'gc>) -> bool {
+        if context.is_offscreen {
+            return false;
+        }
+        let stage = context.stage;
+        if self.has_scroll_rect() {
+            return !self
+                .world_bounds(BoundsMode::Engine)
+                .intersects(&stage.view_bounds());
+        }
+        let bounds = context.transform_stack.transform().matrix * self.self_bounds(BoundsMode::Engine);
+        // A pixel of slack for rounding between the two spaces (a draw too many is harmless).
+        let view = (stage.view_matrix() * stage.view_bounds()).grow(Twips::new(20));
+        !bounds.intersects(&view)
+    }
+
     /// The world bounding box of this object, as reported by `Transform.pixelBounds`.
     fn pixel_bounds(self, mode: BoundsMode) -> Rectangle<Twips> {
         self.world_bounds(mode)
