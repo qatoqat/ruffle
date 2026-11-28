@@ -1554,6 +1554,33 @@ impl<'a> Reader<'a> {
         ))
     }
 
+    /// Reads only a DefineShape tag's header (id, bounds, edge bounds and flags), leaving its
+    /// styles and records empty: what a player needs until it draws the shape.
+    pub fn read_define_shape_header(&mut self, version: u8) -> Result<Shape> {
+        let id = self.read_u16()?;
+        let shape_bounds = self.read_rectangle()?;
+        let (edge_bounds, flags) = if version >= 4 {
+            (
+                self.read_rectangle()?,
+                ShapeFlag::from_bits_truncate(self.read_u8()?),
+            )
+        } else {
+            (shape_bounds, ShapeFlag::HAS_NON_SCALING_STROKES)
+        };
+        Ok(Shape {
+            version,
+            id,
+            shape_bounds,
+            edge_bounds,
+            flags,
+            styles: ShapeStyles {
+                fill_styles: Vec::new(),
+                line_styles: Vec::new(),
+            },
+            shape: Vec::new(),
+        })
+    }
+
     pub fn read_define_shape(&mut self, version: u8) -> Result<Shape> {
         let id = self.read_u16()?;
         let shape_bounds = self.read_rectangle()?;
@@ -2707,6 +2734,46 @@ pub mod tests {
 
     fn read_from_file(path: &str) -> SwfBuf {
         try_read_from_file(path).unwrap()
+    }
+
+    /// A DefineShape header read alone matches the full parse's header, on every shape in the
+    /// fixtures.
+    #[test]
+    fn read_define_shape_header_matches_full() {
+        let mut checked = 0;
+        for entry in std::fs::read_dir("tests/swfs").unwrap() {
+            let path = entry.unwrap().path();
+            let Ok(buf) = decompress_swf(&std::fs::read(&path).unwrap()[..]) else {
+                continue;
+            };
+            let mut reader = Reader::new(&buf.data, buf.header.version());
+            while let Ok((code, tag_reader)) = reader.read_raw_tag() {
+                let version = match TagCode::from_u16(code) {
+                    Some(TagCode::DefineShape) => 1,
+                    Some(TagCode::DefineShape2) => 2,
+                    Some(TagCode::DefineShape3) => 3,
+                    Some(TagCode::DefineShape4) => 4,
+                    Some(TagCode::End) => break,
+                    _ => continue,
+                };
+                let bytes = tag_reader.get_ref();
+                let (mut a, mut b) = (
+                    Reader::new(bytes, buf.header.version()),
+                    Reader::new(bytes, buf.header.version()),
+                );
+                let Ok(full) = a.read_define_shape(version) else {
+                    continue;
+                };
+                let head = b.read_define_shape_header(version).unwrap();
+                assert_eq!(
+                    (head.id, head.shape_bounds, head.edge_bounds, head.flags),
+                    (full.id, full.shape_bounds, full.edge_bounds, full.flags),
+                    "{path:?}"
+                );
+                checked += 1;
+            }
+        }
+        assert!(checked > 5, "{checked}");
     }
 
     /// Reading an uncompressed SWF's header in place gives what `decompress_swf` does.

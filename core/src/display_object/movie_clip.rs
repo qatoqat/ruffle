@@ -3612,10 +3612,15 @@ impl<'gc, 'a> MovieClipShared<'gc> {
         version: u8,
     ) -> Result<(), Error> {
         let tag = SwfSlice::from(self.movie()).to_subslice(reader.get_ref());
-        let swf_shape = reader.read_define_shape(version)?;
-        let id = swf_shape.id;
-        // A tag outside the movie's data (empty slice) can't be read again later.
+        // A tag outside the movie's data (empty slice) can't be read again later, so it is
+        // parsed now; otherwise only its header is, the rest when the shape is first drawn.
         let tag = (!tag.is_empty()).then_some((tag, version));
+        let swf_shape = if tag.is_some() {
+            reader.read_define_shape_header(version)?
+        } else {
+            reader.read_define_shape(version)?
+        };
+        let id = swf_shape.id;
         let graphic = GraphicShared::from_swf_tag(context.gc(), swf_shape, tag, self.movie());
         self.library_mut(context)
             .register_character(id, Character::Graphic(graphic));
