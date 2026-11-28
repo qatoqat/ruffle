@@ -3277,10 +3277,13 @@ impl<'gc> TInteractiveObject<'gc> for MovieClip<'gc> {
                 return propagate.combine_with_parent(self.into());
             }
 
-            // Check drawing, because this selects the current clip, it must have mouse enabled
-            if self.world_bounds(BoundsMode::Engine).contains(point)
-                && let Some(drawing) = self.drawing()
-                && drawing.hit_test(local_matrix * point, &local_matrix)
+            // Check drawing, because this selects the current clip, it must have mouse enabled.
+            // The drawing's own bounds are the early out: the clip's world bounds, a walk over
+            // all its descendants on every pick, cost far more than they save.
+            let local_point = local_matrix * point;
+            if let Some(drawing) = self.drawing()
+                && drawing.self_bounds(true).contains(local_point)
+                && drawing.hit_test(local_point, &local_matrix)
             {
                 return if self.mouse_enabled() {
                     Avm2MousePick::Hit(self.into())
