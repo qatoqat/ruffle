@@ -1030,7 +1030,8 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         let success = if let Some(object) = object.as_object(self) {
             object.delete(self, name)
         } else {
-            avm_warn!(self, "Cannot delete property {} from {:?}", name, object);
+            // Quietly false in Flash, and common in content.
+            tracing::debug!("Cannot delete property {} from {:?}", name, object);
             false
         };
         self.context.avm1.push(success.into());
@@ -1123,7 +1124,8 @@ impl<'a, 'gc> Activation<'a, 'gc> {
                 self.stack_push(k.into());
             }
         } else {
-            avm_warn!(self, "Cannot enumerate {:?}", value);
+            // Enumerating nothing (or a removed clip) does nothing in Flash, and is common.
+            tracing::debug!("Cannot enumerate {:?}", value);
         }
 
         Ok(FrameControl::Continue)
