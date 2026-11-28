@@ -1127,7 +1127,24 @@ impl<'gc> EditText<'gc> {
     {
         // Skip lines that are off-screen.
         let lines_to_skip = self.scroll().saturating_sub(1);
+        // And lines wholly outside the viewport: a tall field in a scrolled panel (a log) would
+        // otherwise draw every glyph of thousands of lines no one can see, each frame.
+        let viewport = (!context.is_offscreen).then(|| {
+            let size = context.renderer.viewport_dimensions();
+            Rectangle {
+                x_min: Twips::ZERO,
+                y_min: Twips::ZERO,
+                x_max: Twips::from_pixels(size.width.into()),
+                y_max: Twips::from_pixels(size.height.into()),
+            }
+        });
+        let matrix = context.transform_stack.transform().matrix;
         for line in self.0.layout.borrow().lines().iter().skip(lines_to_skip) {
+            if let Some(viewport) = &viewport
+                && !(matrix * Rectangle::<Twips>::from(line.bounds())).intersects(viewport)
+            {
+                continue;
+            }
             f(context, line);
         }
     }
