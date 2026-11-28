@@ -216,6 +216,10 @@ pub struct MovieClipData<'gc> {
     flags: Cell<MovieClipFlags>,
     clip_event_flags: Cell<ClipEventFlag>,
 
+    /// `is_button_mode`'s handler check, and the `button_generation` it was made at.
+    #[collect(require_static)]
+    button_handlers: Cell<Option<(u64, bool)>>,
+
     has_pending_script: Cell<bool>,
 
     /// Force enable button mode, which causes all mouse-related events to
@@ -254,6 +258,7 @@ impl<'gc> MovieClipData<'gc> {
             object2: Lock::new(None),
             clip_event_handlers: OnceCell::new(),
             clip_event_flags: Cell::new(ClipEventFlag::empty()),
+            button_handlers: Cell::new(None),
             flags: Cell::new(MovieClipFlags::empty()),
             drawing: OnceCell::new(),
             avm2_enabled: Cell::new(true),
@@ -2342,6 +2347,13 @@ impl<'gc> MovieClip<'gc> {
         } else if self.avm1_parent().is_none() {
             false
         } else if let Some(object) = self.0.object1.get() {
+            // Unchanged unless some object's handlers or prototype changed since last time.
+            let generation = crate::avm1::property_map::button_generation();
+            if let Some((seen, handlers)) = self.0.button_handlers.get()
+                && seen == generation
+            {
+                return handlers;
+            }
             let mut activation = Avm1Activation::from_nothing(
                 context,
                 ActivationIdentifier::root("[Mouse Pick]"),
@@ -2359,7 +2371,9 @@ impl<'gc> MovieClip<'gc> {
                 istr!(&activation, "onRollOut"),
                 istr!(&activation, "onRollOver"),
             ];
-            handlers.into_iter().any(|handler| object.has_property(&mut activation, handler))
+            let any = handlers.into_iter().any(|handler| object.has_property(&mut activation, handler));
+            self.0.button_handlers.set(Some((generation, any)));
+            any
         } else {
             false
         }
