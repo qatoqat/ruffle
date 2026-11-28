@@ -682,6 +682,14 @@ impl Player {
         self.audio.set_volume(volume)
     }
 
+    /// Where a point of the stage (in stage pixels) shows in the viewport (in its pixels), as
+    /// the stage is scaled and letterboxed now.
+    pub fn stage_to_viewport(&mut self, x: f64, y: f64) -> (f64, f64) {
+        let matrix = self.mutate_with_update_context(|context| context.stage.view_matrix());
+        let point = matrix * Point::from_pixels(x, y);
+        (point.x.to_pixels(), point.y.to_pixels())
+    }
+
     /// Volume levels (0–100) for sounds by the URL of the movie they play in: the first rule
     /// whose text the URL contains, else `default`; on top of the master volume.
     pub fn set_sound_levels(&mut self, rules: Vec<(String, i32)>, default: i32) {
