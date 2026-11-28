@@ -360,6 +360,12 @@ pub struct AudioManager<'gc> {
 
     /// Whether a sound transform has been changed.
     transforms_dirty: bool,
+
+    /// Frontend volume levels (0–100) by the URL of the movie a sound plays in: the first rule
+    /// whose text the URL contains, else the default. Lets a frontend give music, ambience and
+    /// effects their own levels.
+    #[collect(require_static)]
+    levels: (Vec<(String, i32)>, i32),
 }
 
 impl<'gc> AudioManager<'gc> {
@@ -383,6 +389,7 @@ impl<'gc> AudioManager<'gc> {
             global_sound_transform: Default::default(),
             stream_buffer_time: Self::DEFAULT_STREAM_BUFFER_TIME,
             transforms_dirty: false,
+            levels: (Vec::new(), display_object::SoundTransform::MAX_VOLUME),
         }
     }
 
@@ -771,6 +778,22 @@ impl<'gc> AudioManager<'gc> {
         self.transforms_dirty = true;
     }
 
+    /// Sets the frontend's volume levels (see `levels`).
+    pub fn set_levels(&mut self, rules: Vec<(String, i32)>, default: i32) {
+        self.levels = (rules, default);
+        self.transforms_dirty = true;
+    }
+
+    fn level_for(&self, sound: &SoundInstance<'gc>) -> i32 {
+        let (rules, default) = &self.levels;
+        let url = sound.display_object.map(|o| o.movie());
+        let url = url.as_ref().map(|m| m.url()).unwrap_or_default();
+        rules
+            .iter()
+            .find(|(text, _)| url.contains(text.as_str()))
+            .map_or(*default, |(_, level)| *level)
+    }
+
     fn transform_for_sound(&self, sound: &SoundInstance<'gc>) -> SoundTransform {
         let mut transform = sound.transform;
         let mut parent = sound.display_object;
@@ -778,7 +801,14 @@ impl<'gc> AudioManager<'gc> {
             transform = transform.concat(display_object.base().sound_transform());
             parent = display_object.parent();
         }
-        transform.concat(self.global_sound_transform).into()
+        let level = display_object::SoundTransform {
+            volume: self.level_for(sound),
+            ..Default::default()
+        };
+        transform
+            .concat(self.global_sound_transform)
+            .concat(level)
+            .into()
     }
 
     /// Update the sound transforms for all sounds.

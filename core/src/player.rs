@@ -682,6 +682,14 @@ impl Player {
         self.audio.set_volume(volume)
     }
 
+    /// Volume levels (0–100) for sounds by the URL of the movie they play in: the first rule
+    /// whose text the URL contains, else `default`; on top of the master volume.
+    pub fn set_sound_levels(&mut self, rules: Vec<(String, i32)>, default: i32) {
+        self.mutate_with_update_context(|context| {
+            context.audio_manager.set_levels(rules, default);
+        });
+    }
+
     pub fn prepare_context_menu(&mut self) -> Vec<ContextMenuItem> {
         self.mutate_with_update_context(|context| {
             if !context.stage.show_menu() {
