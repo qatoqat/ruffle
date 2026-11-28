@@ -466,13 +466,18 @@ pub fn search_prototype<'gc>(
 ) -> Result<Option<(Value<'gc>, u8)>, Error<'gc>> {
     let mut depth = 0;
     let orig_proto = proto;
+    // Hashed once for the whole chain.
+    let hash = crate::avm1::property_map::name_hash(&name);
 
     while let Value::Object(p) = proto {
         if depth == 255 {
             return Err(Error::PrototypeRecursionLimit);
         }
 
-        if let Some(result) = p.call_getter(name, this.into(), activation).transpose() {
+        if let Some(result) = p
+            .call_getter_hashed(name, hash, this.into(), activation)
+            .transpose()
+        {
             match result {
                 Err(Error::PropertyRecursionLimit) => {
                     // Flash falls back to local resolution for compatibility
@@ -488,7 +493,7 @@ pub fn search_prototype<'gc>(
             };
         }
 
-        if let Some(value) = p.get_local_stored(name, activation) {
+        if let Some(value) = p.get_local_stored_hashed(name, hash, activation) {
             return Ok(Some((value, depth)));
         }
 

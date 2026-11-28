@@ -4,11 +4,12 @@ use crate::avm1::function::{ExecutionName, ExecutionReason, FunctionObject};
 use crate::avm1::object::{NativeObject, stage_object};
 use crate::avm1::property::{Attribute, Property};
 use crate::avm1::property_map::{Entry, PropertyMap};
+use crate::avm1::property_map::{NameHash, name_hash};
 use crate::avm1::{ObjectPtr, Value};
 use crate::context::UpdateContext;
 use crate::display_object::{DisplayObject, TDisplayObject as _};
 use crate::ecma_conversions::f64_to_wrapping_i32;
-use crate::string::{AvmString, StringContext};
+use crate::string::{AvmString, StringContext, WStr};
 use core::{fmt, mem};
 use gc_arena::lock::RefLock;
 use gc_arena::{Collect, DynamicRoot, Gc, GcWeak, Mutation, Rootable};
@@ -172,10 +173,20 @@ impl<'gc> Object<'gc> {
         name: AvmString<'gc>,
         activation: &Activation<'_, 'gc>,
     ) -> Option<Value<'gc>> {
+        self.get_data_hashed(name, name_hash(&name), activation)
+    }
+
+    /// Like `get_data`, with the name's hash already worked out.
+    pub fn get_data_hashed(
+        self,
+        name: AvmString<'gc>,
+        hash: NameHash,
+        activation: &Activation<'_, 'gc>,
+    ) -> Option<Value<'gc>> {
         self.0
             .borrow()
             .properties
-            .get(name, activation.is_case_sensitive())
+            .get_hashed(&name, hash, activation.is_case_sensitive())
             .map(|property| property.data())
     }
 
@@ -228,16 +239,26 @@ impl<'gc> Object<'gc> {
         name: impl Into<AvmString<'gc>>,
         activation: &mut Activation<'_, 'gc>,
     ) -> Option<Value<'gc>> {
+        let name = name.into();
+        self.get_local_stored_hashed(name, name_hash(&name), activation)
+    }
+
+    /// Like `get_local_stored`, with the name's hash already worked out.
+    pub fn get_local_stored_hashed(
+        self,
+        name: AvmString<'gc>,
+        hash: NameHash,
+        activation: &mut Activation<'_, 'gc>,
+    ) -> Option<Value<'gc>> {
         // TODO(moulins): can this special case be removed? (as `super` never has properties)
         if self.as_super_object().is_some() {
             return None;
         }
 
-        let name = name.into();
         let read = self.0.borrow();
 
         read.properties
-            .get(name, activation.is_case_sensitive())
+            .get_hashed(&name, hash, activation.is_case_sensitive())
             .filter(|property| property.allow_swf_version(activation.swf_version()))
             .map(|property| property.data())
             .or_else(|| {
@@ -388,22 +409,26 @@ impl<'gc> Object<'gc> {
     ///
     /// Returns the value returned by the getter if the getter was present and
     /// called.
-    pub(super) fn call_getter(
+    /// Like `call_getter`, with the name's hash already worked out.
+    pub(super) fn call_getter_hashed(
         self,
         name: AvmString<'gc>,
+        hash: NameHash,
         this: Value<'gc>,
         activation: &mut Activation<'_, 'gc>,
     ) -> Result<Option<Value<'gc>>, Error<'gc>> {
         // TODO(moulins): is this special case necessary?
         if let Some(zuper) = self.as_super_object() {
-            return zuper.this().call_getter(name, this, activation);
+            return zuper
+                .this()
+                .call_getter_hashed(name, hash, this, activation);
         }
 
         let (property_id, getter) = self
             .0
             .borrow()
             .properties
-            .get(name, activation.is_case_sensitive())
+            .get_hashed(&name, hash, activation.is_case_sensitive())
             .filter(|property| property.allow_swf_version(activation.swf_version()))
             .map_or((0, None), |v| (v.id(), v.getter()));
 
@@ -729,7 +754,10 @@ impl<'gc> Object<'gc> {
             return zuper.proto(activation);
         }
 
-        self.get_data(istr!("__proto__"), activation)
+        // Looked up at every level of every prototype search, so its hash is worked out once.
+        static PROTO_HASH: std::sync::OnceLock<NameHash> = std::sync::OnceLock::new();
+        let hash = *PROTO_HASH.get_or_init(|| name_hash(WStr::from_units(b"__proto__")));
+        self.get_data_hashed(istr!("__proto__"), hash, activation)
             .unwrap_or(Value::Undefined)
     }
 

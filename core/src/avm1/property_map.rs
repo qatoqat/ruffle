@@ -4,7 +4,7 @@
 //! the insertion order of properties, which is necessary for accurate
 //! enumeration order.
 
-use crate::string::{AvmString, WStr, utils as string_utils};
+use crate::string::{AvmString, Units, WStr, utils as string_utils};
 use fnv::FnvBuildHasher;
 use gc_arena::Collect;
 use indexmap::{Equivalent, IndexMap};
@@ -235,8 +235,109 @@ impl Hash for PropertyName<'_> {
     }
 }
 
+/// Hashes `s` as Flash compares names when ignoring case: each code unit lowercased (the same
+/// whether the string is stored as Latin-1 or UTF-16), mixed into one word that goes to the
+/// map's hasher at once. Every property lookup hashes its name, prototype chains once per
+/// level, so this is kept cheap: ASCII is lowercased inline, only other units use the table.
+fn swf_name_word(s: &WStr) -> u64 {
+    const K: u64 = 0x517c_c1b7_2722_0a95;
+    #[inline(always)]
+    fn mix(h: u64, c: u16) -> u64 {
+        (h.rotate_left(5) ^ u64::from(c)).wrapping_mul(K)
+    }
+    #[inline(always)]
+    fn lower(c: u16) -> u16 {
+        if c < 0x80 {
+            c | (u16::from(c.wrapping_sub(u16::from(b'A')) < 26) << 5)
+        } else {
+            string_utils::swf_to_lowercase(c)
+        }
+    }
+    let mut h = s.len() as u64;
+    match s.units() {
+        Units::Bytes(bytes) => bytes.iter().for_each(|&b| h = mix(h, lower(u16::from(b)))),
+        Units::Wide(wide) => wide.iter().for_each(|&c| h = mix(h, lower(c))),
+    }
+    h
+}
+
 fn swf_hash_string_ignore_case<H: Hasher>(s: &WStr, state: &mut H) {
-    s.iter()
-        .for_each(|c| string_utils::swf_to_lowercase(c).hash(state));
-    state.write_u8(0xff);
+    state.write_u64(swf_name_word(s));
+}
+
+/// A name's hash, worked out once to look the name up in several maps (a prototype chain).
+#[derive(Clone, Copy, Debug)]
+pub struct NameHash(u64);
+
+/// The hash `name` has in every property map.
+pub fn name_hash(name: &WStr) -> NameHash {
+    NameHash(swf_name_word(name))
+}
+
+struct Prehashed<'a> {
+    name: &'a WStr,
+    hash: NameHash,
+    case_sensitive: bool,
+}
+
+impl Hash for Prehashed<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        state.write_u64(self.hash.0);
+    }
+}
+
+impl<'gc> Equivalent<PropertyName<'gc>> for Prehashed<'_> {
+    fn equivalent(&self, key: &PropertyName<'gc>) -> bool {
+        if self.case_sensitive {
+            key.0.as_wstr() == self.name
+        } else {
+            key.0.eq_ignore_case(self.name)
+        }
+    }
+}
+
+impl<'gc, V> PropertyMap<'gc, V> {
+    /// Like `get`, with the name's hash already worked out (`name_hash`).
+    pub fn get_hashed(&self, key: &WStr, hash: NameHash, case_sensitive: bool) -> Option<&V> {
+        self.0.get(&Prehashed {
+            name: key,
+            hash,
+            case_sensitive,
+        })
+    }
+}
+
+#[cfg(test)]
+mod hash_tests {
+    use super::*;
+    use std::hash::BuildHasher;
+
+    fn hash(s: &WStr) -> u64 {
+        let mut h = FnvBuildHasher::default().build_hasher();
+        swf_hash_string_ignore_case(s, &mut h);
+        h.finish()
+    }
+
+    /// Names equal ignoring case hash alike, however they are stored.
+    #[test]
+    fn hash_ignores_case_and_storage() {
+        let wide = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+        for (a, b) in [
+            ("onRelease", "ONRELEASE"),
+            ("_x", "_X"),
+            ("caf\u{e9}", "CAF\u{c9}"),
+            ("", ""),
+        ] {
+            let (wa, wb) = (wide(a), wide(b));
+            let (wa, wb) = (WStr::from_units(&*wa), WStr::from_units(&*wb));
+            assert!(wa.eq_ignore_case(wb));
+            assert_eq!(hash(wa), hash(wb), "{a} {b}");
+            let latin: Vec<u8> = a.chars().map(|c| c as u8).collect();
+            assert_eq!(hash(WStr::from_units(&*latin)), hash(wa), "{a} latin-1");
+        }
+        assert_ne!(
+            hash(WStr::from_units(b"onPress")),
+            hash(WStr::from_units(b"onRelease"))
+        );
+    }
 }
