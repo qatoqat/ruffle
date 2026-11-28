@@ -341,6 +341,11 @@ pub struct DisplayObjectBase<'gc> {
     /// This is updated from 'pre_render'
     scroll_rect: Cell<Option<Rectangle<Twips>>>,
 
+    /// A container's bounds in its own space, by `BoundsMode` (see `cached_local_bounds`); cleared,
+    /// with its ancestors', whenever anything below it changes.
+    #[collect(require_static)]
+    bounds: Cell<[Option<Rectangle<Twips>>; 3]>,
+
     /// The 'next' scroll rect, which we will copy to 'scroll_rect' from 'pre_render'.
     /// This is used by the ActionScript 'DisplayObject.scrollRect' getter, which sees
     /// changes immediately (without needing wait for a render)
@@ -391,6 +396,7 @@ impl Default for DisplayObjectBase<'_> {
             opaque_background: Default::default(),
             flags: Cell::new(DisplayObjectFlags::VISIBLE),
             scroll_rect: Cell::new(None),
+            bounds: Cell::new([None; 3]),
             next_scroll_rect: Default::default(),
             scaling_grid: Default::default(),
         }
@@ -398,6 +404,18 @@ impl Default for DisplayObjectBase<'_> {
 }
 
 impl<'gc> DisplayObjectBase<'gc> {
+    /// Something that decides this object's bounds changed: drops the cached bounds of it and
+    /// of every container it is in.
+    pub fn invalidate_bounds(&self) {
+        self.bounds.set([None; 3]);
+        let mut parent = self.parent.get();
+        while let Some(object) = parent {
+            let base = object.base();
+            base.bounds.set([None; 3]);
+            parent = base.parent.get();
+        }
+    }
+
     fn contains_flag(&self, flag: DisplayObjectFlags) -> bool {
         self.flags.get().contains(flag)
     }
@@ -449,6 +467,7 @@ impl<'gc> DisplayObjectBase<'gc> {
 
     pub fn set_matrix(&self, matrix: Matrix) {
         self.matrix.set(matrix);
+        self.invalidate_bounds();
         self.set_scale_rotation_cached(false);
     }
 
@@ -481,6 +500,7 @@ impl<'gc> DisplayObjectBase<'gc> {
         let changed = matrix.tx != x;
         matrix.tx = x;
         self.matrix.set(matrix);
+        self.invalidate_bounds();
         self.set_transformed_by_script(true);
         changed
     }
@@ -494,6 +514,7 @@ impl<'gc> DisplayObjectBase<'gc> {
         let changed = matrix.ty != y;
         matrix.ty = y;
         self.matrix.set(matrix);
+        self.invalidate_bounds();
         self.set_transformed_by_script(true);
         changed
     }
@@ -582,6 +603,7 @@ impl<'gc> DisplayObjectBase<'gc> {
         matrix.c = (scale_y * -sin_y) as f32;
         matrix.d = (scale_y * cos_y) as f32;
         self.matrix.set(matrix);
+        self.invalidate_bounds();
 
         changed
     }
@@ -617,6 +639,7 @@ impl<'gc> DisplayObjectBase<'gc> {
         matrix.a = (cos * value.unit()) as f32;
         matrix.b = (sin * value.unit()) as f32;
         self.matrix.set(matrix);
+        self.invalidate_bounds();
 
         changed
     }
@@ -653,6 +676,7 @@ impl<'gc> DisplayObjectBase<'gc> {
         matrix.c = (-sin * value.unit()) as f32;
         matrix.d = (cos * value.unit()) as f32;
         self.matrix.set(matrix);
+        self.invalidate_bounds();
 
         changed
     }
@@ -1477,6 +1501,14 @@ pub trait TDisplayObject<'gc>:
                 };
         }
 
+        // Moved but not scaled, rotated or skewed: the container's own bounds, moved (exact,
+        // as moving by whole twips commutes with rounding).
+        if matrix.a == 1.0 && matrix.b == 0.0 && matrix.c == 0.0 && matrix.d == 1.0 {
+            if let Some(bounds) = self.cached_local_bounds(mode) {
+                return *matrix * bounds;
+            }
+        }
+
         let mut bounds = *matrix * self.self_bounds(mode);
 
         if let Some(ctr) = self.as_container() {
@@ -1487,6 +1519,33 @@ pub trait TDisplayObject<'gc>:
         }
 
         bounds
+    }
+
+    /// A container's bounds in its own space, kept until something in it changes: scripts ask
+    /// for bounds (`_width`, `getBounds`, `hitTest`) and mouse picks test them for every clip,
+    /// and each time walked the whole subtree. None for other objects (their own bounds are
+    /// the whole of it).
+    #[no_dynamic]
+    fn cached_local_bounds(self, mode: BoundsMode) -> Option<Rectangle<Twips>> {
+        let ctr = self.as_container()?;
+        let index = match mode {
+            BoundsMode::Engine => 0,
+            BoundsMode::Script => 1,
+            BoundsMode::ScriptWithoutStrokes => 2,
+        };
+        let base = self.base();
+        let mut cached = base.bounds.get();
+        if let Some(bounds) = cached[index] {
+            return Some(bounds);
+        }
+        let mut bounds = self.self_bounds(mode);
+        for child in ctr.iter_render_list() {
+            bounds = bounds.union(&child.bounds_with_transform(&child.base().matrix(), mode));
+        }
+        cached = base.bounds.get();
+        cached[index] = Some(bounds);
+        base.bounds.set(cached);
+        Some(bounds)
     }
 
     /// Gets the **render bounds** of this object and all its children.
@@ -2552,8 +2611,10 @@ pub trait TDisplayObject<'gc>:
     fn pre_render(self, _context: &mut RenderContext<'_, 'gc>) {
         let this = self.base();
         this.clear_invalidate_flag();
-        this.scroll_rect
-            .set(this.has_scroll_rect().then(|| this.next_scroll_rect.get()));
+        let scroll_rect = this.has_scroll_rect().then(|| this.next_scroll_rect.get());
+        if this.scroll_rect.replace(scroll_rect) != scroll_rect {
+            this.invalidate_bounds();
+        }
     }
 
     fn render_self(self, _context: &mut RenderContext<'_, 'gc>) {}
@@ -2890,6 +2951,7 @@ pub trait TDisplayObject<'gc>:
     /// If this object or any ancestor is marked as cacheAsBitmap, it will invalidate that cache.
     #[no_dynamic]
     fn invalidate_cached_bitmap(self) {
+        self.base().invalidate_bounds();
         if self.base().invalidate_cached_bitmap() {
             // Don't inform ancestors if we've already done so this frame
             if let Some(parent) = self.parent() {
