@@ -501,13 +501,12 @@ pub struct Library<'gc> {
     tessellated: Vec<Weak<ShapeData>>,
 
     /// Shapes by where they are in which movie file, for sharing them between copies of a movie
-    /// (see `shape_data`).
+    /// (see `shape_data`). Kept while in use and for a while after (see
+    /// `release_idle_tessellations`): clients load the same movie again and again (Club Penguin
+    /// reloads a clothing item's sprites as the penguin changes animation), and each copy
+    /// would otherwise tessellate every shape anew.
     #[collect(require_static)]
-    shapes: FnvHashMap<ShapeKey, Weak<ShapeData>>,
-
-    /// `shapes.len()` after dead entries were last dropped.
-    #[collect(require_static)]
-    shapes_kept: usize,
+    shapes: FnvHashMap<ShapeKey, Rc<ShapeData>>,
 
     /// Frames this player has run, for telling which shapes haven't been drawn in a while (per
     /// player: a process can run several, each at its own frame rate).
@@ -546,7 +545,6 @@ impl<'gc> Library<'gc> {
             movie_libraries: MovieLibraries::new(),
             tessellated: Vec::new(),
             shapes: Default::default(),
-            shapes_kept: 0,
             frame: 0,
             device_fonts: Default::default(),
             global_fonts: Default::default(),
@@ -583,15 +581,14 @@ impl<'gc> Library<'gc> {
 
     /// Drops the meshes of library shapes not drawn for `idle` frames (see
     /// `ShapeData::release_idle_tessellation`); only shapes noted as having meshes are visited.
+    /// Shapes no movie uses any more go too once idle as long.
     pub fn release_idle_tessellations(&mut self, now: u32, idle: u32) {
         self.tessellated.retain(|shape| match shape.upgrade() {
             Some(shape) => !shape.release_idle_tessellation(now, idle),
             None => false,
         });
-        if self.shapes.len() > self.shapes_kept * 2 + 1024 {
-            self.shapes.retain(|_, shape| shape.strong_count() > 0);
-            self.shapes_kept = self.shapes.len();
-        }
+        self.shapes
+            .retain(|_, shape| Rc::strong_count(shape) > 1 || !shape.idle(now, idle));
     }
 
     /// The data for the DefineShape tag `tag` of `movie`: the same as for that tag in an earlier
@@ -612,16 +609,15 @@ impl<'gc> Library<'gc> {
             end: slice.end,
             version,
         };
-        if let Some(data) = self.shapes.get(&key).and_then(Weak::upgrade) {
-            if data
+        if let Some(data) = self.shapes.get(&key)
+            && data
                 .tag()
                 .is_some_and(|(seen, _)| seen.data() == slice.data())
-            {
-                return data;
-            }
+        {
+            return data.clone();
         }
         let data = Rc::new(ShapeData::new(Some((slice, version)), None));
-        self.shapes.insert(key, Rc::downgrade(&data));
+        self.shapes.insert(key, data.clone());
         data
     }
 

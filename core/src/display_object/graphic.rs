@@ -387,8 +387,13 @@ impl ShapeData {
     /// a library outlives the clips that drew it, often for good (a client's closure holding
     /// its room), and the next draw tessellates again.
     /// Returns whether it did.
+    /// Whether this shape hasn't been drawn for `idle` frames, `now` being the current one.
+    pub fn idle(&self, now: u32, idle: u32) -> bool {
+        now.wrapping_sub(self.last_drawn.get()) > idle
+    }
+
     pub fn release_idle_tessellation(&self, now: u32, idle: u32) -> bool {
-        let idle = now.wrapping_sub(self.last_drawn.get()) > idle;
+        let idle = self.idle(now, idle);
         if idle {
             self.scaled_handle.take();
         }
