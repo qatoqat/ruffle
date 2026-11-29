@@ -1141,6 +1141,8 @@ pub fn render_base<'gc>(
                 .parent()
                 .is_some_and(|parent| parent.base().motion.get().children_changed_now());
             transform.matrix = this.base().drawn_matrix(scale, parent_changed);
+            #[cfg(feature = "inspect")]
+            crate::inspect::trace_draw(this, &transform.matrix, &this.base().matrix());
         }
         context.transform_stack.push(&transform);
     }

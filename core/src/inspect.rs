@@ -11,7 +11,60 @@ use crate::context::UpdateContext;
 use crate::display_object::{DisplayObject, TDisplayObject, TDisplayObjectContainer};
 use crate::player::Player;
 use crate::string::AvmString;
+use std::cell::RefCell;
 use std::fmt::Write;
+use std::time::Instant;
+
+thread_local! {
+    /// While tracing: the name prefix traced, when it started, and one line per draw.
+    static TRACE: RefCell<Option<(String, Instant, Vec<String>)>> = const { RefCell::new(None) };
+}
+
+/// Starts recording every draw of objects whose name starts with `prefix` (see `trace_take`).
+pub fn trace_start(prefix: &str) {
+    TRACE.with(|t| *t.borrow_mut() = Some((prefix.to_owned(), Instant::now(), Vec::new())));
+}
+
+/// Stops tracing; the draws recorded, one per line: milliseconds since the start, name, the
+/// position drawn at and the object's own (stage pixels, as drawn on the device).
+pub fn trace_take() -> Vec<String> {
+    TRACE
+        .with(|t| t.borrow_mut().take())
+        .map(|(_, _, lines)| lines)
+        .unwrap_or_default()
+}
+
+/// Called for each object drawn with its transform: records it if traced.
+pub(crate) fn trace_draw(
+    object: DisplayObject,
+    drawn: &ruffle_render::matrix::Matrix,
+    own: &ruffle_render::matrix::Matrix,
+) {
+    TRACE.with(|t| {
+        let mut trace = t.borrow_mut();
+        let Some((prefix, start, lines)) = trace.as_mut() else {
+            return;
+        };
+        let Some(name) = object
+            .name()
+            .map(|n| n.to_string())
+            .filter(|n| n.starts_with(prefix.as_str()))
+        else {
+            return;
+        };
+        if lines.len() < 100_000 {
+            lines.push(format!(
+                "{:.1} {name} drawn={:.1},{:.1} own={:.1},{:.1} scale={:.3}",
+                start.elapsed().as_secs_f64() * 1000.0,
+                drawn.tx.to_pixels(),
+                drawn.ty.to_pixels(),
+                own.tx.to_pixels(),
+                own.ty.to_pixels(),
+                drawn.a
+            ));
+        }
+    });
+}
 
 /// The display tree under `path`, `depth` levels deep: one line per object, indented by level.
 pub fn tree(player: &mut Player, path: &str, depth: usize) -> Result<String, String> {

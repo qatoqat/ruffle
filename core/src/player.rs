@@ -1010,6 +1010,12 @@ impl Player {
         crate::display_object::motion::set_smooth_frames(on);
     }
 
+    /// With smooth motion, how things just made (snowballs) move: 0 in steps, 1 gliding a frame
+    /// behind, 2 on time (see `display_object::motion::set_young_glides`).
+    pub fn set_young_glides(&mut self, mode: u8) {
+        crate::display_object::motion::set_young_glides(mode);
+    }
+
     /// Draws upright text outlines as bitmaps rasterized at their exact size and position
     /// (see `font::raster`).
     pub fn set_sharp_text(&mut self, on: bool) {

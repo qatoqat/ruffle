@@ -28,6 +28,8 @@ thread_local! {
     static HOP_STEP: Cell<i32> = const { Cell::new(30 * Twips::TWIPS_PER_PIXEL) };
     /// Whether timeline moves glide too (see `set_smooth_frames`).
     static SMOOTH_FRAMES: Cell<bool> = const { Cell::new(false) };
+    /// How things just made (thrown snowballs) glide (see `set_young_glides`).
+    static YOUNG: Cell<u8> = const { Cell::new(1) };
     /// Frames new objects stay hidden while smoothing (see `set_hide_new`).
     static HIDE_NEW: Cell<u32> = const { Cell::new(0) };
 }
@@ -39,6 +41,13 @@ thread_local! {
 /// walk, a throw) glide and animation frames step as in Flash.
 pub fn set_smooth_frames(on: bool) {
     SMOOTH_FRAMES.with(|s| s.set(on));
+}
+
+/// How objects in their first SETTLED frames (a thrown snowball and its arc) are drawn moving:
+/// 0 stepping as in Flash, 1 gliding a frame behind like everything else, 2 on time (ahead
+/// along their last step, as moving at that speed would put them).
+pub fn set_young_glides(mode: u8) {
+    YOUNG.with(|y| y.set(mode.min(2)));
 }
 
 /// While smoothing, objects new on screen (a penguin joining, clothing as it loads, a chat
@@ -108,6 +117,8 @@ pub struct Motion {
     scale: f32,
     /// The move was made by a script, not a timeline frame (see `set_smooth_frames`).
     scripted: bool,
+    /// Made less than SETTLED frames before its latest move (see `set_young_glides`).
+    young: bool,
     /// Drawn at least once while smoothing: only then is a move worth tweening.
     drawn: bool,
     /// The epoch it was first drawn in.
@@ -250,7 +261,9 @@ impl Motion {
         let small = step.0.abs().max(step.1.abs()) * self.scale.max(0.01) <= YOUNG_STEP;
         // A young object never squashes and stretches freely: a big size change snaps (penguin
         // parts are placed at their art's size and shrunk, sometimes over a few frames).
-        let max_step = if moving_on && self.max_step >= 0 && !young {
+        let max_step = if young && YOUNG.with(|y| y.get()) == 0 {
+            -1
+        } else if moving_on && self.max_step >= 0 && !young {
             MAX_STEP
         } else if steady || (moving_on && self.max_step >= 0 && small) {
             FRESH_STEP
@@ -273,6 +286,7 @@ impl Motion {
             start: now,
             max_step,
             scripted,
+            young,
             ..self
         })
     }
@@ -306,6 +320,15 @@ impl Motion {
         }
         let scale = scale();
         let updated = (self.scale != scale).then_some(Self { scale, ..self });
+        if self.young && YOUNG.with(|y| y.get()) == 2 {
+            // On time: from where it is towards where its last step would take it next.
+            let ahead = Matrix {
+                tx: to.tx + (to.tx - self.from.tx),
+                ty: to.ty + (to.ty - self.from.ty),
+                ..to
+            };
+            return (blend(to, ahead, at, self.max_step, scale), updated);
+        }
         (blend(self.from, to, at, self.max_step, scale), updated)
     }
 }
