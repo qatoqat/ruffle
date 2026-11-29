@@ -97,7 +97,9 @@ impl Motion {
     }
 
     /// The matrix to draw for an object now at `to`, and the updated motion, if it changed.
-    pub fn draw(self, to: Matrix) -> (Matrix, Option<Self>) {
+    /// `scale` is how many stage pixels one of its parent's pixels covers: steps are judged
+    /// as seen (a puffle's hop inside its scaled-down clip is shorter than it reads).
+    pub fn draw(self, to: Matrix, scale: impl FnOnce() -> f32) -> (Matrix, Option<Self>) {
         let Some((epoch, alpha)) = DRAW.with(|d| d.get()) else {
             return (to, None);
         };
@@ -112,11 +114,11 @@ impl Motion {
         if self.epoch != epoch || self.max_step < 0 {
             return (to, None);
         }
-        (blend(self.from, to, alpha, self.max_step), None)
+        (blend(self.from, to, alpha, self.max_step, scale()), None)
     }
 }
 
-fn blend(from: Matrix, to: Matrix, alpha: f32, max_step: i32) -> Matrix {
+fn blend(from: Matrix, to: Matrix, alpha: f32, max_step: i32, scale: f32) -> Matrix {
     let dx = to.tx.get() - from.tx.get();
     let dy = to.ty.get() - from.ty.get();
     let flipped = (from.a * from.d - from.b * from.c).signum()
@@ -128,7 +130,8 @@ fn blend(from: Matrix, to: Matrix, alpha: f32, max_step: i32) -> Matrix {
         && [(from.a, to.a), (from.b, to.b), (from.c, to.c), (from.d, to.d)]
             .iter()
             .any(|(f, t)| (t - f).abs() > MAX_RESIZE);
-    if dx.abs() > max_step || dy.abs() > max_step || flipped || resized {
+    let seen = |d: i32| (d as f32 * scale).abs();
+    if seen(dx) > max_step as f32 || seen(dy) > max_step as f32 || flipped || resized {
         return to;
     }
     let mix = |f: f32, t: f32| f + (t - f) * alpha;

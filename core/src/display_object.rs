@@ -487,8 +487,8 @@ impl<'gc> DisplayObjectBase<'gc> {
     }
 
     /// The matrix to draw this object at: its own, or with smooth motion, part of the way there.
-    fn drawn_matrix(&self) -> Matrix {
-        let (matrix, motion) = self.motion.get().draw(self.matrix.get());
+    fn drawn_matrix(&self, scale: impl FnOnce() -> f32) -> Matrix {
+        let (matrix, motion) = self.motion.get().draw(self.matrix.get(), scale);
         if let Some(motion) = motion {
             self.motion.set(motion);
         }
@@ -1081,7 +1081,13 @@ pub fn render_base<'gc>(
     if options.apply_transform {
         let mut transform = this.base().transform(options.apply_matrix);
         if options.apply_matrix && !context.is_offscreen {
-            transform.matrix = this.base().drawn_matrix();
+            // Stage pixels per parent pixel, for judging steps as seen.
+            let scale = || {
+                let det = |m: Matrix| (m.a * m.d - m.b * m.c).abs().sqrt();
+                let view = det(context.stage.view_matrix());
+                det(context.transform_stack.transform().matrix) / view.max(f32::EPSILON)
+            };
+            transform.matrix = this.base().drawn_matrix(scale);
         }
         context.transform_stack.push(&transform);
     }
