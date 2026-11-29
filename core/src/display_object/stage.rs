@@ -99,6 +99,10 @@ pub struct StageData<'gc> {
     /// The bounds of the current viewport in twips, used for culling.
     view_bounds: Cell<Rectangle<Twips>>,
 
+    /// `view_bounds` through the viewport matrix (device twips), for culling with the
+    /// transform stack's matrices (see `TDisplayObject::culled`).
+    device_view_bounds: Cell<Rectangle<Twips>>,
+
     /// The stage background.
     ///
     /// If the background color is not specified, it should be white.
@@ -184,6 +188,7 @@ impl<'gc> Stage<'gc> {
                 allow_fullscreen: Cell::new(true),
                 use_bitmap_downsampling: Cell::new(false),
                 view_bounds: Default::default(),
+                device_view_bounds: Default::default(),
                 window_mode: Default::default(),
                 show_menu: Cell::new(true),
                 stage_focus_rect: Cell::new(true),
@@ -473,6 +478,10 @@ impl<'gc> Stage<'gc> {
         self.0.view_bounds.get()
     }
 
+    pub fn device_view_bounds(self) -> Rectangle<Twips> {
+        self.0.device_view_bounds.get()
+    }
+
     pub fn show_menu(self) -> bool {
         self.0.show_menu.get()
     }
@@ -615,6 +624,10 @@ impl<'gc> Stage<'gc> {
         };
 
         self.0.view_bounds.set(stage_tx * view_bounds);
+        // A pixel of slack for rounding between the two spaces (a draw too many is harmless).
+        self.0.device_view_bounds.set(
+            (self.0.viewport_matrix.get() * self.0.view_bounds.get()).grow(Twips::new(20)),
+        );
 
         // Fire resize handler if stage size has changed.
         if scale_mode == StageScaleMode::NoScale && stage_size_changed {

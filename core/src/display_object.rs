@@ -1500,9 +1500,7 @@ pub trait TDisplayObject<'gc>:
                 .intersects(&stage.view_bounds());
         }
         let bounds = context.transform_stack.transform().matrix * self.self_bounds(BoundsMode::Engine);
-        // A pixel of slack for rounding between the two spaces (a draw too many is harmless).
-        let view = (stage.view_matrix() * stage.view_bounds()).grow(Twips::new(20));
-        !bounds.intersects(&view)
+        !bounds.intersects(&stage.device_view_bounds())
     }
 
     /// The world bounding box of this object, as reported by `Transform.pixelBounds`.
