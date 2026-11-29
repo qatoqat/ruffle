@@ -52,7 +52,9 @@ impl<'a> Reader<'a> {
         Ok(f64::from_bits(self.read_u64()?.rotate_left(32)))
     }
 
-    #[inline]
+    // Always inlined: built here and moved out, the action is assembled on the stack with
+    // narrow stores and reloaded with wide ones, a store-forwarding stall on every action.
+    #[inline(always)]
     pub fn read_action(&mut self) -> Result<Action<'a>, Avm1ParseError> {
         let (opcode, mut length) = self
             .read_opcode_and_length()
@@ -95,7 +97,7 @@ impl<'a> Reader<'a> {
     /// that contain sub-blocks of code, such as `DefineFunction`.
     /// The `length` passed in should be the length excluding any sub-blocks.
     /// The final `length` returned will be total length of the action, including sub-blocks.
-    #[inline]
+    #[inline(always)]
     fn read_op(&mut self, opcode: u8, length: &mut usize) -> Result<Action<'a>> {
         let action = if let Some(op) = OpCode::from_u8(opcode) {
             match op {
