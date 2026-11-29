@@ -19,6 +19,14 @@ thread_local! {
     static MOVED: Cell<u32> = const { Cell::new(0) };
     /// While a frame is drawn smoothly: the epoch it shows and how far into it (0..=1).
     static DRAW: Cell<Option<(u32, f32)>> = const { Cell::new(None) };
+    /// The longest step tweened (twips) for a settled object starting to move.
+    static HOP_STEP: Cell<i32> = const { Cell::new(10 * Twips::TWIPS_PER_PIXEL) };
+}
+
+/// Sets the longest jump (in pixels) of a still object that is tweened rather than snapped:
+/// a hop glides, an object put elsewhere doesn't.
+pub fn set_hop_step(pixels: u32) {
+    HOP_STEP.with(|h| h.set(pixels.min(1000) as i32 * Twips::TWIPS_PER_PIXEL));
 }
 
 /// Starts a movie frame; returns its epoch.
@@ -49,14 +57,16 @@ pub struct Motion {
     drawn: bool,
     /// The epoch it was first drawn in.
     born: u32,
-    /// Tweened: an object settled on screen for a while (SETTLED frames), or one that also
-    /// moved the frame before (a walk, an animation); not a new object put into place.
-    moving: bool,
+    /// The longest step tweened (twips, in either axis): MAX_STEP for an object that also
+    /// moved the frame before (a walk, an animation); HOP_STEP for one settled on screen
+    /// (SETTLED frames) that was still (a bounce with pauses), as a longer jump is it being
+    /// put somewhere; nothing for a new object being put into place.
+    max_step: i32,
 }
 
-/// Frames after which an object counts as settled (a second at most movies' rate): moves of
-/// newer objects are tweened only while they keep moving.
+/// Frames after which an object counts as settled (a second at most movies' rate).
 const SETTLED: u32 = 24;
+
 
 impl Motion {
     /// Notes a move away from `old`; returns the updated motion, if it changed.
@@ -68,15 +78,20 @@ impl Motion {
         if self.epoch == epoch {
             return None;
         }
-        let moving =
-            self.epoch == epoch.wrapping_sub(1) || epoch.wrapping_sub(self.born) >= SETTLED;
-        if moving {
+        let max_step = if self.epoch == epoch.wrapping_sub(1) {
+            MAX_STEP
+        } else if epoch.wrapping_sub(self.born) >= SETTLED {
+            HOP_STEP.with(|h| h.get())
+        } else {
+            -1
+        };
+        if max_step >= 0 {
             MOVED.with(|m| m.set(epoch));
         }
         Some(Self {
             from: old,
             epoch,
-            moving,
+            max_step,
             ..self
         })
     }
@@ -94,14 +109,14 @@ impl Motion {
             };
             return (to, Some(drawn));
         }
-        if self.epoch != epoch || !self.moving {
+        if self.epoch != epoch || self.max_step < 0 {
             return (to, None);
         }
-        (blend(self.from, to, alpha), None)
+        (blend(self.from, to, alpha, self.max_step), None)
     }
 }
 
-fn blend(from: Matrix, to: Matrix, alpha: f32) -> Matrix {
+fn blend(from: Matrix, to: Matrix, alpha: f32, max_step: i32) -> Matrix {
     let dx = to.tx.get() - from.tx.get();
     let dy = to.ty.get() - from.ty.get();
     let flipped = (from.a * from.d - from.b * from.c).signum()
@@ -111,7 +126,7 @@ fn blend(from: Matrix, to: Matrix, alpha: f32) -> Matrix {
     let resized = [(from.a, to.a), (from.b, to.b), (from.c, to.c), (from.d, to.d)]
         .iter()
         .any(|(f, t)| (t - f).abs() > MAX_RESIZE);
-    if dx.abs() > MAX_STEP || dy.abs() > MAX_STEP || flipped || resized {
+    if dx.abs() > max_step || dy.abs() > max_step || flipped || resized {
         return to;
     }
     let mix = |f: f32, t: f32| f + (t - f) * alpha;

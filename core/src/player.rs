@@ -1002,6 +1002,12 @@ impl Player {
         self.smooth_motion = smooth;
     }
 
+    /// The longest jump (in pixels) of an object that was still that smooth motion tweens:
+    /// longer ones snap, as the object is being put somewhere rather than moving.
+    pub fn set_smooth_motion_hop(&mut self, pixels: u32) {
+        crate::display_object::motion::set_hop_step(pixels);
+    }
+
     /// Whether smooth motion is on and something is moving, so that drawing again now would
     /// show a different picture.
     pub fn in_motion(&self) -> bool {
@@ -2081,10 +2087,10 @@ impl Player {
                 (cb.callback)(context, cb.data);
             }
 
-            // About every 10 s (at 24 fps), drop the meshes of shapes not drawn in the last ~25 s.
+            // About every 10 s (at 24 fps), drop the meshes of shapes not drawn in the last ~100 s.
             let frame = context.library.next_frame();
             if frame % 240 == 0 {
-                context.library.release_idle_tessellations(frame, 600);
+                context.library.release_idle_tessellations(frame, 2400);
             }
         });
 
