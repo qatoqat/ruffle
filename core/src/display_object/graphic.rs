@@ -110,12 +110,16 @@ impl<'gc> Graphic<'gc> {
         }
 
         // Tessellate at the current scale
+        let (shape, fresh) = data.shape(context.library.frame());
+        if fresh {
+            context.library.note_parsed(data);
+        }
         let library = context
             .library
             .library_for_movie(shared.movie)
             .expect("Graphic's movie has a library");
         let new_handle = context.renderer.register_shape_with_scale(
-            data.shape().into(),
+            shape.as_ref().into(),
             &MovieLibrarySource { library },
             current_scale,
         );
@@ -214,7 +218,10 @@ impl<'gc> TDisplayObject<'gc> for Graphic<'gc> {
 
         if let Some(drawing) = self.0.drawing.get() {
             drawing.borrow().render(context);
-        } else if !self.0.shared.get().data.shape().shape.is_empty() {
+        } else if !{
+            let data = &self.0.shared.get().data;
+            data.is_empty(context.library, data)
+        } {
             let transform = context.transform_stack.transform();
 
             // Calculate the current scale from the transform, to determine if
@@ -232,7 +239,7 @@ impl<'gc> TDisplayObject<'gc> for Graphic<'gc> {
 
     fn hit_test_shape(
         self,
-        _context: &mut UpdateContext<'gc>,
+        context: &mut UpdateContext<'gc>,
         point: Point<Twips>,
         options: HitTestOptions,
     ) -> bool {
@@ -249,9 +256,13 @@ impl<'gc> TDisplayObject<'gc> for Graphic<'gc> {
                     return true;
                 }
             } else {
-                let shared = self.0.shared.get();
+                let data = &self.0.shared.get().data;
+                let (shape, fresh) = data.shape(context.library.frame());
+                if fresh {
+                    context.library.note_parsed(data);
+                }
                 return ruffle_render::shape_utils::shape_hit_test(
-                    shared.data.shape(),
+                    &shape,
                     point,
                     &local_matrix,
                 );
@@ -323,8 +334,16 @@ pub struct GraphicShared<'gc> {
 /// item movies once per player shown) defines the same shapes in each copy; those copies share
 /// one of these, so each shape is parsed and tessellated once.
 pub struct ShapeData {
-    /// Parsed on first draw or hit test from `tag`: most shapes in a library are never shown.
-    shape: OnceCell<Box<swf::Shape>>,
+    /// Parsed from `tag` when drawn at a new scale or hit tested, and dropped again once unused
+    /// for a while (see `release_idle_parse`): most shapes in a library are never shown, and a
+    /// shown one only needs its outline until it is tessellated.
+    shape: RefCell<Option<Rc<swf::Shape>>>,
+
+    /// Whether the shape has no edges, known once it has been parsed.
+    empty: Cell<Option<bool>>,
+
+    /// The frame (`Library::frame`) the parsed shape was last used on.
+    last_parsed: Cell<u32>,
 
     tag: Option<(SwfSlice, u8)>,
 
@@ -371,7 +390,9 @@ impl ShapeData {
     /// With `tag`, `parsed` may be left out (it is parsed from the tag when first needed).
     pub fn new(tag: Option<(SwfSlice, u8)>, parsed: Option<swf::Shape>) -> Self {
         Self {
-            shape: parsed.map(Box::new).map(OnceCell::from).unwrap_or_default(),
+            empty: Cell::new(parsed.as_ref().map(|s| s.shape.is_empty())),
+            shape: RefCell::new(parsed.map(Rc::new)),
+            last_parsed: Cell::new(0),
             tag,
             scaled_handle: RefCell::new(None),
             last_drawn: Cell::new(0),
@@ -400,16 +421,48 @@ impl ShapeData {
         idle
     }
 
-    fn shape(&self) -> &swf::Shape {
-        self.shape.get_or_init(|| {
-            let (tag, version) = self.tag.as_ref().expect("unparsed shapes keep their tag");
-            // Only its header was read when the shape was defined.
-            Box::new(
-                tag.read_from(0)
-                    .read_define_shape(*version)
-                    .unwrap_or_else(|_| empty_shape()),
-            )
-        })
+    /// The parsed shape, used on frame `now`; true with it if it was parsed just now (and can be
+    /// dropped again: see `Library::note_parsed`).
+    fn shape(&self, now: u32) -> (Rc<swf::Shape>, bool) {
+        self.last_parsed.set(now);
+        if let Some(shape) = self.shape.borrow().as_ref() {
+            return (shape.clone(), false);
+        }
+        let (tag, version) = self.tag.as_ref().expect("unparsed shapes keep their tag");
+        // Only its header was read when the shape was defined.
+        let shape = Rc::new(
+            tag.read_from(0)
+                .read_define_shape(*version)
+                .unwrap_or_else(|_| empty_shape()),
+        );
+        self.empty.set(Some(shape.shape.is_empty()));
+        *self.shape.borrow_mut() = Some(shape.clone());
+        (shape, true)
+    }
+
+    /// Whether the shape has no edges (parsing it to find out the first time).
+    fn is_empty(&self, library: &mut crate::library::Library<'_>, this: &Rc<Self>) -> bool {
+        if let Some(empty) = self.empty.get() {
+            return empty;
+        }
+        let (shape, fresh) = self.shape(library.frame());
+        if fresh {
+            library.note_parsed(this);
+        }
+        shape.shape.is_empty()
+    }
+
+    /// Drops the parsed shape if it can be read again and hasn't been used for `idle` frames.
+    /// Returns whether it is gone.
+    pub fn release_idle_parse(&self, now: u32, idle: u32) -> bool {
+        if self.tag.is_none() {
+            return true;
+        }
+        let idle = now.wrapping_sub(self.last_parsed.get()) > idle;
+        if idle {
+            self.shape.take();
+        }
+        idle
     }
 }
 

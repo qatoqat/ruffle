@@ -500,6 +500,11 @@ pub struct Library<'gc> {
     #[collect(require_static)]
     tessellated: Vec<Weak<ShapeData>>,
 
+    /// Shapes holding a parsed form that can be read again from their tag (see
+    /// `release_idle_parses`).
+    #[collect(require_static)]
+    parsed: Vec<Weak<ShapeData>>,
+
     /// Shapes by where they are in which movie file, for sharing them between copies of a movie
     /// (see `shape_data`). Kept while in use and for a while after (see
     /// `release_idle_tessellations`): clients load the same movie again and again (Club Penguin
@@ -544,6 +549,7 @@ impl<'gc> Library<'gc> {
         Self {
             movie_libraries: MovieLibraries::new(),
             tessellated: Vec::new(),
+            parsed: Vec::new(),
             shapes: Default::default(),
             frame: 0,
             device_fonts: Default::default(),
@@ -577,6 +583,20 @@ impl<'gc> Library<'gc> {
     /// A shape got its first mesh (see `release_idle_tessellations`).
     pub fn note_tessellated(&mut self, shape: &Rc<ShapeData>) {
         self.tessellated.push(Rc::downgrade(shape));
+    }
+
+    /// A shape was parsed (see `release_idle_parses`).
+    pub fn note_parsed(&mut self, shape: &Rc<ShapeData>) {
+        self.parsed.push(Rc::downgrade(shape));
+    }
+
+    /// Drops the parsed forms of shapes not tessellated or hit tested for `idle` frames; they
+    /// are read again from their tags when next needed.
+    pub fn release_idle_parses(&mut self, now: u32, idle: u32) {
+        self.parsed.retain(|shape| match shape.upgrade() {
+            Some(shape) => !shape.release_idle_parse(now, idle),
+            None => false,
+        });
     }
 
     /// Drops the meshes of library shapes not drawn for `idle` frames (see

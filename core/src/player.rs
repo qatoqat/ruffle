@@ -2138,6 +2138,10 @@ impl Player {
             if frame % 240 == 0 {
                 context.library.release_idle_tessellations(frame, 2400);
             }
+            // About every 2 s, drop parsed shapes unused for as long.
+            if frame % 48 == 0 {
+                context.library.release_idle_parses(frame, 48);
+            }
         });
 
         self.needs_render = true;
