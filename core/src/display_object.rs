@@ -349,6 +349,11 @@ pub struct DisplayObjectBase<'gc> {
     #[collect(require_static)]
     bounds: Cell<[Option<Rectangle<Twips>>; 3]>,
 
+    /// `local_to_global_matrix_without_own_scroll_rect`, with the `GEOMETRY` count it was
+    /// made at.
+    #[collect(require_static)]
+    global: Cell<Option<(u32, Matrix)>>,
+
     /// The 'next' scroll rect, which we will copy to 'scroll_rect' from 'pre_render'.
     /// This is used by the ActionScript 'DisplayObject.scrollRect' getter, which sees
     /// changes immediately (without needing wait for a render)
@@ -401,6 +406,7 @@ impl Default for DisplayObjectBase<'_> {
             flags: Cell::new(DisplayObjectFlags::VISIBLE),
             scroll_rect: Cell::new(None),
             bounds: Cell::new([None; 3]),
+            global: Cell::new(None),
             next_scroll_rect: Default::default(),
             scaling_grid: Default::default(),
         }
@@ -471,6 +477,7 @@ impl<'gc> DisplayObjectBase<'gc> {
 
     fn put_matrix(&self, matrix: Matrix) {
         let old = self.matrix.replace(matrix);
+        changed_geometry();
         if old != matrix
             && let Some(motion) = self.motion.get().moved(old)
         {
@@ -1049,6 +1056,16 @@ pub fn release_bitmap_caches(object: DisplayObject<'_>) {
             release_bitmap_caches(child);
         }
     }
+}
+
+thread_local! {
+    /// Counts changes to any object's matrix, parent or scroll rect (see
+    /// `local_to_global_matrix_without_own_scroll_rect`).
+    static GEOMETRY: Cell<u32> = const { Cell::new(0) };
+}
+
+fn changed_geometry() {
+    GEOMETRY.with(|g| g.set(g.get().wrapping_add(1)));
 }
 
 pub fn render_base<'gc>(
@@ -1662,8 +1679,17 @@ pub trait TDisplayObject<'gc>:
     /// without applying the translation of this object's own scroll rect.
     #[no_dynamic]
     fn local_to_global_matrix_without_own_scroll_rect(self) -> Matrix {
+        // Kept until any matrix, parent or scroll rect changes anywhere: hit tests and bounds
+        // ask for it for every object they visit, each a walk up to the stage.
+        let base = self.base();
+        let geometry = GEOMETRY.with(|g| g.get());
+        if let Some((seen, matrix)) = base.global.get()
+            && seen == geometry
+        {
+            return matrix;
+        }
         let mut node = self.parent();
-        let mut matrix = self.base().matrix();
+        let mut matrix = base.matrix();
         while let Some(display_object) = node {
             // We want to transform to Stage-local coordinates,
             // so do *not* apply the Stage's matrix
@@ -1676,6 +1702,7 @@ pub trait TDisplayObject<'gc>:
             matrix = display_object.base().matrix() * matrix;
             node = display_object.parent();
         }
+        base.global.set(Some((geometry, matrix)));
         matrix
     }
 
@@ -2103,6 +2130,7 @@ pub trait TDisplayObject<'gc>:
         let had_parent = self.parent().is_some();
         let write = Gc::write(context.gc(), self.base());
         DisplayObjectBase::set_parent_ignoring_orphan_list(write, parent);
+        changed_geometry();
         let parent_removed = had_parent && parent.is_none();
 
         if parent_removed {
@@ -2652,6 +2680,7 @@ pub trait TDisplayObject<'gc>:
         this.clear_invalidate_flag();
         let scroll_rect = this.has_scroll_rect().then(|| this.next_scroll_rect.get());
         if this.scroll_rect.replace(scroll_rect) != scroll_rect {
+            changed_geometry();
             this.invalidate_bounds();
         }
     }
