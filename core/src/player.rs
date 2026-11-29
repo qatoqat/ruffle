@@ -1004,6 +1004,18 @@ impl Player {
         self.needs_render
     }
 
+    /// With smooth motion, whether timeline frames' moves glide too, not only scripts' (see
+    /// `display_object::motion::set_smooth_frames`).
+    pub fn set_smooth_frames(&mut self, on: bool) {
+        crate::display_object::motion::set_smooth_frames(on);
+    }
+
+    /// Draws upright text outlines as bitmaps rasterized at their exact size and position
+    /// (see `font::raster`).
+    pub fn set_sharp_text(&mut self, on: bool) {
+        crate::font::raster::set_enabled(on);
+    }
+
     /// With smooth motion, new objects stay hidden for their first `frames` frames (see
     /// `display_object::motion::set_hide_new`).
     pub fn set_hide_new(&mut self, frames: u32) {

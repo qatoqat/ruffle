@@ -476,11 +476,13 @@ impl<'gc> DisplayObjectBase<'gc> {
         self.matrix.get()
     }
 
-    fn put_matrix(&self, matrix: Matrix) {
+    /// `scripted`: set by a script's `_x`, `_y`, `_rotation` or scale (a walk, a throw), not
+    /// by a timeline frame (see `motion::set_smooth_frames`).
+    fn put_matrix(&self, matrix: Matrix, scripted: bool) {
         let old = self.matrix.replace(matrix);
         changed_geometry();
         if old != matrix
-            && let Some(motion) = self.motion.get().moved(old, matrix)
+            && let Some(motion) = self.motion.get().moved(old, matrix, scripted)
         {
             self.motion.set(motion);
         }
@@ -528,7 +530,7 @@ impl<'gc> DisplayObjectBase<'gc> {
     }
 
     pub fn set_matrix(&self, matrix: Matrix) {
-        self.put_matrix(matrix);
+        self.put_matrix(matrix, false);
         self.set_scale_rotation_cached(false);
     }
 
@@ -560,7 +562,7 @@ impl<'gc> DisplayObjectBase<'gc> {
         let mut matrix = self.matrix.get();
         let changed = matrix.tx != x;
         matrix.tx = x;
-        self.put_matrix(matrix);
+        self.put_matrix(matrix, true);
         self.set_transformed_by_script(true);
         changed
     }
@@ -573,7 +575,7 @@ impl<'gc> DisplayObjectBase<'gc> {
         let mut matrix = self.matrix.get();
         let changed = matrix.ty != y;
         matrix.ty = y;
-        self.put_matrix(matrix);
+        self.put_matrix(matrix, true);
         self.set_transformed_by_script(true);
         changed
     }
@@ -661,7 +663,7 @@ impl<'gc> DisplayObjectBase<'gc> {
         matrix.b = (scale_x * sin_x) as f32;
         matrix.c = (scale_y * -sin_y) as f32;
         matrix.d = (scale_y * cos_y) as f32;
-        self.put_matrix(matrix);
+        self.put_matrix(matrix, true);
 
         changed
     }
@@ -696,7 +698,7 @@ impl<'gc> DisplayObjectBase<'gc> {
         let mut matrix = self.matrix.get();
         matrix.a = (cos * value.unit()) as f32;
         matrix.b = (sin * value.unit()) as f32;
-        self.put_matrix(matrix);
+        self.put_matrix(matrix, true);
 
         changed
     }
@@ -732,7 +734,7 @@ impl<'gc> DisplayObjectBase<'gc> {
         let mut matrix = self.matrix.get();
         matrix.c = (-sin * value.unit()) as f32;
         matrix.d = (cos * value.unit()) as f32;
-        self.put_matrix(matrix);
+        self.put_matrix(matrix, true);
 
         changed
     }

@@ -32,8 +32,19 @@ thread_local! {
     static STRETCH: Cell<bool> = const { Cell::new(false) };
     /// Set while drawing a trail copy: what moves inside it gets no trail of its own.
     static IN_TRAIL: Cell<bool> = const { Cell::new(false) };
+    /// Whether timeline moves glide too (see `set_smooth_frames`).
+    static SMOOTH_FRAMES: Cell<bool> = const { Cell::new(false) };
     /// Frames new objects stay hidden while smoothing (see `set_hide_new`).
     static HIDE_NEW: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Whether moves made by timeline frames glide, not only moves made by scripts. A character is
+/// a stack of layers (a penguin's body and each clothing item) whose timelines step together;
+/// gliding them one by one lets a layer that snaps (new, or resized) and one that glides drift
+/// apart (clothing out of step with a waving penguin), so by default only script moves (a
+/// walk, a throw) glide and animation frames step as in Flash.
+pub fn set_smooth_frames(on: bool) {
+    SMOOTH_FRAMES.with(|s| s.set(on));
 }
 
 /// While smoothing, objects new on screen (a penguin joining, clothing as it loads, a chat
@@ -137,6 +148,8 @@ pub struct Motion {
     /// Moving steadily: this step about as long as the last and in about its direction, a
     /// frame apart (a throw, a walk); only such motion is stretched.
     steady: bool,
+    /// The move was made by a script, not a timeline frame (see `set_smooth_frames`).
+    scripted: bool,
     /// Drawn at least once while smoothing: only then is a move worth tweening.
     drawn: bool,
     /// The epoch it was first drawn in.
@@ -220,6 +233,11 @@ impl Motion {
         (epoch.wrapping_sub(self.born) < frames, None)
     }
 
+    /// Whether its latest move is one that glides (see `set_smooth_frames`).
+    fn glides(self) -> bool {
+        self.scripted || SMOOTH_FRAMES.with(|s| s.get())
+    }
+
     /// The epoch it was first drawn in, if it has been.
     pub fn born(self) -> Option<u32> {
         self.drawn.then_some(self.born)
@@ -233,7 +251,7 @@ impl Motion {
 
     /// Notes a move away from `old`; returns the updated motion, if it changed. The new glide
     /// starts where the object is drawn now (part-way through its last glide, if any).
-    pub fn moved(self, old: Matrix, new: Matrix) -> Option<Self> {
+    pub fn moved(self, old: Matrix, new: Matrix, scripted: bool) -> Option<Self> {
         if !self.drawn {
             return None;
         }
@@ -285,6 +303,7 @@ impl Motion {
             start: now,
             max_step,
             steady,
+            scripted,
             ..self
         })
     }
@@ -315,7 +334,7 @@ impl Motion {
         let Some(at) = progress(self.start) else {
             return (to, None);
         };
-        if at >= 1.0 || self.max_step < 0 || parent_changed {
+        if at >= 1.0 || self.max_step < 0 || parent_changed || !self.glides() {
             return (to, None);
         }
         let scale = scale();
@@ -333,7 +352,11 @@ impl Motion {
     /// `to` that is being tweened fast enough; `scale` as for `draw`.
     pub fn trail(self, to: Matrix, scale: f32) -> Option<[Matrix; 3]> {
         let at = progress(self.start)?;
-        if at >= 1.0 || self.max_step < 0 || snaps(self.from, to, self.max_step, scale) {
+        if at >= 1.0
+            || self.max_step < 0
+            || !self.glides()
+            || snaps(self.from, to, self.max_step, scale)
+        {
             return None;
         }
         let dx = (to.tx.get() - self.from.tx.get()) as f32 * scale;

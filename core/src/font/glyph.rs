@@ -1,6 +1,7 @@
 use crate::context::RenderContext;
 use crate::drawing::Drawing;
 use crate::font::FontAtlasGlyph;
+use crate::font::raster::{self, RasterCache};
 use ruffle_render::backend::null::NullBitmapSource;
 use ruffle_render::backend::{RenderBackend, ShapeHandle};
 use ruffle_render::matrix::Matrix;
@@ -15,6 +16,8 @@ enum SwfGlyphOrShape {
         shape: swf::Shape,
         // Handle to registered shape, loaded lazily on first render of this glyph.
         handle: Option<ShapeHandle>,
+        // Its sharp-text bitmaps (see `raster`).
+        raster: RasterCache,
     },
     Poisoned,
 }
@@ -27,11 +30,20 @@ impl SwfGlyphOrShape {
             *self = Self::Shape {
                 shape: ruffle_render::shape_utils::swf_glyph_to_shape(glyph),
                 handle: None,
+                raster: RasterCache::default(),
             };
         }
 
         match self {
-            SwfGlyphOrShape::Shape { shape, handle } => (shape, handle),
+            SwfGlyphOrShape::Shape { shape, handle, .. } => (shape, handle),
+            _ => unreachable!(),
+        }
+    }
+
+    fn shape_and_raster(&mut self) -> (&swf::Shape, &mut RasterCache) {
+        self.shape();
+        match self {
+            SwfGlyphOrShape::Shape { shape, raster, .. } => (shape, raster),
             _ => unreachable!(),
         }
     }
@@ -188,6 +200,10 @@ impl Glyph {
     pub fn render<'gc>(&self, context: &mut RenderContext<'_, 'gc>) {
         use ruffle_render::commands::CommandHandler;
 
+        if self.render_sharp(context) {
+            return;
+        }
+
         let Some(render_data) = self.glyph_render_data(context.renderer) else {
             return;
         };
@@ -220,6 +236,52 @@ impl Glyph {
                 context.transform_stack.pop();
             }
         }
+    }
+}
+
+impl Glyph {
+    /// With sharp text on, draws an outline glyph shown upright and unskewed as a bitmap
+    /// rasterized for its exact size and pixel position (see `raster`); false if it isn't.
+    fn render_sharp<'gc>(&self, context: &mut RenderContext<'_, 'gc>) -> bool {
+        use ruffle_render::bitmap::{PixelRegion, PixelSnapping};
+        use ruffle_render::commands::CommandHandler;
+
+        let GlyphShape::Swf(glyph) = &self.shape else {
+            return false;
+        };
+        if !raster::enabled() || context.is_offscreen {
+            return false;
+        }
+        let transform = context.transform_stack.transform();
+        let m = transform.matrix;
+        if m.b.abs() > 1e-4 || m.c.abs() > 1e-4 || m.a <= 0.0 || m.d <= 0.0 {
+            return false;
+        }
+        // The glyph's origin in device pixels.
+        let (ox, oy) = (m.tx.get() as f32 / 20.0, m.ty.get() as f32 / 20.0);
+        let (ix, iy) = (ox.floor(), oy.round());
+        let mut glyph = glyph.borrow_mut();
+        let (shape, cache) = glyph.shape_and_raster();
+        let Some(raster) = cache.get(&shape.shape, m.a, m.d, ox - ix, oy - iy, context.renderer)
+        else {
+            return false;
+        };
+        let at = |base: f32, offset: i32| Twips::from_pixels((base as i32 + offset) as f64);
+        context.commands.render_bitmap(
+            raster.handle.clone(),
+            Transform {
+                matrix: Matrix {
+                    tx: at(ix, raster.left),
+                    ty: at(iy, raster.top),
+                    ..Matrix::IDENTITY
+                },
+                ..transform
+            },
+            false,
+            PixelSnapping::Never,
+            PixelRegion::for_whole_size(raster.width, raster.height),
+        );
+        true
     }
 }
 
