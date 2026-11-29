@@ -3082,6 +3082,12 @@ impl<'gc> TInteractiveObject<'gc> for MovieClip<'gc> {
             // (e.g., clip.onEnterFrame = foo).
             if self.should_fire_event_handlers(context, event)
                 && let Some(name) = event.method_name(&context.strings)
+                && !(crate::player::quick_mouse_events()
+                    && matches!(
+                        event,
+                        ClipEvent::MouseMove | ClipEvent::MouseDown | ClipEvent::MouseUp
+                    )
+                    && !self.may_have_event_method(context, name))
             {
                 context.action_queue.queue_action(
                     self.into(),

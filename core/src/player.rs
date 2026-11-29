@@ -312,6 +312,13 @@ impl<'gc> GcRootData<'gc> {
 
 type GcArena = gc_arena::Arena<Rootable![GcRoot<'_>]>;
 
+static QUICK_MOUSE_EVENTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// See `Player::set_quick_mouse_events`.
+pub fn quick_mouse_events() -> bool {
+    QUICK_MOUSE_EVENTS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 enum RunState {
     Playing,
@@ -994,6 +1001,21 @@ impl Player {
 
     pub fn needs_render(&self) -> bool {
         self.needs_render
+    }
+
+    /// With smooth motion, draws faint copies of moving objects along their path: 0 off, 1
+    /// only fast ones (snowballs), 2 anything moving (see `display_object::motion`).
+    pub fn set_motion_blur(&mut self, mode: u8) {
+        crate::display_object::motion::set_blur(mode);
+    }
+
+    /// Mouse moves, presses and releases go to each AVM1 clip's `onMouseMove` (etc.) only if
+    /// it has one when the event is dispatched. Flash, and Ruffle without this, queue the
+    /// call for every clip and look the handler up when it runs, so a handler added by
+    /// another clip's handler for the same event still fires; this skips that case for
+    /// speed (process-wide).
+    pub fn set_quick_mouse_events(&mut self, on: bool) {
+        QUICK_MOUSE_EVENTS.store(on, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Draws objects that moved in the latest frame part of the way there, by how far the

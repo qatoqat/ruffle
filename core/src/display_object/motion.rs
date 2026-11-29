@@ -21,7 +21,34 @@ thread_local! {
     static DRAW: Cell<Option<(u32, f32)>> = const { Cell::new(None) };
     /// The longest step tweened (twips) for a settled object starting to move.
     static HOP_STEP: Cell<i32> = const { Cell::new(30 * Twips::TWIPS_PER_PIXEL) };
+    /// Motion blur: 0 off, 1 fast objects, 2 everything moving (see `set_blur`).
+    static BLUR: Cell<u8> = const { Cell::new(0) };
+    /// Set while drawing a trail copy: what moves inside it gets no trail of its own.
+    static IN_TRAIL: Cell<bool> = const { Cell::new(false) };
 }
+
+/// Motion blur with smooth motion: 0 off, 1 only objects moving at least FAST_STEP a frame
+/// (snowballs, things thrown), 2 anything moving at least SLOW_STEP.
+pub fn set_blur(mode: u8) {
+    BLUR.with(|b| b.set(mode.min(2)));
+}
+
+/// Whether trails may be drawn now (blur on, not inside a trail copy).
+pub fn blur_on() -> bool {
+    BLUR.with(|b| b.get()) != 0 && !IN_TRAIL.with(|t| t.get())
+}
+
+/// Marks drawing a trail copy (true) or the end of one (false).
+pub fn set_in_trail(on: bool) {
+    IN_TRAIL.with(|t| t.set(on));
+}
+
+const FAST_STEP: f32 = 16.0 * Twips::TWIPS_PER_PIXEL as f32;
+const SLOW_STEP: f32 = 2.0 * Twips::TWIPS_PER_PIXEL as f32;
+/// How far back along the path (in frames) each trail copy is, nearest first.
+pub const TRAIL: [f32; 3] = [0.2, 0.4, 0.6];
+/// The opacity of each trail copy, nearest first.
+pub const TRAIL_ALPHA: [f32; 3] = [0.45, 0.28, 0.15];
 
 /// Sets the longest jump (in pixels) of a still object that is tweened rather than snapped:
 /// a hop glides, an object put elsewhere doesn't.
@@ -116,9 +143,26 @@ impl Motion {
         }
         (blend(self.from, to, alpha, self.max_step, scale()), None)
     }
+
+    /// With motion blur, the matrices of the trail copies (see TRAIL) of an object now at
+    /// `to` that is being tweened fast enough; `scale` as for `draw`.
+    pub fn trail(self, to: Matrix, scale: f32) -> Option<[Matrix; 3]> {
+        let (epoch, alpha) = DRAW.with(|d| d.get())?;
+        if self.epoch != epoch || self.max_step < 0 || snaps(self.from, to, self.max_step, scale) {
+            return None;
+        }
+        let dx = (to.tx.get() - self.from.tx.get()) as f32 * scale;
+        let dy = (to.ty.get() - self.from.ty.get()) as f32 * scale;
+        let min = if BLUR.with(|b| b.get()) == 1 { FAST_STEP } else { SLOW_STEP };
+        if dx.abs().max(dy.abs()) < min {
+            return None;
+        }
+        Some(TRAIL.map(|back| blend(self.from, to, (alpha - back).max(0.0), self.max_step, scale)))
+    }
 }
 
-fn blend(from: Matrix, to: Matrix, alpha: f32, max_step: i32, scale: f32) -> Matrix {
+/// Whether moving `from` to `to` snaps rather than tweens (see `blend`).
+fn snaps(from: Matrix, to: Matrix, max_step: i32, scale: f32) -> bool {
     let dx = to.tx.get() - from.tx.get();
     let dy = to.ty.get() - from.ty.get();
     let flipped = (from.a * from.d - from.b * from.c).signum()
@@ -131,17 +175,26 @@ fn blend(from: Matrix, to: Matrix, alpha: f32, max_step: i32, scale: f32) -> Mat
             .iter()
             .any(|(f, t)| (t - f).abs() > MAX_RESIZE);
     let seen = |d: i32| (d as f32 * scale).abs();
-    if seen(dx) > max_step as f32 || seen(dy) > max_step as f32 || flipped || resized {
+    // Position and shape go together (a puffle squashing on landing moves to keep its base
+    // on the floor), so a turn or a jump in size snaps the whole matrix.
+    seen(dx) > max_step as f32 || seen(dy) > max_step as f32 || flipped || resized
+}
+
+fn blend(from: Matrix, to: Matrix, alpha: f32, max_step: i32, scale: f32) -> Matrix {
+    if snaps(from, to, max_step, scale) {
         return to;
     }
-    let mix = |f: f32, t: f32| f + (t - f) * alpha;
+    let dx = to.tx.get() - from.tx.get();
+    let dy = to.ty.get() - from.ty.get();
     let step = |f: Twips, d: i32| Twips::new(f.get() + (d as f32 * alpha).round() as i32);
+    let (tx, ty) = (step(from.tx, dx), step(from.ty, dy));
+    let mix = |f: f32, t: f32| f + (t - f) * alpha;
     Matrix {
         a: mix(from.a, to.a),
         b: mix(from.b, to.b),
         c: mix(from.c, to.c),
         d: mix(from.d, to.d),
-        tx: step(from.tx, dx),
-        ty: step(from.ty, dy),
+        tx,
+        ty,
     }
 }

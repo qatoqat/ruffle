@@ -486,6 +486,11 @@ impl<'gc> DisplayObjectBase<'gc> {
         self.invalidate_bounds();
     }
 
+    /// With motion blur, where to draw this object's trail copies (see `motion::trail`).
+    fn motion_trail(&self, scale: f32) -> Option<[Matrix; 3]> {
+        self.motion.get().trail(self.matrix.get(), scale)
+    }
+
     /// The matrix to draw this object at: its own, or with smooth motion, part of the way there.
     fn drawn_matrix(&self, scale: impl FnOnce() -> f32) -> Matrix {
         let (matrix, motion) = self.motion.get().draw(self.matrix.get(), scale);
@@ -1088,6 +1093,28 @@ pub fn render_base<'gc>(
                 det(context.transform_stack.transform().matrix) / view.max(f32::EPSILON)
             };
             transform.matrix = this.base().drawn_matrix(scale);
+            if motion::blur_on()
+                && this.masker().is_none()
+                && this.maskee().is_none()
+                && this.blend_mode() == ExtendedBlendMode::Normal
+                && !this.is_bitmap_cached()
+                && !this.has_scroll_rect()
+                && this.filters().is_empty()
+                && let Some(trail) = this.base().motion_trail(scale())
+            {
+                // Faint copies along the path, farthest first, under the object itself.
+                motion::set_in_trail(true);
+                for (matrix, fade) in trail.iter().zip(motion::TRAIL_ALPHA).rev() {
+                    let mut copy = transform.clone();
+                    copy.matrix = *matrix;
+                    let a = copy.color_transform.a_multiply.to_f32() * fade;
+                    copy.color_transform.a_multiply = swf::Fixed8::from_f32(a);
+                    context.transform_stack.push(&copy);
+                    this.render_self(context);
+                    context.transform_stack.pop();
+                }
+                motion::set_in_trail(false);
+            }
         }
         context.transform_stack.push(&transform);
     }
