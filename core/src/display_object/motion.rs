@@ -32,6 +32,15 @@ thread_local! {
     static STRETCH: Cell<bool> = const { Cell::new(false) };
     /// Set while drawing a trail copy: what moves inside it gets no trail of its own.
     static IN_TRAIL: Cell<bool> = const { Cell::new(false) };
+    /// Frames new objects stay hidden while smoothing (see `set_hide_new`).
+    static HIDE_NEW: Cell<u32> = const { Cell::new(0) };
+}
+
+/// While smoothing, objects new on screen (a penguin joining, clothing as it loads, a chat
+/// bubble) aren't drawn for their first `frames` frames, so whatever the game does to them on
+/// arrival (placing, shrinking art to size) happens out of sight.
+pub fn set_hide_new(frames: u32) {
+    HIDE_NEW.with(|h| h.set(frames.min(24)));
 }
 
 /// Motion blur with smooth motion: 0 off, 1 only objects moving at least FAST_STEP a frame
@@ -104,6 +113,11 @@ fn progress(start: f64) -> Option<f32> {
     Some(((at - start) / FRAME.with(|f| f.get())).max(0.0) as f32)
 }
 
+/// The longest step of an object moving on after a step that snapped (a new object's first):
+/// as MAX_STEP, but big size changes still snap, as for a still object (a penguin part drawn
+/// at its art's size and scaled down the next frame must not shrink into place).
+const FRESH_STEP: i32 = MAX_STEP - 1;
+
 /// Moves this close together are one move (a script setting x, then y).
 const SAME_MOVE: f64 = 0.004;
 
@@ -120,6 +134,9 @@ pub struct Motion {
     start: f64,
     /// Stage pixels per parent pixel, as last drawn (see `draw`).
     scale: f32,
+    /// Moving steadily: this step about as long as the last and in about its direction, a
+    /// frame apart (a throw, a walk); only such motion is stretched.
+    steady: bool,
     /// Drawn at least once while smoothing: only then is a move worth tweening.
     drawn: bool,
     /// The epoch it was first drawn in.
@@ -140,7 +157,10 @@ pub struct Motion {
 /// Frames after which an object counts as settled: a new one is only put into place in its
 /// first frames; after that a hop glides (a puffle's walk sprite, new each time it starts or
 /// stops walking, pauses between hops).
-const SETTLED: u32 = 3;
+const SETTLED: u32 = 24;
+/// The longest step a young object (not yet SETTLED) glides without moving steadily: a bob
+/// or a hop does; a jump into place (a penguin dropped onto its spot) snaps.
+const YOUNG_STEP: f32 = 12.0 * Twips::TWIPS_PER_PIXEL as f32;
 
 impl Motion {
     pub fn note_children_changed(self) -> Self {
@@ -167,6 +187,37 @@ impl Motion {
             && EPOCH.with(|e| e.get()).wrapping_sub(self.loaded) < 2
     }
 
+    /// With `set_hide_new`: whether to skip drawing this object as too new, and the updated
+    /// motion if this is its first draw (which starts its age).
+    /// `parent_born`: when the parent was first drawn, if it was; a child first seen with a
+    /// parent that only just showed was new with it (not hidden again for every level).
+    pub fn hidden_as_new(self, parent_born: Option<u32>) -> (bool, Option<Self>) {
+        let frames = HIDE_NEW.with(|h| h.get());
+        let Some((epoch, _)) = DRAW.with(|d| d.get()) else {
+            return (false, None);
+        };
+        if frames == 0 {
+            return (false, None);
+        }
+        if !self.drawn {
+            let born = parent_born
+                .filter(|&parent| epoch.wrapping_sub(parent) <= frames)
+                .unwrap_or(epoch);
+            let updated = Self {
+                drawn: true,
+                born,
+                ..self
+            };
+            return (epoch.wrapping_sub(born) < frames, Some(updated));
+        }
+        (epoch.wrapping_sub(self.born) < frames, None)
+    }
+
+    /// The epoch it was first drawn in, if it has been.
+    pub fn born(self) -> Option<u32> {
+        self.drawn.then_some(self.born)
+    }
+
     /// Whether this object's children changed in the frame being drawn smoothly.
     pub fn children_changed_now(self) -> bool {
         DRAW.with(|d| d.get())
@@ -175,7 +226,7 @@ impl Motion {
 
     /// Notes a move away from `old`; returns the updated motion, if it changed. The new glide
     /// starts where the object is drawn now (part-way through its last glide, if any).
-    pub fn moved(self, old: Matrix) -> Option<Self> {
+    pub fn moved(self, old: Matrix, new: Matrix) -> Option<Self> {
         if !self.drawn {
             return None;
         }
@@ -188,9 +239,24 @@ impl Motion {
         let gliding = self.max_step >= 0 && since < frame;
         // Moved a frame ago too (even a new object's first step, which snapped): it's moving.
         let moving_on = since < 1.6 * frame;
-        let max_step = if moving_on {
+        let step = (
+            (new.tx.get() - old.tx.get()) as f32,
+            (new.ty.get() - old.ty.get()) as f32,
+        );
+        let last = (
+            (old.tx.get() - self.from.tx.get()) as f32,
+            (old.ty.get() - self.from.ty.get()) as f32,
+        );
+        let steady = moving_on && steady(last, step);
+        let young = epoch.wrapping_sub(self.born) < SETTLED;
+        let small = step.0.abs().max(step.1.abs()) * self.scale.max(0.01) <= YOUNG_STEP;
+        // A young object never squashes and stretches freely: a big size change snaps (penguin
+        // parts are placed at their art's size and shrunk, sometimes over a few frames).
+        let max_step = if moving_on && self.max_step >= 0 && !young {
             MAX_STEP
-        } else if epoch.wrapping_sub(self.born) >= SETTLED {
+        } else if steady || (moving_on && self.max_step >= 0 && small) {
+            FRESH_STEP
+        } else if !young || small {
             HOP_STEP.with(|h| h.get())
         } else {
             -1
@@ -211,6 +277,7 @@ impl Motion {
             before,
             start: now,
             max_step,
+            steady,
             ..self
         })
     }
@@ -247,7 +314,7 @@ impl Motion {
         let scale = scale();
         let updated = (self.scale != scale).then_some(Self { scale, ..self });
         let matrix = blend(self.from, self.before, to, at, self.max_step, scale);
-        if STRETCH.with(|s| s.get()) && !snaps(self.from, to, self.max_step, scale) {
+        if STRETCH.with(|s| s.get()) && self.steady && !snaps(self.from, to, self.max_step, scale) {
             let dx = (to.tx.get() - self.from.tx.get()) as f32;
             let dy = (to.ty.get() - self.from.ty.get()) as f32;
             return (stretch(matrix, dx, dy, scale, center()), updated);
@@ -283,6 +350,20 @@ impl Motion {
             )
         }))
     }
+}
+
+/// Whether `step` follows `last` steadily: similar length (within 2x) and direction (within
+/// about 35 degrees).
+fn steady(last: (f32, f32), step: (f32, f32)) -> bool {
+    let (l, s) = (
+        (last.0.powi(2) + last.1.powi(2)).sqrt(),
+        (step.0.powi(2) + step.1.powi(2)).sqrt(),
+    );
+    if l < 1.0 || s < 1.0 {
+        return false;
+    }
+    let ratio = s / l;
+    (0.5..=2.0).contains(&ratio) && (last.0 * step.0 + last.1 * step.1) > 0.8 * l * s
 }
 
 /// Whether moving `from` to `to` snaps rather than tweens (see `blend`).

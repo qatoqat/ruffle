@@ -1004,6 +1004,12 @@ impl Player {
         self.needs_render
     }
 
+    /// With smooth motion, new objects stay hidden for their first `frames` frames (see
+    /// `display_object::motion::set_hide_new`).
+    pub fn set_hide_new(&mut self, frames: u32) {
+        crate::display_object::motion::set_hide_new(frames);
+    }
+
     /// With smooth motion, draws fast objects (snowballs) stretched along their path.
     pub fn set_motion_stretch(&mut self, on: bool) {
         crate::display_object::motion::set_stretch(on);

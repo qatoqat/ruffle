@@ -480,7 +480,7 @@ impl<'gc> DisplayObjectBase<'gc> {
         let old = self.matrix.replace(matrix);
         changed_geometry();
         if old != matrix
-            && let Some(motion) = self.motion.get().moved(old)
+            && let Some(motion) = self.motion.get().moved(old, matrix)
         {
             self.motion.set(motion);
         }
@@ -1111,6 +1111,17 @@ pub fn render_base<'gc>(
     }
     if this.base().motion.get().hidden_after_load() {
         return;
+    }
+    if !context.is_offscreen {
+        let base = this.base();
+        let parent_born = this.parent().and_then(|p| p.base().motion.get().born());
+        let (hidden, motion) = base.motion.get().hidden_as_new(parent_born);
+        if let Some(motion) = motion {
+            base.motion.set(motion);
+        }
+        if hidden {
+            return;
+        }
     }
 
     if options.apply_transform {
