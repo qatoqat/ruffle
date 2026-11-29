@@ -515,10 +515,15 @@ impl<'gc> DisplayObjectBase<'gc> {
 
     /// The matrix to draw this object at: its own, or with smooth motion, part of the way there.
     fn drawn_matrix(&self, scale: impl FnOnce() -> f32, parent_changed: bool) -> Matrix {
-        let (matrix, motion) = self
-            .motion
-            .get()
-            .draw(self.matrix.get(), scale, parent_changed);
+        let eased = || {
+            self.name
+                .get()
+                .is_some_and(|name| motion::eased_name(&name.to_string()))
+        };
+        let (matrix, motion) =
+            self.motion
+                .get()
+                .draw(self.matrix.get(), scale, parent_changed, eased);
         if let Some(motion) = motion {
             self.motion.set(motion);
         }

@@ -4,7 +4,7 @@
 //! drawing is affected; scripts, hit tests and bounds see real positions.
 
 use ruffle_render::matrix::Matrix;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use swf::Twips;
 
 /// Moves longer than this (in either axis) are teleports, not motion: they snap.
@@ -30,6 +30,11 @@ thread_local! {
     static SMOOTH_FRAMES: Cell<bool> = const { Cell::new(false) };
     /// How things just made (thrown snowballs) glide (see `set_young_glides`).
     static YOUNG: Cell<u8> = const { Cell::new(1) };
+    /// Names (prefixes) of objects eased toward where they are, and over how many seconds
+    /// (see `set_eased`).
+    static EASED: RefCell<(Vec<String>, f32)> = const { RefCell::new((Vec::new(), 0.0)) };
+    /// Bumped by `set_eased`, so objects look at their names again.
+    static EASED_GENERATION: Cell<u8> = const { Cell::new(1) };
     /// Frames new objects stay hidden while smoothing (see `set_hide_new`).
     static HIDE_NEW: Cell<u32> = const { Cell::new(0) };
 }
@@ -41,6 +46,23 @@ thread_local! {
 /// walk, a throw) glide and animation frames step as in Flash.
 pub fn set_smooth_frames(on: bool) {
     SMOOTH_FRAMES.with(|s| s.set(on));
+}
+
+/// With smooth motion, objects whose names start with one of `prefixes` (a walked puffle,
+/// which the game moves at a constant speed, starting and stopping dead) are drawn following
+/// where they are like a critically damped spring, settling in about `seconds`: they speed up
+/// and slow down smoothly, trailing a little. An empty list or 0 seconds turns it off.
+pub fn set_eased(prefixes: Vec<String>, seconds: f32) {
+    EASED.with(|e| *e.borrow_mut() = (prefixes, seconds.max(0.0)));
+    EASED_GENERATION.with(|g| g.set(g.get().wrapping_add(1).max(1)));
+}
+
+/// Whether an object named `name` is eased (see `set_eased`).
+pub fn eased_name(name: &str) -> bool {
+    EASED.with(|e| {
+        let e = e.borrow();
+        e.1 > 0.0 && e.0.iter().any(|p| name.starts_with(p.as_str()))
+    })
 }
 
 /// How objects in their first SETTLED frames (a thrown snowball and its arc) are drawn moving:
@@ -119,6 +141,11 @@ pub struct Motion {
     scripted: bool,
     /// Made less than SETTLED frames before its latest move (see `set_young_glides`).
     young: bool,
+    /// Whether it is eased (see `set_eased`), and the EASED_GENERATION that was found in (0:
+    /// not looked at yet).
+    eased: (u8, bool),
+    /// Its eased position and velocity (twips, twips a second) and when they were last drawn.
+    spring: Option<(f32, f32, f32, f32, f64)>,
     /// Drawn at least once while smoothing: only then is a move worth tweening.
     drawn: bool,
     /// The epoch it was first drawn in.
@@ -295,15 +322,42 @@ impl Motion {
     /// `scale` is how many stage pixels one of its parent's pixels covers: steps are judged
     /// as seen (a puffle's hop inside its scaled-down clip is shorter than it reads).
     /// `parent_changed`: its parent's children changed this frame (see `children_changed`).
+    /// `eased`: whether its name is one eased (see `set_eased`), asked once.
     pub fn draw(
         self,
         to: Matrix,
         scale: impl FnOnce() -> f32,
         parent_changed: bool,
+        eased: impl FnOnce() -> bool,
     ) -> (Matrix, Option<Self>) {
-        let Some((epoch, _)) = DRAW.with(|d| d.get()) else {
+        let Some((epoch, at)) = DRAW.with(|d| d.get()) else {
             return (to, None);
         };
+        let generation = EASED_GENERATION.with(|g| g.get());
+        let ease = if self.eased.0 == generation {
+            self.eased
+        } else {
+            (generation, eased())
+        };
+        let known = Self {
+            eased: ease,
+            ..self
+        };
+        if ease.1 {
+            return known.spring(to, epoch, at);
+        }
+        let (matrix, updated) = known.glide(to, epoch, scale, parent_changed);
+        (matrix, updated.or((ease != self.eased).then_some(known)))
+    }
+
+    /// The matrix to draw for an object gliding (or not) toward `to` in frame `epoch`.
+    fn glide(
+        self,
+        to: Matrix,
+        epoch: u32,
+        scale: impl FnOnce() -> f32,
+        parent_changed: bool,
+    ) -> (Matrix, Option<Self>) {
         if !self.drawn {
             let drawn = Self {
                 drawn: true,
@@ -330,6 +384,52 @@ impl Motion {
             return (blend(to, ahead, at, self.max_step, scale), updated);
         }
         (blend(self.from, to, at, self.max_step, scale), updated)
+    }
+}
+
+impl Motion {
+    /// Drawn at `at` (glide clock) in frame `epoch`: the spring position following `to`.
+    fn spring(self, to: Matrix, epoch: u32, at: f64) -> (Matrix, Option<Self>) {
+        let (tx, ty) = (to.tx.get() as f32, to.ty.get() as f32);
+        let omega = 2.0 / EASED.with(|e| e.borrow().1).max(0.01);
+        let (x, y, vx, vy) = match self.spring {
+            // Far off (a teleport, a room change) or new: put it there.
+            Some((x, y, vx, vy, last)) if (x - tx).abs().max((y - ty).abs()) <= MAX_STEP as f32 => {
+                // Critically damped spring, solved exactly over the time since the last draw.
+                let dt = ((at - last) as f32).clamp(0.0, 0.1);
+                let e = (-omega * dt).exp();
+                let step = |p: f32, v: f32, target: f32| {
+                    let off = p - target;
+                    let a = v + omega * off;
+                    (target + (off + a * dt) * e, (v - omega * a * dt) * e)
+                };
+                let (x, vx) = step(x, vx, tx);
+                let (y, vy) = step(y, vy, ty);
+                (x, y, vx, vy)
+            }
+            _ => (tx, ty, 0.0, 0.0),
+        };
+        let settled = (x - tx).abs().max((y - ty).abs()) < 1.0 && vx.abs().max(vy.abs()) < 20.0;
+        let (x, y, vx, vy) = if settled {
+            (tx, ty, 0.0, 0.0)
+        } else {
+            (x, y, vx, vy)
+        };
+        if !settled {
+            // Keep drawing smoothly while it is still catching up.
+            MOVED.with(|m| m.set(epoch));
+        }
+        let matrix = Matrix {
+            tx: Twips::new(x.round() as i32),
+            ty: Twips::new(y.round() as i32),
+            ..to
+        };
+        let updated = Self {
+            drawn: true,
+            spring: Some((x, y, vx, vy, at)),
+            ..self
+        };
+        (matrix, Some(updated))
     }
 }
 
