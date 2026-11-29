@@ -16,6 +16,7 @@ byteorder = { workspace = true }
 bitstream-io = { workspace = true }
 flate2 = { workspace = true }
 fnv = { workspace = true }
+foldhash = { workspace = true }
 gc-arena = { workspace = true }
 slotmap = { workspace = true }
 indexmap = { workspace = true }
@@ -91,6 +92,8 @@ audio = ["dasp"]
 known_stubs = ["linkme", "serde"]
 default_compatibility_rules = []
 egui = ["dep:egui", "dep:egui_extras", "png"]
+# Text views of the display tree and script state, for test tools (`crate::inspect`).
+inspect = []
 jpegxr = ["dep:jpegxr", "ruffle_render/jpegxr", "lzma"]
 default_font = []
 serde = ["serde/derive"]

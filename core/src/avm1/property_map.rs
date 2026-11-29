@@ -5,7 +5,7 @@
 //! enumeration order.
 
 use crate::string::{AvmString, Units, WStr, utils as string_utils};
-use fnv::FnvBuildHasher;
+use foldhash::fast::FixedState;
 use gc_arena::Collect;
 use indexmap::{Equivalent, IndexMap};
 use std::hash::{Hash, Hasher};
@@ -87,16 +87,16 @@ fn bump_events() {
     }
 }
 
-type FnvIndexMap<K, V> = IndexMap<K, V, FnvBuildHasher>;
+type FastIndexMap<K, V> = IndexMap<K, V, FixedState>;
 
 /// A map from property names to values.
 #[derive(Default, Clone, Debug, Collect)]
 #[collect(no_drop)]
-pub struct PropertyMap<'gc, V>(FnvIndexMap<PropertyName<'gc>, V>);
+pub struct PropertyMap<'gc, V>(FastIndexMap<PropertyName<'gc>, V>);
 
 impl<'gc, V> PropertyMap<'gc, V> {
     pub fn new() -> Self {
-        Self(FnvIndexMap::default())
+        Self(FastIndexMap::default())
     }
 
     /// Returns the number of stored properties.
@@ -200,7 +200,7 @@ pub enum Entry<'gc, 'a, V> {
 }
 
 pub struct OccupiedEntry<'gc, 'a, V> {
-    map: &'a mut FnvIndexMap<PropertyName<'gc>, V>,
+    map: &'a mut FastIndexMap<PropertyName<'gc>, V>,
     index: usize,
 }
 
@@ -224,7 +224,7 @@ impl<'gc, V> OccupiedEntry<'gc, '_, V> {
 }
 
 pub struct VacantEntry<'gc, 'a, V> {
-    map: &'a mut FnvIndexMap<PropertyName<'gc>, V>,
+    map: &'a mut FastIndexMap<PropertyName<'gc>, V>,
     key: AvmString<'gc>,
 }
 
@@ -367,7 +367,7 @@ mod hash_tests {
     use std::hash::BuildHasher;
 
     fn hash(s: &WStr) -> u64 {
-        let mut h = FnvBuildHasher::default().build_hasher();
+        let mut h = FixedState::default().build_hasher();
         swf_hash_string_ignore_case(s, &mut h);
         h.finish()
     }

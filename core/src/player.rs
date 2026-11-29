@@ -1022,17 +1022,6 @@ impl Player {
         crate::display_object::motion::set_hide_new(frames);
     }
 
-    /// With smooth motion, draws fast objects (snowballs) stretched along their path.
-    pub fn set_motion_stretch(&mut self, on: bool) {
-        crate::display_object::motion::set_stretch(on);
-    }
-
-    /// With smooth motion, draws faint copies of moving objects along their path: 0 off, 1
-    /// only fast ones (snowballs), 2 anything moving (see `display_object::motion`).
-    pub fn set_motion_blur(&mut self, mode: u8) {
-        crate::display_object::motion::set_blur(mode);
-    }
-
     /// Mouse moves, presses and releases go to each AVM1 clip's `onMouseMove` (etc.) only if
     /// it has one when the event is dispatched. Flash, and Ruffle without this, queue the
     /// call for every clip and look the handler up when it runs, so a handler added by
@@ -2547,10 +2536,31 @@ impl Player {
         if arena.collection_phase() == CollectionPhase::Sweeping {
             return arena.cycle_debt();
         }
-        let Some(mut marked) = arena.mark_debt() else {
-            return;
-        };
+        if arena.mark_debt().is_some() {
+            Self::settle(arena);
+        }
+    }
+
+    /// Runs whole collection cycles until everything unreachable now is freed (for measuring
+    /// live memory; the `inspect` feature).
+    #[cfg(feature = "inspect")]
+    pub fn collect_all(&mut self) {
+        let mut arena = self.gc_arena.borrow_mut();
+        // The cycle under way keeps what was allocated during it; the next one frees that too.
+        for _ in 0..2 {
+            if arena.collection_phase() != CollectionPhase::Sweeping
+                && arena.finish_marking().is_some()
+            {
+                Self::settle(&mut arena);
+            }
+            arena.finish_cycle();
+        }
+    }
+
+    /// Settles the movie libraries in a fully marked arena (see `collect`), then starts sweeping.
+    fn settle(arena: &mut GcArena) {
         loop {
+            let marked = arena.finish_marking().expect("marking can always finish");
             let changed = marked.finalize(|fc, root| {
                 let data = root.data;
                 // New boxes start out unmarked, so they always need another round.
@@ -2564,7 +2574,7 @@ impl Player {
                 data.borrow_mut(fc).library.drop_dead_movies(fc);
                 false
             });
-            marked = arena.finish_marking().expect("marking can always finish");
+            let marked = arena.finish_marking().expect("marking can always finish");
             if !changed {
                 return marked.start_sweeping();
             }

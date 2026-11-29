@@ -1,0 +1,233 @@
+//! Text views of a running movie for test tools (the `inspect` feature): the display tree under
+//! a path, and the ActionScript properties of a display object. Paths are child names joined by
+//! dots from the stage (`#N` for the Nth child); the empty path is the stage.
+
+use crate::avm1::{
+    Activation as Avm1Activation, ActivationIdentifier, Object as Avm1Object, Value as Avm1Value,
+};
+use crate::avm2::object::TObject;
+use crate::avm2::{Activation as Avm2Activation, Value as Avm2Value};
+use crate::context::UpdateContext;
+use crate::display_object::{DisplayObject, TDisplayObject, TDisplayObjectContainer};
+use crate::player::Player;
+use crate::string::AvmString;
+use std::fmt::Write;
+
+/// The display tree under `path`, `depth` levels deep: one line per object, indented by level.
+pub fn tree(player: &mut Player, path: &str, depth: usize) -> Result<String, String> {
+    player.mutate_with_update_context(|context| {
+        let root = find(context, path)?;
+        let mut out = String::new();
+        dump(context, root, None, 0, depth, &mut out);
+        Ok(out)
+    })
+}
+
+/// The ActionScript properties of the object at `path`: all of an AS2 object's, or the named
+/// ones (comma-separated) of an AS3 one, one `name = value` per line.
+pub fn props(player: &mut Player, path: &str, names: &str) -> Result<String, String> {
+    player.mutate_with_update_context(|context| {
+        let object = find(context, path)?;
+        let wanted: Vec<&str> = names.split(',').filter(|n| !n.is_empty()).collect();
+        let mut out = String::new();
+        if let Some(object1) = object.object1() {
+            let mut activation = Avm1Activation::from_nothing(
+                context,
+                ActivationIdentifier::root("inspect"),
+                object,
+            );
+            let mut keys: Vec<String> = if wanted.is_empty() {
+                let keys = object1.get_keys(&mut activation, true);
+                keys.iter().map(|k| k.to_string()).collect()
+            } else {
+                wanted.iter().map(|n| n.to_string()).collect()
+            };
+            keys.sort();
+            for key in keys {
+                let name = AvmString::new_utf8(activation.gc(), &key);
+                let value = object1.get(name, &mut activation);
+                let text = value.map_or_else(|e| format!("error {e:?}"), avm1_text);
+                let _ = writeln!(out, "{key} = {text}");
+            }
+        } else if let Some(object2) = object.object2() {
+            if wanted.is_empty() {
+                return Err("AS3 objects need property names".into());
+            }
+            let mut activation = Avm2Activation::from_nothing(context);
+            let this = Avm2Value::from(object2);
+            for key in wanted {
+                let name = AvmString::new_utf8(activation.gc(), key);
+                let text = match this.get_public_property(name, &mut activation) {
+                    Ok(value) => avm2_text(value),
+                    Err(e) => format!("error {e:?}"),
+                };
+                let _ = writeln!(out, "{key} = {text}");
+            }
+        } else {
+            return Err("no script object".into());
+        }
+        Ok(out)
+    })
+}
+
+/// The path of the first object named `name` (depth first from the stage) and its number of
+/// children.
+pub fn search(player: &mut Player, name: &str) -> Option<(String, usize)> {
+    player.mutate_with_update_context(|context| {
+        let stage: DisplayObject = context.stage.into();
+        let mut path = Vec::new();
+        search_under(stage, name, &mut path)
+    })
+}
+
+fn search_under(
+    object: DisplayObject,
+    name: &str,
+    path: &mut Vec<String>,
+) -> Option<(String, usize)> {
+    let container = object.as_container()?;
+    for (i, child) in container.iter_render_list().enumerate() {
+        let own = child
+            .name()
+            .filter(|n| !n.is_empty())
+            .map(|n| n.to_string());
+        let found = own.as_deref() == Some(name);
+        path.push(own.unwrap_or_else(|| format!("#{i}")));
+        if found {
+            let children = child.as_container().map_or(0, |c| c.num_children());
+            return Some((path.join("."), children));
+        }
+        if let Some(hit) = search_under(child, name, path) {
+            return Some(hit);
+        }
+        path.pop();
+    }
+    None
+}
+
+fn find<'gc>(context: &UpdateContext<'gc>, path: &str) -> Result<DisplayObject<'gc>, String> {
+    let mut object: DisplayObject<'gc> = context.stage.into();
+    for name in path.split('.').filter(|n| !n.is_empty()) {
+        let container = object
+            .as_container()
+            .ok_or_else(|| format!("{name}: its parent has no children"))?;
+        let by_index = name.strip_prefix('#').and_then(|i| i.parse::<usize>().ok());
+        object = match by_index {
+            Some(i) => container.iter_render_list().nth(i),
+            None => container
+                .iter_render_list()
+                .find(|c| c.name().is_some_and(|n| n.to_string() == name)),
+        }
+        .ok_or_else(|| format!("no child {name:?}"))?;
+    }
+    Ok(object)
+}
+
+fn dump<'gc>(
+    context: &UpdateContext<'gc>,
+    object: DisplayObject<'gc>,
+    index: Option<usize>,
+    level: usize,
+    depth: usize,
+    out: &mut String,
+) {
+    let name = object
+        .name()
+        .filter(|n| !n.is_empty())
+        .map(|n| n.to_string())
+        .unwrap_or_else(|| format!("#{}", index.unwrap_or(0)));
+    let _ = write!(
+        out,
+        "{:indent$}{name} {} x={} y={} scale={}%,{}%",
+        "",
+        kind(object),
+        object.x().to_pixels(),
+        object.y().to_pixels(),
+        object.scale_x().percent(),
+        object.scale_y().percent(),
+        indent = level * 2,
+    );
+    if !object.visible() {
+        out.push_str(" hidden");
+    }
+    if object.alpha() < 1.0 {
+        let _ = write!(out, " alpha={:.2}", object.alpha());
+    }
+    if let Some(clip) = object.as_movie_clip() {
+        let _ = write!(
+            out,
+            " frame={}/{}",
+            clip.current_frame(),
+            clip.frames_loaded()
+        );
+    }
+    if let Some(object2) = object.object2() {
+        let class = object2.instance_class().name().local_name();
+        let _ = write!(out, " class={class}");
+    }
+    let children = object.as_container().map_or(0, |c| c.num_children());
+    if children > 0 {
+        let _ = write!(out, " children={children}");
+    }
+    out.push('\n');
+    if level < depth
+        && let Some(container) = object.as_container()
+    {
+        for (i, child) in container.iter_render_list().enumerate() {
+            dump(context, child, Some(i), level + 1, depth, out);
+        }
+    }
+}
+
+fn kind(object: DisplayObject) -> &'static str {
+    match object {
+        DisplayObject::Stage(_) => "Stage",
+        DisplayObject::Bitmap(_) => "Bitmap",
+        DisplayObject::Avm1Button(_) => "Avm1Button",
+        DisplayObject::Avm2Button(_) => "Avm2Button",
+        DisplayObject::EditText(_) => "EditText",
+        DisplayObject::Graphic(_) => "Graphic",
+        DisplayObject::MorphShape(_) => "MorphShape",
+        DisplayObject::MovieClip(_) => "MovieClip",
+        DisplayObject::Text(_) => "Text",
+        DisplayObject::TextLine(_) => "TextLine",
+        DisplayObject::Video(_) => "Video",
+        DisplayObject::LoaderDisplay(_) => "LoaderDisplay",
+    }
+}
+
+fn avm1_text(value: Avm1Value) -> String {
+    match value {
+        Avm1Value::Undefined => "undefined".into(),
+        Avm1Value::Null => "null".into(),
+        Avm1Value::Bool(b) => b.to_string(),
+        Avm1Value::Number(n) => n.to_string(),
+        Avm1Value::String(s) => format!("{:?}", s.to_string()),
+        Avm1Value::MovieClip(clip) => format!("clip {}", clip.path()),
+        Avm1Value::Object(object) => avm1_object_text(object),
+    }
+}
+
+fn avm1_object_text(object: Avm1Object) -> String {
+    if let Some(clip) = object.as_display_object() {
+        format!("clip {}", clip.path())
+    } else if object.as_function().is_some() {
+        "function".into()
+    } else if object.is_native_array() {
+        "array".into()
+    } else {
+        "object".into()
+    }
+}
+
+fn avm2_text(value: Avm2Value) -> String {
+    match value {
+        Avm2Value::Undefined => "undefined".into(),
+        Avm2Value::Null => "null".into(),
+        Avm2Value::Bool(b) => b.to_string(),
+        Avm2Value::Number(n) => n.to_string(),
+        Avm2Value::Integer(i) => i.to_string(),
+        Avm2Value::String(s) => format!("{:?}", s.to_string()),
+        Avm2Value::Object(object) => format!("[{}]", object.instance_class().name().local_name()),
+    }
+}

@@ -4773,6 +4773,7 @@ dependencies = [
  "fluent-templates",
  "flv-rs",
  "fnv",
+ "foldhash",
  "futures",
  "gc-arena",
  "hashbrown 0.17.2",

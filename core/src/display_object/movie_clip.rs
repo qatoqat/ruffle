@@ -198,6 +198,10 @@ pub struct MovieClipData<'gc> {
     /// `None` in an AVM2 movie.
     next_avm1_clip: Lock<Option<MovieClip<'gc>>>,
 
+    /// The last AVM1 reference made to this clip, reused while it still matches (see
+    /// `MovieClipReference::try_from_stage_object`).
+    avm1_reference: Lock<Option<crate::avm1::MovieClipReference<'gc>>>,
+
     audio_stream: Cell<Option<SoundInstanceHandle>>,
 
     #[collect(require_static)]
@@ -279,6 +283,7 @@ impl<'gc> MovieClipData<'gc> {
             hit_area: Lock::new(None),
             attached_audio: Lock::new(None),
             next_avm1_clip: Lock::new(None),
+            avm1_reference: Lock::new(None),
         }
     }
 
@@ -446,6 +451,18 @@ impl<'gc> MovieClip<'gc> {
 
     pub fn set_next_avm1_clip(&self, mc: &Mutation<'gc>, node: Option<MovieClip<'gc>>) {
         unlock!(Gc::write(mc, self.0), MovieClipData, next_avm1_clip).set(node);
+    }
+
+    pub fn avm1_reference(self) -> Option<crate::avm1::MovieClipReference<'gc>> {
+        self.0.avm1_reference.get()
+    }
+
+    pub fn set_avm1_reference(
+        self,
+        mc: &Mutation<'gc>,
+        reference: crate::avm1::MovieClipReference<'gc>,
+    ) {
+        unlock!(Gc::write(mc, self.0), MovieClipData, avm1_reference).set(Some(reference));
     }
 
     pub fn call_on_construct_handler(self, context: &mut UpdateContext<'gc>) {

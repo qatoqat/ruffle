@@ -19,6 +19,7 @@ mod fscommand;
 pub(crate) mod globals;
 mod object;
 mod object_reference;
+pub use object_reference::MovieClipReference;
 mod parameters;
 mod property;
 pub(crate) mod property_map;

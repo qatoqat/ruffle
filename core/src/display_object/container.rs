@@ -14,13 +14,13 @@ use crate::display_object::{Depth, DisplayObject, TDisplayObject, TInteractiveOb
 use crate::focus_tracker::TabOrder;
 use crate::string::WStr;
 use crate::tag_utils::SwfMovieData;
-use fnv::FnvHashSet;
 use gc_arena::{Collect, Mutation};
 use ruffle_macros::{enum_trait_object, istr};
 use ruffle_render::commands::CommandHandler;
 use std::cell::{Ref, RefCell, RefMut};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::collections::HashSet;
 use std::fmt::Debug;
 use std::ops::Bound;
 use std::rc::Rc;
@@ -644,7 +644,7 @@ pub struct ChildContainer<'gc> {
     /// The hashes of the children's names (see `may_have_name`), and the `RENAMES` count they
     /// were taken at; dropped when the render list changes.
     #[collect(require_static)]
-    names: RefCell<Option<(u64, FnvHashSet<u64>)>>,
+    names: RefCell<Option<(u64, HashSet<u64, foldhash::fast::FixedState>)>>,
 }
 
 /// Renames of display objects that are in a container, which change what its children are named.
@@ -994,13 +994,13 @@ impl<'gc> ChildContainer<'gc> {
         {
             match old_id.cmp(&id) {
                 Ordering::Less if id < self.render_list.len() => {
-                    self.render_list_mut()[old_id..=id].rotate_left(1)
+                    self.reorder_list_mut()[old_id..=id].rotate_left(1)
                 }
-                Ordering::Less => self.render_list_mut()[old_id..id].rotate_left(1),
+                Ordering::Less => self.reorder_list_mut()[old_id..id].rotate_left(1),
                 Ordering::Greater if old_id < self.render_list.len() => {
-                    self.render_list_mut()[id..=old_id].rotate_right(1)
+                    self.reorder_list_mut()[id..=old_id].rotate_right(1)
                 }
-                Ordering::Greater => self.render_list_mut()[id..old_id].rotate_right(1),
+                Ordering::Greater => self.reorder_list_mut()[id..old_id].rotate_right(1),
                 Ordering::Equal => {}
             }
         } else {
@@ -1012,7 +1012,7 @@ impl<'gc> ChildContainer<'gc> {
     ///
     /// No changes to the depth or render lists are made by this function.
     fn swap_at_id(&mut self, id1: usize, id2: usize) {
-        self.render_list_mut().swap(id1, id2);
+        self.reorder_list_mut().swap(id1, id2);
     }
 
     /// Move an already-inserted child to a new location on the depth list.
@@ -1054,7 +1054,7 @@ impl<'gc> ChildContainer<'gc> {
 
             match (prev_position, next_position) {
                 (Some(prev_position), Some(next_position)) => {
-                    self.render_list_mut().swap(prev_position, next_position);
+                    self.reorder_list_mut().swap(prev_position, next_position);
                 }
                 _ => {
                     tracing::error!(
@@ -1070,7 +1070,7 @@ impl<'gc> ChildContainer<'gc> {
                 .iter()
                 .position(|x| DisplayObject::ptr_eq(*x, child))
             {
-                self.render_list_mut().remove(old_position);
+                self.reorder_list_mut().remove(old_position);
             }
 
             if let Some((_, below_child)) = self.depth_list.range(..depth).next_back() {
@@ -1085,9 +1085,9 @@ impl<'gc> ChildContainer<'gc> {
                         );
                         0
                     });
-                self.render_list_mut().insert(new_position, child);
+                self.reorder_list_mut().insert(new_position, child);
             } else {
-                self.render_list_mut().insert(0, child);
+                self.reorder_list_mut().insert(0, child);
             }
         }
     }
@@ -1163,7 +1163,14 @@ impl<'gc> ChildContainer<'gc> {
     }
 
     fn render_list_mut(&mut self) -> &mut Vec<DisplayObject<'gc>> {
-        *self.names.get_mut() = None;
+        if let Some((seen, _)) = self.names.get_mut() {
+            *seen = u64::MAX;
+        }
+        Rc::make_mut(&mut self.render_list)
+    }
+
+    /// The render list, for moving children that stay in this container (their names stay).
+    fn reorder_list_mut(&mut self) -> &mut Vec<DisplayObject<'gc>> {
         Rc::make_mut(&mut self.render_list)
     }
 
@@ -1176,14 +1183,17 @@ impl<'gc> ChildContainer<'gc> {
         let names = match &mut *names {
             Some((seen, names)) if *seen == renames => names,
             names => {
-                let set = self
-                    .render_list
-                    .iter()
-                    .chain(self.depth_list.values())
-                    .filter_map(|child| child.name())
-                    .map(|name| crate::avm1::property_map::name_word(&name))
-                    .collect();
-                &mut names.insert((renames, set)).1
+                let (seen, set) = names.get_or_insert_with(Default::default);
+                *seen = renames;
+                set.clear();
+                set.extend(
+                    self.render_list
+                        .iter()
+                        .chain(self.depth_list.values())
+                        .filter_map(|child| child.name())
+                        .map(|name| crate::avm1::property_map::name_word(&name)),
+                );
+                set
             }
         };
         names.contains(&crate::avm1::property_map::name_word(name))
