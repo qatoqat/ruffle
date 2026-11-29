@@ -8,8 +8,8 @@ use swf::Twips;
 
 /// Moves longer than this (in either axis) are teleports, not motion: they snap.
 const MAX_STEP: i32 = 100 * Twips::TWIPS_PER_PIXEL;
-/// Scale or rotation changes bigger than this (in any matrix entry) snap too: an object
-/// drawn once at its art's size and scaled down the next frame must not shrink into place.
+/// Scale or rotation changes bigger than this (in any matrix entry) of an object that was
+/// still snap too: one drawn at its art's size and scaled down later must not shrink into place.
 const MAX_RESIZE: f32 = 0.2;
 
 thread_local! {
@@ -20,7 +20,7 @@ thread_local! {
     /// While a frame is drawn smoothly: the epoch it shows and how far into it (0..=1).
     static DRAW: Cell<Option<(u32, f32)>> = const { Cell::new(None) };
     /// The longest step tweened (twips) for a settled object starting to move.
-    static HOP_STEP: Cell<i32> = const { Cell::new(10 * Twips::TWIPS_PER_PIXEL) };
+    static HOP_STEP: Cell<i32> = const { Cell::new(30 * Twips::TWIPS_PER_PIXEL) };
 }
 
 /// Sets the longest jump (in pixels) of a still object that is tweened rather than snapped:
@@ -123,9 +123,11 @@ fn blend(from: Matrix, to: Matrix, alpha: f32, max_step: i32) -> Matrix {
         != (to.a * to.d - to.b * to.c).signum()
         || from.a.signum() != to.a.signum()
         || from.d.signum() != to.d.signum();
-    let resized = [(from.a, to.a), (from.b, to.b), (from.c, to.c), (from.d, to.d)]
-        .iter()
-        .any(|(f, t)| (t - f).abs() > MAX_RESIZE);
+    // Animations squash and stretch fast; only an object that was still is being resized.
+    let resized = max_step < MAX_STEP
+        && [(from.a, to.a), (from.b, to.b), (from.c, to.c), (from.d, to.d)]
+            .iter()
+            .any(|(f, t)| (t - f).abs() > MAX_RESIZE);
     if dx.abs() > max_step || dy.abs() > max_step || flipped || resized {
         return to;
     }
