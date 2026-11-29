@@ -1507,6 +1507,29 @@ pub trait TDisplayObject<'gc>:
         self.bounds_with_transform(&self.local_to_global_matrix_without_own_scroll_rect(), mode)
     }
 
+    /// Notes that this object, and so each of its ancestors, is or holds AVM2 content.
+    #[no_dynamic]
+    fn mark_avm2_inside(self) {
+        self.base().set_flag(DisplayObjectFlags::AVM2_INSIDE, true);
+        let mut node = self.parent();
+        while let Some(object) = node {
+            let base = object.base();
+            if base.contains_flag(DisplayObjectFlags::AVM2_INSIDE) {
+                break;
+            }
+            base.set_flag(DisplayObjectFlags::AVM2_INSIDE, true);
+            node = object.parent();
+        }
+    }
+
+    /// An AVM1 clip with no AVM2 content in it: the AVM2 frame passes have nothing to do there
+    /// (AVM1 runs its frames from its own execution list), so they don't walk into it.
+    #[no_dynamic]
+    fn avm1_only(self) -> bool {
+        !self.base().contains_flag(DisplayObjectFlags::AVM2_INSIDE)
+            && !self.movie().is_action_script_3()
+    }
+
     /// Whether drawing this object now would land entirely outside the stage's view, so it
     /// can be skipped. Uses the matrix already on the transform stack rather than walking
     /// up the parents (as `world_bounds` does) for every shape drawn; with a scroll rect of
@@ -2137,6 +2160,12 @@ pub trait TDisplayObject<'gc>:
         let write = Gc::write(context.gc(), self.base());
         DisplayObjectBase::set_parent_ignoring_orphan_list(write, parent);
         changed_geometry();
+        if parent.is_some()
+            && (self.movie().is_action_script_3()
+                || self.base().contains_flag(DisplayObjectFlags::AVM2_INSIDE))
+        {
+            self.mark_avm2_inside();
+        }
         let parent_removed = had_parent && parent.is_none();
 
         if parent_removed {
@@ -3244,6 +3273,11 @@ bitflags! {
         /// events before removing it. Removing it again with these methods in
         /// the meantime throws an error.
         const BEING_REMOVED_BY_AVM2   = 1 << 17;
+
+        /// This object is AVM2 content or has some below it. Set on every ancestor when such
+        /// an object is added, and never cleared: the AVM2 frame passes (`enter_frame`,
+        /// `run_frame_scripts`) have nothing to do in an AVM1 clip without it and skip it.
+        const AVM2_INSIDE             = 1 << 18;
     }
 }
 

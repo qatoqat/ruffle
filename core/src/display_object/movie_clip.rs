@@ -395,6 +395,9 @@ impl<'gc> MovieClip<'gc> {
             let movie_data = SwfMovieData::empty(write.movie().version(), None);
             SwfMovie::new(context.gc(), movie_data)
         });
+        if movie.is_action_script_3() {
+            DisplayObject::from(self).mark_avm2_inside();
+        }
 
         assert!(
             write.shared.get().loader_info.is_none(),
@@ -2634,6 +2637,13 @@ impl<'gc> TDisplayObject<'gc> for MovieClip<'gc> {
 
     fn enter_frame(self, context: &mut UpdateContext<'gc>) {
         let skip_frame = self.base().should_skip_next_enter_frame();
+        if self.avm1_only() {
+            // Its children would only pass the skip on and clear it again.
+            if skip_frame {
+                self.base().set_skip_next_enter_frame(false);
+            }
+            return;
+        }
         //Child removals from looping gotos appear to resolve in reverse order.
         for child in self.iter_render_list().rev() {
             if skip_frame {
@@ -2750,6 +2760,9 @@ impl<'gc> TDisplayObject<'gc> for MovieClip<'gc> {
     }
 
     fn run_frame_scripts(self, context: &mut UpdateContext<'gc>) {
+        if self.avm1_only() {
+            return;
+        }
         self.run_local_frame_scripts(context);
 
         for child in self.iter_render_list() {
