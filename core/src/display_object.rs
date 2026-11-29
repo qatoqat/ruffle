@@ -507,22 +507,12 @@ impl<'gc> DisplayObjectBase<'gc> {
         self.motion.set(self.motion.get().note_loaded());
     }
 
-    /// With motion blur, where to draw this object's trail copies (see `motion::trail`).
-    fn motion_trail(&self, scale: f32) -> Option<[Matrix; 3]> {
-        self.motion.get().trail(self.matrix.get(), scale)
-    }
-
     /// The matrix to draw this object at: its own, or with smooth motion, part of the way there.
-    fn drawn_matrix(
-        &self,
-        scale: impl FnOnce() -> f32,
-        parent_changed: bool,
-        center: impl FnOnce() -> (f32, f32),
-    ) -> Matrix {
-        let (matrix, motion) =
-            self.motion
-                .get()
-                .draw(self.matrix.get(), scale, parent_changed, center);
+    fn drawn_matrix(&self, scale: impl FnOnce() -> f32, parent_changed: bool) -> Matrix {
+        let (matrix, motion) = self
+            .motion
+            .get()
+            .draw(self.matrix.get(), scale, parent_changed);
         if let Some(motion) = motion {
             self.motion.set(motion);
         }
@@ -1139,38 +1129,7 @@ pub fn render_base<'gc>(
             let parent_changed = this
                 .parent()
                 .is_some_and(|parent| parent.base().motion.get().children_changed_now());
-            // The middle of what it draws, in its own space (for stretching about it).
-            let center = || {
-                let bounds = this.bounds_with_transform(&Matrix::IDENTITY, BoundsMode::Engine);
-                let mid = |a: Twips, b: Twips| (a.get() as f32 + b.get() as f32) / 2.0;
-                (
-                    mid(bounds.x_min, bounds.x_max),
-                    mid(bounds.y_min, bounds.y_max),
-                )
-            };
-            transform.matrix = this.base().drawn_matrix(scale, parent_changed, center);
-            if motion::blur_on()
-                && this.masker().is_none()
-                && this.maskee().is_none()
-                && this.blend_mode() == ExtendedBlendMode::Normal
-                && !this.is_bitmap_cached()
-                && !this.has_scroll_rect()
-                && this.filters().is_empty()
-                && let Some(trail) = this.base().motion_trail(scale())
-            {
-                // Faint copies along the path, farthest first, under the object itself.
-                motion::set_in_trail(true);
-                for (matrix, fade) in trail.iter().zip(motion::TRAIL_ALPHA).rev() {
-                    let mut copy = transform.clone();
-                    copy.matrix = *matrix;
-                    let a = copy.color_transform.a_multiply.to_f32() * fade;
-                    copy.color_transform.a_multiply = swf::Fixed8::from_f32(a);
-                    context.transform_stack.push(&copy);
-                    this.render_self(context);
-                    context.transform_stack.pop();
-                }
-                motion::set_in_trail(false);
-            }
+            transform.matrix = this.base().drawn_matrix(scale, parent_changed);
         }
         context.transform_stack.push(&transform);
     }

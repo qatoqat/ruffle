@@ -26,12 +26,6 @@ thread_local! {
     static START: std::time::Instant = std::time::Instant::now();
     /// The longest step tweened (twips) for a settled object starting to move.
     static HOP_STEP: Cell<i32> = const { Cell::new(30 * Twips::TWIPS_PER_PIXEL) };
-    /// Motion blur: 0 off, 1 fast objects, 2 everything moving (see `set_blur`).
-    static BLUR: Cell<u8> = const { Cell::new(0) };
-    /// Fast objects drawn stretched along their path (see `set_stretch`).
-    static STRETCH: Cell<bool> = const { Cell::new(false) };
-    /// Set while drawing a trail copy: what moves inside it gets no trail of its own.
-    static IN_TRAIL: Cell<bool> = const { Cell::new(false) };
     /// Whether timeline moves glide too (see `set_smooth_frames`).
     static SMOOTH_FRAMES: Cell<bool> = const { Cell::new(false) };
     /// Frames new objects stay hidden while smoothing (see `set_hide_new`).
@@ -53,35 +47,6 @@ pub fn set_smooth_frames(on: bool) {
 pub fn set_hide_new(frames: u32) {
     HIDE_NEW.with(|h| h.set(frames.min(24)));
 }
-
-/// Motion blur with smooth motion: 0 off, 1 only objects moving at least FAST_STEP a frame
-/// (snowballs, things thrown), 2 anything moving at least SLOW_STEP.
-pub fn set_blur(mode: u8) {
-    BLUR.with(|b| b.set(mode.min(2)));
-}
-
-/// With smooth motion, objects moving at least FAST_STEP a frame (snowballs) are drawn
-/// stretched along their path and squashed across it, more the faster they go.
-pub fn set_stretch(on: bool) {
-    STRETCH.with(|s| s.set(on));
-}
-
-/// Whether trails may be drawn now (blur on, not inside a trail copy).
-pub fn blur_on() -> bool {
-    BLUR.with(|b| b.get()) != 0 && !IN_TRAIL.with(|t| t.get())
-}
-
-/// Marks drawing a trail copy (true) or the end of one (false).
-pub fn set_in_trail(on: bool) {
-    IN_TRAIL.with(|t| t.set(on));
-}
-
-const FAST_STEP: f32 = 16.0 * Twips::TWIPS_PER_PIXEL as f32;
-const SLOW_STEP: f32 = 2.0 * Twips::TWIPS_PER_PIXEL as f32;
-/// How far back along the path (in frames) each trail copy is, nearest first.
-pub const TRAIL: [f32; 3] = [0.2, 0.4, 0.6];
-/// The opacity of each trail copy, nearest first.
-pub const TRAIL_ALPHA: [f32; 3] = [0.45, 0.28, 0.15];
 
 /// Sets the longest jump (in pixels) of a still object that is tweened rather than snapped:
 /// a hop glides, an object put elsewhere doesn't.
@@ -137,17 +102,10 @@ const SAME_MOVE: f64 = 0.004;
 pub struct Motion {
     /// Where the object was before it first moved in `epoch`.
     from: Matrix,
-    /// Where the glide before this one started, if it had just ended (moving on): with it, the
-    /// in-between positions follow the parabola through all three, as a hop or a throw
-    /// curves, rather than a straight line bending at every move.
-    before: Option<(i32, i32)>,
     /// When the glide from `from` started (the glide clock's seconds).
     start: f64,
     /// Stage pixels per parent pixel, as last drawn (see `draw`).
     scale: f32,
-    /// Moving steadily: this step about as long as the last and in about its direction, a
-    /// frame apart (a throw, a walk); only such motion is stretched.
-    steady: bool,
     /// The move was made by a script, not a timeline frame (see `set_smooth_frames`).
     scripted: bool,
     /// Drawn at least once while smoothing: only then is a move worth tweening.
@@ -291,18 +249,14 @@ impl Motion {
         }
         let from = if gliding {
             let at = (since / frame) as f32;
-            blend(self.from, self.before, old, at, self.max_step, self.scale)
+            blend(self.from, old, at, self.max_step, self.scale)
         } else {
             old
         };
-        let before =
-            (moving_on && self.max_step >= 0).then(|| (self.from.tx.get(), self.from.ty.get()));
         Some(Self {
             from,
-            before,
             start: now,
             max_step,
-            steady,
             scripted,
             ..self
         })
@@ -312,13 +266,11 @@ impl Motion {
     /// `scale` is how many stage pixels one of its parent's pixels covers: steps are judged
     /// as seen (a puffle's hop inside its scaled-down clip is shorter than it reads).
     /// `parent_changed`: its parent's children changed this frame (see `children_changed`).
-    /// `center`: the middle of its own bounds, in its own space (stretching keeps it still).
     pub fn draw(
         self,
         to: Matrix,
         scale: impl FnOnce() -> f32,
         parent_changed: bool,
-        center: impl FnOnce() -> (f32, f32),
     ) -> (Matrix, Option<Self>) {
         let Some((epoch, _)) = DRAW.with(|d| d.get()) else {
             return (to, None);
@@ -339,46 +291,7 @@ impl Motion {
         }
         let scale = scale();
         let updated = (self.scale != scale).then_some(Self { scale, ..self });
-        let matrix = blend(self.from, self.before, to, at, self.max_step, scale);
-        if STRETCH.with(|s| s.get()) && self.steady && !snaps(self.from, to, self.max_step, scale) {
-            let dx = (to.tx.get() - self.from.tx.get()) as f32;
-            let dy = (to.ty.get() - self.from.ty.get()) as f32;
-            return (stretch(matrix, dx, dy, scale, center()), updated);
-        }
-        (matrix, updated)
-    }
-
-    /// With motion blur, the matrices of the trail copies (see TRAIL) of an object now at
-    /// `to` that is being tweened fast enough; `scale` as for `draw`.
-    pub fn trail(self, to: Matrix, scale: f32) -> Option<[Matrix; 3]> {
-        let at = progress(self.start)?;
-        if at >= 1.0
-            || self.max_step < 0
-            || !self.glides()
-            || snaps(self.from, to, self.max_step, scale)
-        {
-            return None;
-        }
-        let dx = (to.tx.get() - self.from.tx.get()) as f32 * scale;
-        let dy = (to.ty.get() - self.from.ty.get()) as f32 * scale;
-        let min = if BLUR.with(|b| b.get()) == 1 {
-            FAST_STEP
-        } else {
-            SLOW_STEP
-        };
-        if dx.abs().max(dy.abs()) < min {
-            return None;
-        }
-        Some(TRAIL.map(|back| {
-            blend(
-                self.from,
-                self.before,
-                to,
-                (at - back).max(0.0),
-                self.max_step,
-                scale,
-            )
-        }))
+        (blend(self.from, to, at, self.max_step, scale), updated)
     }
 }
 
@@ -420,80 +333,21 @@ fn snaps(from: Matrix, to: Matrix, max_step: i32, scale: f32) -> bool {
     seen(dx) > max_step as f32 || seen(dy) > max_step as f32 || flipped || resized
 }
 
-fn blend(
-    from: Matrix,
-    before: Option<(i32, i32)>,
-    to: Matrix,
-    alpha: f32,
-    max_step: i32,
-    scale: f32,
-) -> Matrix {
+/// The in-between of `from` and `to` a fraction `alpha` of the way, along a straight line (one
+/// drawn at the display's rate: many in-betweens a frame at high refresh rates); `to` if the move
+/// snaps.
+fn blend(from: Matrix, to: Matrix, alpha: f32, max_step: i32, scale: f32) -> Matrix {
     if snaps(from, to, max_step, scale) {
         return to;
     }
-    let (p0, p1) = ((from.tx.get(), from.ty.get()), (to.tx.get(), to.ty.get()));
-    // The parabola through the positions a frame apart (before, from, to at t = -1, 0, 1),
-    // from t = 0 to 1: p0 + v t + a t^2 / 2 with v = (p1 - before) / 2, a = p1 - 2 p0 + before.
-    // Without an earlier position, or after a jump to `from`, a straight line.
-    let earlier = before.filter(|b| {
-        let seen = |d: i32| (d as f32 * scale).abs();
-        seen(p0.0 - b.0) <= max_step as f32 && seen(p0.1 - b.1) <= max_step as f32
-    });
-    let along = |p0: i32, p1: i32, b: Option<i32>| -> Twips {
-        let (p0, p1) = (p0 as f32, p1 as f32);
-        let p = match b {
-            Some(b) => {
-                let b = b as f32;
-                let v = (p1 - b) / 2.0;
-                let a = p1 - 2.0 * p0 + b;
-                p0 + v * alpha + a * alpha * alpha / 2.0
-            }
-            None => p0 + (p1 - p0) * alpha,
-        };
-        Twips::new(p.round() as i32)
-    };
-    let tx = along(p0.0, p1.0, earlier.map(|b| b.0));
-    let ty = along(p0.1, p1.1, earlier.map(|b| b.1));
     let mix = |f: f32, t: f32| f + (t - f) * alpha;
+    let twips = |f: Twips, t: Twips| Twips::new(mix(f.get() as f32, t.get() as f32).round() as i32);
     Matrix {
         a: mix(from.a, to.a),
         b: mix(from.b, to.b),
         c: mix(from.c, to.c),
         d: mix(from.d, to.d),
-        tx,
-        ty,
-    }
-}
-
-/// `matrix` stretched along the step (dx, dy) (parent twips) and squashed across it, keeping
-/// its area, when the step is at least FAST_STEP as seen: by up to 60% at 3 FAST_STEPs.
-/// It stretches about `center` (own space), the middle of what it draws, not its origin: a
-/// snowball's clip may draw its ball far from its registration point.
-fn stretch(matrix: Matrix, dx: f32, dy: f32, scale: f32, center: (f32, f32)) -> Matrix {
-    let length = (dx * dx + dy * dy).sqrt();
-    let seen = length * scale;
-    if seen < FAST_STEP {
-        return matrix;
-    }
-    let along = 1.0 + ((seen - FAST_STEP) / (2.0 * FAST_STEP)).min(1.0) * 0.6;
-    let across = 1.0 / along.sqrt();
-    let (ux, uy) = (dx / length, dy / length);
-    // along * u uT + across * (I - u uT), applied to the matrix's linear part.
-    let k = along - across;
-    let (p00, p01, p11) = (across + k * ux * ux, k * ux * uy, across + k * uy * uy);
-    // The pivot in parent space; t' = P t + (I - P) pivot keeps it in place.
-    let (cx, cy) = center;
-    let (tx, ty) = (matrix.tx.get() as f32, matrix.ty.get() as f32);
-    let px = matrix.a * cx + matrix.c * cy + tx;
-    let py = matrix.b * cx + matrix.d * cy + ty;
-    let nx = p00 * tx + p01 * ty + (px - (p00 * px + p01 * py));
-    let ny = p01 * tx + p11 * ty + (py - (p01 * px + p11 * py));
-    Matrix {
-        a: p00 * matrix.a + p01 * matrix.b,
-        b: p01 * matrix.a + p11 * matrix.b,
-        c: p00 * matrix.c + p01 * matrix.d,
-        d: p01 * matrix.c + p11 * matrix.d,
-        tx: Twips::new(nx.round() as i32),
-        ty: Twips::new(ny.round() as i32),
+        tx: twips(from.tx, to.tx),
+        ty: twips(from.ty, to.ty),
     }
 }
