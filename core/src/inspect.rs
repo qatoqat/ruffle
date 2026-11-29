@@ -147,9 +147,19 @@ fn dump<'gc>(
         object.scale_y().percent(),
         indent = level * 2,
     );
+    let bounds = object.world_bounds(crate::display_object::BoundsMode::Engine);
+    let _ = write!(
+        out,
+        " world=[{},{} {}x{}]",
+        bounds.x_min.to_pixels(),
+        bounds.y_min.to_pixels(),
+        bounds.width().to_pixels(),
+        bounds.height().to_pixels()
+    );
     if !object.visible() {
         out.push_str(" hidden");
     }
+    let _ = write!(out, " {}", object.base().motion_state());
     if object.alpha() < 1.0 {
         let _ = write!(out, " alpha={:.2}", object.alpha());
     }

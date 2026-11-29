@@ -134,6 +134,21 @@ const SETTLED: u32 = 24;
 const YOUNG_STEP: f32 = 12.0 * Twips::TWIPS_PER_PIXEL as f32;
 
 impl Motion {
+    /// Its state for tools (the `inspect` feature).
+    #[cfg(feature = "inspect")]
+    pub fn describe(self) -> String {
+        let (epoch, drawing) = (EPOCH.with(|e| e.get()), DRAW.with(|d| d.get()).is_some());
+        format!(
+            "motion[epoch={epoch} drawing={drawing} loaded={} after_load={} drawn={} born={} max_step={} start_ago={:.3}]",
+            self.loaded,
+            self.hidden_after_load(),
+            self.drawn,
+            self.born,
+            self.max_step,
+            now() - self.start
+        )
+    }
+
     pub fn note_children_changed(self) -> Self {
         Self {
             children_changed: EPOCH.with(|e| e.get()),

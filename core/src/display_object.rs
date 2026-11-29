@@ -502,6 +502,12 @@ impl<'gc> DisplayObjectBase<'gc> {
         self.motion.set(self.motion.get().note_children_changed());
     }
 
+    /// Its smooth-motion state, for tools (the `inspect` feature).
+    #[cfg(feature = "inspect")]
+    pub fn motion_state(&self) -> String {
+        self.motion.get().describe()
+    }
+
     /// Loaded content just replaced its own (see `motion::Motion::hidden_after_load`).
     pub fn note_loaded(&self) {
         self.motion.set(self.motion.get().note_loaded());
@@ -1102,6 +1108,9 @@ pub fn render_base<'gc>(
         return;
     }
     if this.base().motion.get().hidden_after_load() {
+        // A cached bitmap drawn now (a chat bubble's) would keep it hidden for good: have it
+        // drawn again once this shows.
+        this.invalidate_cached_bitmap();
         return;
     }
     // Only AS2 content is hidden while new (a client's avatars and their clothing); AS3 movies
