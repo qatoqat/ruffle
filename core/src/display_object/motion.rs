@@ -23,6 +23,8 @@ thread_local! {
     static HOP_STEP: Cell<i32> = const { Cell::new(30 * Twips::TWIPS_PER_PIXEL) };
     /// Motion blur: 0 off, 1 fast objects, 2 everything moving (see `set_blur`).
     static BLUR: Cell<u8> = const { Cell::new(0) };
+    /// Fast objects drawn stretched along their path (see `set_stretch`).
+    static STRETCH: Cell<bool> = const { Cell::new(false) };
     /// Set while drawing a trail copy: what moves inside it gets no trail of its own.
     static IN_TRAIL: Cell<bool> = const { Cell::new(false) };
 }
@@ -31,6 +33,12 @@ thread_local! {
 /// (snowballs, things thrown), 2 anything moving at least SLOW_STEP.
 pub fn set_blur(mode: u8) {
     BLUR.with(|b| b.set(mode.min(2)));
+}
+
+/// With smooth motion, objects moving at least FAST_STEP a frame (snowballs) are drawn
+/// stretched along their path and squashed across it, more the faster they go.
+pub fn set_stretch(on: bool) {
+    STRETCH.with(|s| s.set(on));
 }
 
 /// Whether trails may be drawn now (blur on, not inside a trail copy).
@@ -89,13 +97,49 @@ pub struct Motion {
     /// (SETTLED frames) that was still (a bounce with pauses), as a longer jump is it being
     /// put somewhere; nothing for a new object being put into place.
     max_step: i32,
+    /// The epoch its children last changed in (added, removed, replaced): its children don't
+    /// glide in that frame, so layers of one drawing (a penguin's outline and its colour,
+    /// one replaced and one moved) stay together.
+    children_changed: u32,
+    /// The epoch loaded content last replaced its own (see `hidden_after_load`).
+    loaded: u32,
 }
 
-/// Frames after which an object counts as settled (a second at most movies' rate).
-const SETTLED: u32 = 24;
-
+/// Frames after which an object counts as settled: a new one is only put into place in its
+/// first frames; after that a hop glides (a puffle's walk sprite, new each time it starts or
+/// stops walking, pauses between hops).
+const SETTLED: u32 = 3;
 
 impl Motion {
+    pub fn note_children_changed(self) -> Self {
+        Self {
+            children_changed: EPOCH.with(|e| e.get()),
+            ..self
+        }
+    }
+
+    pub fn note_loaded(self) -> Self {
+        Self {
+            loaded: EPOCH.with(|e| e.get()),
+            ..self
+        }
+    }
+
+    /// Content loaded into a clip shows at its own size until the loader's `onLoadInit`
+    /// handler (run with the next frames) scales and places it; smooth motion draws often
+    /// enough to show that (an oversized penguin blinked), so while smoothing, the clip
+    /// isn't drawn until two frames have run since.
+    pub fn hidden_after_load(self) -> bool {
+        self.loaded != 0
+            && DRAW.with(|d| d.get()).is_some()
+            && EPOCH.with(|e| e.get()).wrapping_sub(self.loaded) < 2
+    }
+
+    /// Whether this object's children changed in the frame being drawn smoothly.
+    pub fn children_changed_now(self) -> bool {
+        DRAW.with(|d| d.get()).is_some_and(|(epoch, _)| self.children_changed == epoch)
+    }
+
     /// Notes a move away from `old`; returns the updated motion, if it changed.
     pub fn moved(self, old: Matrix) -> Option<Self> {
         if !self.drawn {
@@ -126,7 +170,13 @@ impl Motion {
     /// The matrix to draw for an object now at `to`, and the updated motion, if it changed.
     /// `scale` is how many stage pixels one of its parent's pixels covers: steps are judged
     /// as seen (a puffle's hop inside its scaled-down clip is shorter than it reads).
-    pub fn draw(self, to: Matrix, scale: impl FnOnce() -> f32) -> (Matrix, Option<Self>) {
+    /// `parent_changed`: its parent's children changed this frame (see `children_changed`).
+    pub fn draw(
+        self,
+        to: Matrix,
+        scale: impl FnOnce() -> f32,
+        parent_changed: bool,
+    ) -> (Matrix, Option<Self>) {
         let Some((epoch, alpha)) = DRAW.with(|d| d.get()) else {
             return (to, None);
         };
@@ -138,10 +188,17 @@ impl Motion {
             };
             return (to, Some(drawn));
         }
-        if self.epoch != epoch || self.max_step < 0 {
+        if self.epoch != epoch || self.max_step < 0 || parent_changed {
             return (to, None);
         }
-        (blend(self.from, to, alpha, self.max_step, scale()), None)
+        let scale = scale();
+        let matrix = blend(self.from, to, alpha, self.max_step, scale);
+        if STRETCH.with(|s| s.get()) && !snaps(self.from, to, self.max_step, scale) {
+            let dx = (to.tx.get() - self.from.tx.get()) as f32;
+            let dy = (to.ty.get() - self.from.ty.get()) as f32;
+            return (stretch(matrix, dx, dy, scale), None);
+        }
+        (matrix, None)
     }
 
     /// With motion blur, the matrices of the trail copies (see TRAIL) of an object now at
@@ -196,5 +253,28 @@ fn blend(from: Matrix, to: Matrix, alpha: f32, max_step: i32, scale: f32) -> Mat
         d: mix(from.d, to.d),
         tx,
         ty,
+    }
+}
+
+/// `matrix` stretched along the step (dx, dy) (parent twips) and squashed across it, keeping
+/// its area, when the step is at least FAST_STEP as seen: by up to 60% at 3 FAST_STEPs.
+fn stretch(matrix: Matrix, dx: f32, dy: f32, scale: f32) -> Matrix {
+    let length = (dx * dx + dy * dy).sqrt();
+    let seen = length * scale;
+    if seen < FAST_STEP {
+        return matrix;
+    }
+    let along = 1.0 + ((seen - FAST_STEP) / (2.0 * FAST_STEP)).min(1.0) * 0.6;
+    let across = 1.0 / along.sqrt();
+    let (ux, uy) = (dx / length, dy / length);
+    // along * u uT + across * (I - u uT), applied to the matrix's linear part.
+    let k = along - across;
+    let (p00, p01, p11) = (across + k * ux * ux, k * ux * uy, across + k * uy * uy);
+    Matrix {
+        a: p00 * matrix.a + p01 * matrix.b,
+        b: p01 * matrix.a + p11 * matrix.b,
+        c: p00 * matrix.c + p01 * matrix.d,
+        d: p01 * matrix.c + p11 * matrix.d,
+        ..matrix
     }
 }

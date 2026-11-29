@@ -440,6 +440,7 @@ impl<'gc> DisplayObjectBase<'gc> {
     fn reset_for_movie_load(&self) {
         let flags_to_keep = self.flags.get() & DisplayObjectFlags::LOCK_ROOT;
         self.flags.set(flags_to_keep | DisplayObjectFlags::VISIBLE);
+        self.note_loaded();
     }
 
     fn depth(&self) -> Depth {
@@ -486,14 +487,25 @@ impl<'gc> DisplayObjectBase<'gc> {
         self.invalidate_bounds();
     }
 
+    /// Its children were added, removed or replaced (also drops the cached bounds).
+    pub fn children_changed(&self) {
+        self.invalidate_bounds();
+        self.motion.set(self.motion.get().note_children_changed());
+    }
+
+    /// Loaded content just replaced its own (see `motion::Motion::hidden_after_load`).
+    pub fn note_loaded(&self) {
+        self.motion.set(self.motion.get().note_loaded());
+    }
+
     /// With motion blur, where to draw this object's trail copies (see `motion::trail`).
     fn motion_trail(&self, scale: f32) -> Option<[Matrix; 3]> {
         self.motion.get().trail(self.matrix.get(), scale)
     }
 
     /// The matrix to draw this object at: its own, or with smooth motion, part of the way there.
-    fn drawn_matrix(&self, scale: impl FnOnce() -> f32) -> Matrix {
-        let (matrix, motion) = self.motion.get().draw(self.matrix.get(), scale);
+    fn drawn_matrix(&self, scale: impl FnOnce() -> f32, parent_changed: bool) -> Matrix {
+        let (matrix, motion) = self.motion.get().draw(self.matrix.get(), scale, parent_changed);
         if let Some(motion) = motion {
             self.motion.set(motion);
         }
@@ -1082,6 +1094,9 @@ pub fn render_base<'gc>(
         // Skip rendering masks (unless we are rendering one explicitly).
         return;
     }
+    if this.base().motion.get().hidden_after_load() {
+        return;
+    }
 
     if options.apply_transform {
         let mut transform = this.base().transform(options.apply_matrix);
@@ -1092,7 +1107,10 @@ pub fn render_base<'gc>(
                 let view = det(context.stage.view_matrix());
                 det(context.transform_stack.transform().matrix) / view.max(f32::EPSILON)
             };
-            transform.matrix = this.base().drawn_matrix(scale);
+            let parent_changed = this
+                .parent()
+                .is_some_and(|parent| parent.base().motion.get().children_changed_now());
+            transform.matrix = this.base().drawn_matrix(scale, parent_changed);
             if motion::blur_on()
                 && this.masker().is_none()
                 && this.maskee().is_none()

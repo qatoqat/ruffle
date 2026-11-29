@@ -1003,6 +1003,11 @@ impl Player {
         self.needs_render
     }
 
+    /// With smooth motion, draws fast objects (snowballs) stretched along their path.
+    pub fn set_motion_stretch(&mut self, on: bool) {
+        crate::display_object::motion::set_stretch(on);
+    }
+
     /// With smooth motion, draws faint copies of moving objects along their path: 0 off, 1
     /// only fast ones (snowballs), 2 anything moving (see `display_object::motion`).
     pub fn set_motion_blur(&mut self, mode: u8) {
