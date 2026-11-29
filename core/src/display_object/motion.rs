@@ -191,7 +191,10 @@ impl Motion {
     /// motion if this is its first draw (which starts its age).
     /// `parent_born`: when the parent was first drawn, if it was; a child first seen with a
     /// parent that only just showed was new with it (not hidden again for every level).
-    pub fn hidden_as_new(self, parent_born: Option<u32>) -> (bool, Option<Self>) {
+    /// `timeline`: placed by its parent's timeline, an animation frame of something already
+    /// on screen unless the parent is new itself: not hidden (a walking penguin's parts are
+    /// replaced every few frames and would blink).
+    pub fn hidden_as_new(self, parent_born: Option<u32>, timeline: bool) -> (bool, Option<Self>) {
         let frames = HIDE_NEW.with(|h| h.get());
         let Some((epoch, _)) = DRAW.with(|d| d.get()) else {
             return (false, None);
@@ -200,9 +203,13 @@ impl Motion {
             return (false, None);
         }
         if !self.drawn {
-            let born = parent_born
-                .filter(|&parent| epoch.wrapping_sub(parent) <= frames)
-                .unwrap_or(epoch);
+            let with_new_parent =
+                parent_born.filter(|&parent| epoch.wrapping_sub(parent) <= frames);
+            let born = match with_new_parent {
+                Some(parent) => parent,
+                None if timeline => epoch.wrapping_sub(frames),
+                None => epoch,
+            };
             let updated = Self {
                 drawn: true,
                 born,

@@ -1115,7 +1115,8 @@ pub fn render_base<'gc>(
     if !context.is_offscreen {
         let base = this.base();
         let parent_born = this.parent().and_then(|p| p.base().motion.get().born());
-        let (hidden, motion) = base.motion.get().hidden_as_new(parent_born);
+        let timeline = this.instantiated_by_timeline();
+        let (hidden, motion) = base.motion.get().hidden_as_new(parent_born, timeline);
         if let Some(motion) = motion {
             base.motion.set(motion);
         }
