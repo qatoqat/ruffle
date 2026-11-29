@@ -1104,7 +1104,9 @@ pub fn render_base<'gc>(
     if this.base().motion.get().hidden_after_load() {
         return;
     }
-    if !context.is_offscreen {
+    // Only AS2 content is hidden while new (a client's avatars and their clothing); AS3 movies
+    // (an interface rebuilding its rows as settings change) would blink.
+    if !context.is_offscreen && !this.movie().is_action_script_3() {
         let base = this.base();
         let parent_born = this.parent().and_then(|p| p.base().motion.get().born());
         let timeline = this.instantiated_by_timeline();
