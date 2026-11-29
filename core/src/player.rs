@@ -3095,6 +3095,17 @@ impl PlayerBuilder {
         self
     }
 
+    /// Lets the heap grow by as much as survived the last collection before collecting again
+    /// (gc-arena's default is half that): collection was ~4% of the main thread in a busy
+    /// Club Penguin room.
+    fn paced(arena: GcArena) -> GcArena {
+        arena.metrics().set_pacing(gc_arena::metrics::Pacing {
+            sleep_factor: 1.0,
+            ..gc_arena::metrics::Pacing::DEFAULT
+        });
+        arena
+    }
+
     fn create_gc_root<'gc>(
         gc_context: &'gc Mutation<'gc>,
         player_version: u8,
@@ -3265,7 +3276,7 @@ impl PlayerBuilder {
                 debug_ui: Default::default(),
 
                 // GC data
-                gc_arena: Rc::new(RefCell::new(GcArena::new(|gc_context| {
+                gc_arena: Rc::new(RefCell::new(Self::paced(GcArena::new(|gc_context| {
                     Self::create_gc_root(
                         gc_context,
                         player_version,
@@ -3274,7 +3285,7 @@ impl PlayerBuilder {
                         self.external_interface_provider,
                         self.fs_command_provider,
                     )
-                }))),
+                })))),
             })
         });
 
