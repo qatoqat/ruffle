@@ -45,12 +45,22 @@ pub(crate) fn trace_draw(
         let Some((prefix, start, lines)) = trace.as_mut() else {
             return;
         };
-        let Some(name) = object
-            .name()
-            .map(|n| n.to_string())
-            .filter(|n| n.starts_with(prefix.as_str()))
-        else {
-            return;
+        // A prefix with a dot matches anywhere in the object's path (".p103." traces all of it).
+        let name = if prefix.contains('.') {
+            let path = object.path().to_string();
+            if !path.contains(prefix.as_str()) {
+                return;
+            }
+            path
+        } else {
+            match object
+                .name()
+                .map(|n| n.to_string())
+                .filter(|n| n.starts_with(prefix.as_str()))
+            {
+                Some(name) => name,
+                None => return,
+            }
         };
         if lines.len() < 100_000 {
             lines.push(format!(

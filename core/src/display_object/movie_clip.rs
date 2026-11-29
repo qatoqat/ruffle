@@ -1715,7 +1715,17 @@ impl<'gc> MovieClip<'gc> {
         }
     }
 
-    fn run_goto(mut self, context: &mut UpdateContext<'gc>, frame: FrameNumber, is_implicit: bool) {
+    fn run_goto(self, context: &mut UpdateContext<'gc>, frame: FrameNumber, is_implicit: bool) {
+        // Timeline moves a goto makes jump within an animation: they snap with smooth motion.
+        crate::display_object::motion::in_goto(|| self.run_goto_now(context, frame, is_implicit))
+    }
+
+    fn run_goto_now(
+        mut self,
+        context: &mut UpdateContext<'gc>,
+        frame: FrameNumber,
+        is_implicit: bool,
+    ) {
         if cfg!(feature = "timeline_debug") {
             tracing::debug!(
                 "[{}]: {} from frame {} to frame {}",

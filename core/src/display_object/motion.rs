@@ -35,6 +35,8 @@ thread_local! {
     static EASED: RefCell<(Vec<String>, f32)> = const { RefCell::new((Vec::new(), 0.0)) };
     /// Bumped by `set_eased`, so objects look at their names again.
     static EASED_GENERATION: Cell<u8> = const { Cell::new(1) };
+    /// Nesting of timeline gotos and loops under way (see `in_goto`).
+    static GOTO: Cell<u32> = const { Cell::new(0) };
     /// Frames new objects stay hidden while smoothing (see `set_hide_new`).
     static HIDE_NEW: Cell<u32> = const { Cell::new(0) };
 }
@@ -63,6 +65,15 @@ pub fn eased_name(name: &str) -> bool {
         let e = e.borrow();
         e.1 > 0.0 && e.0.iter().any(|p| name.starts_with(p.as_str()))
     })
+}
+
+/// Runs `f` as a timeline goto or loop: the moves it makes jump to another point of an
+/// animation (a wave starting over), so they snap rather than glide, even with smooth frames.
+pub fn in_goto<R>(f: impl FnOnce() -> R) -> R {
+    GOTO.with(|g| g.set(g.get() + 1));
+    let result = f();
+    GOTO.with(|g| g.set(g.get() - 1));
+    result
 }
 
 /// How objects in their first SETTLED frames (a thrown snowball and its arc) are drawn moving:
@@ -141,6 +152,8 @@ pub struct Motion {
     scripted: bool,
     /// Made less than SETTLED frames before its latest move (see `set_young_glides`).
     young: bool,
+    /// Its latest move continued the one before steadily (see `steady`).
+    steady: bool,
     /// Whether it is eased (see `set_eased`), and the EASED_GENERATION that was found in (0:
     /// not looked at yet).
     eased: (u8, bool),
@@ -288,7 +301,11 @@ impl Motion {
         let small = step.0.abs().max(step.1.abs()) * self.scale.max(0.01) <= YOUNG_STEP;
         // A young object never squashes and stretches freely: a big size change snaps (penguin
         // parts are placed at their art's size and shrunk, sometimes over a few frames).
-        let max_step = if young && YOUNG.with(|y| y.get()) == 0 {
+        // An animation's one-off jump (two parts of a waving arm trading places) snaps; only
+        // continuing timeline motion (swinging lights) glides.
+        let max_step = if !scripted && (GOTO.with(|g| g.get()) > 0 || !moving_on) {
+            -1
+        } else if young && YOUNG.with(|y| y.get()) == 0 {
             -1
         } else if moving_on && self.max_step >= 0 && !young {
             MAX_STEP
@@ -314,6 +331,7 @@ impl Motion {
             max_step,
             scripted,
             young,
+            steady,
             ..self
         })
     }
@@ -374,7 +392,8 @@ impl Motion {
         }
         let scale = scale();
         let updated = (self.scale != scale).then_some(Self { scale, ..self });
-        if self.young && YOUNG.with(|y| y.get()) == 2 {
+        // Only a thrown thing: moved by script, steadily (not an animation's freshly placed part).
+        if self.young && self.scripted && self.steady && YOUNG.with(|y| y.get()) == 2 {
             // On time: from where it is towards where its last step would take it next.
             let ahead = Matrix {
                 tx: to.tx + (to.tx - self.from.tx),
