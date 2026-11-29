@@ -2542,6 +2542,27 @@ impl Player {
         rval
     }
 
+    /// How eagerly the garbage collector runs: after a cycle it sleeps until the heap has grown
+    /// by `sleep_factor` times what it kept, then collects a little with each allocation;
+    /// `work_factor` scales how much each object it handles counts against that (gc-arena's
+    /// mark, trace, keep, drop and free factors), so below 1 a cycle finishes in fewer
+    /// allocations.
+    pub fn set_gc_pacing(&mut self, sleep_factor: f64, work_factor: f64) {
+        let default = gc_arena::metrics::Pacing::DEFAULT;
+        self.gc_arena
+            .borrow_mut()
+            .metrics()
+            .set_pacing(gc_arena::metrics::Pacing {
+                sleep_factor,
+                mark_factor: default.mark_factor * work_factor,
+                trace_factor: default.trace_factor * work_factor,
+                keep_factor: default.keep_factor * work_factor,
+                drop_factor: default.drop_factor * work_factor,
+                free_factor: default.free_factor * work_factor,
+                ..default
+            });
+    }
+
     /// Pays the arena's GC debt, stopping once marking has finished to settle the movie
     /// libraries (see `Library::keep_live_movies`) before anything is swept.
     fn collect(arena: &mut GcArena) {
