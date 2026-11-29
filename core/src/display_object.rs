@@ -490,6 +490,13 @@ impl<'gc> DisplayObjectBase<'gc> {
     /// Its children were added, removed or replaced (also drops the cached bounds).
     pub fn children_changed(&self) {
         self.invalidate_bounds();
+        self.note_children_changed();
+    }
+
+    /// Its timeline replaced or removed a child (see `motion::Motion::children_changed`). Not
+    /// script additions and removals or reorders: a room changes its children nearly every
+    /// frame (chat bubbles, snowballs, depth sorting), and its walkers must still glide.
+    fn note_children_changed(&self) {
         self.motion.set(self.motion.get().note_children_changed());
     }
 
@@ -504,8 +511,16 @@ impl<'gc> DisplayObjectBase<'gc> {
     }
 
     /// The matrix to draw this object at: its own, or with smooth motion, part of the way there.
-    fn drawn_matrix(&self, scale: impl FnOnce() -> f32, parent_changed: bool) -> Matrix {
-        let (matrix, motion) = self.motion.get().draw(self.matrix.get(), scale, parent_changed);
+    fn drawn_matrix(
+        &self,
+        scale: impl FnOnce() -> f32,
+        parent_changed: bool,
+        center: impl FnOnce() -> (f32, f32),
+    ) -> Matrix {
+        let (matrix, motion) =
+            self.motion
+                .get()
+                .draw(self.matrix.get(), scale, parent_changed, center);
         if let Some(motion) = motion {
             self.motion.set(motion);
         }
@@ -1110,7 +1125,16 @@ pub fn render_base<'gc>(
             let parent_changed = this
                 .parent()
                 .is_some_and(|parent| parent.base().motion.get().children_changed_now());
-            transform.matrix = this.base().drawn_matrix(scale, parent_changed);
+            // The middle of what it draws, in its own space (for stretching about it).
+            let center = || {
+                let bounds = this.bounds_with_transform(&Matrix::IDENTITY, BoundsMode::Engine);
+                let mid = |a: Twips, b: Twips| (a.get() as f32 + b.get() as f32) / 2.0;
+                (
+                    mid(bounds.x_min, bounds.x_max),
+                    mid(bounds.y_min, bounds.y_max),
+                )
+            };
+            transform.matrix = this.base().drawn_matrix(scale, parent_changed, center);
             if motion::blur_on()
                 && this.masker().is_none()
                 && this.maskee().is_none()
@@ -1590,7 +1614,8 @@ pub trait TDisplayObject<'gc>:
                 .world_bounds(BoundsMode::Engine)
                 .intersects(&stage.view_bounds());
         }
-        let bounds = context.transform_stack.transform().matrix * self.self_bounds(BoundsMode::Engine);
+        let bounds =
+            context.transform_stack.transform().matrix * self.self_bounds(BoundsMode::Engine);
         !bounds.intersects(&stage.device_view_bounds())
     }
 

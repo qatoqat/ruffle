@@ -625,9 +625,9 @@ impl<'gc> Stage<'gc> {
 
         self.0.view_bounds.set(stage_tx * view_bounds);
         // A pixel of slack for rounding between the two spaces (a draw too many is harmless).
-        self.0.device_view_bounds.set(
-            (self.0.viewport_matrix.get() * self.0.view_bounds.get()).grow(Twips::new(20)),
-        );
+        self.0
+            .device_view_bounds
+            .set((self.0.viewport_matrix.get() * self.0.view_bounds.get()).grow(Twips::new(20)));
 
         // Fire resize handler if stage size has changed.
         if scale_mode == StageScaleMode::NoScale && stage_size_changed {
@@ -933,7 +933,7 @@ impl<'gc> TDisplayObjectContainer<'gc> for Stage<'gc> {
     }
 
     fn raw_container_mut(&self, gc_context: &Mutation<'gc>) -> RefMut<'_, ChildContainer<'gc>> {
-        self.base().children_changed();
+        self.base().invalidate_bounds();
         unlock!(Gc::write(gc_context, self.0), StageData, child).borrow_mut()
     }
 }

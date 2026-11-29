@@ -312,7 +312,8 @@ impl<'gc> GcRootData<'gc> {
 
 type GcArena = gc_arena::Arena<Rootable![GcRoot<'_>]>;
 
-static QUICK_MOUSE_EVENTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static QUICK_MOUSE_EVENTS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 /// See `Player::set_quick_mouse_events`.
 pub fn quick_mouse_events() -> bool {
@@ -2151,9 +2152,8 @@ impl Player {
         let mut background_color = Color::WHITE;
 
         if self.smooth_motion {
-            let alpha = self.frame_accumulator.as_millis() / self.frame_duration().as_millis();
-            let draw = (self.motion_epoch, alpha.clamp(0.0, 1.0) as f32);
-            crate::display_object::motion::set_draw(Some(draw));
+            let frame = self.frame_duration().as_millis() / 1000.0;
+            crate::display_object::motion::set_draw(Some((self.motion_epoch, frame)));
         }
 
         let (cache_draws, commands) = self.enter_arena_mut(|gc_context, gc_root, this| {

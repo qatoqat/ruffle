@@ -1842,6 +1842,7 @@ impl<'gc> MovieClip<'gc> {
 
             for child in children {
                 if !child.placed_by_avm2_script() {
+                    self.base().note_children_changed();
                     self.remove_child(context, child);
                 } else {
                     self.remove_child_from_depth_list(context, child);
@@ -2263,6 +2264,7 @@ impl<'gc> MovieClip<'gc> {
             let child = self.child_by_depth(depth);
             if let Some(child) = child {
                 if !child.placed_by_avm2_script() {
+                    self.base().note_children_changed();
                     self.remove_child(context, child);
                 } else {
                     self.remove_child_from_depth_list(context, child);
@@ -2982,7 +2984,7 @@ impl<'gc> TDisplayObjectContainer<'gc> for MovieClip<'gc> {
     }
 
     fn raw_container_mut(&self, mc: &Mutation<'gc>) -> RefMut<'_, ChildContainer<'gc>> {
-        self.base().children_changed();
+        self.base().invalidate_bounds();
         let write = unlock!(Gc::write(mc, self.0), MovieClipData, cell);
         RefMut::map(write.borrow_mut(), |r| &mut r.container)
     }
@@ -4640,6 +4642,7 @@ impl<'gc, 'a> MovieClip<'gc> {
 
         if let Some(child) = self.child_by_depth(remove_object.depth.into()) {
             if !child.placed_by_avm2_script() {
+                self.base().note_children_changed();
                 self.remove_child(context, child);
             } else {
                 self.remove_child_from_depth_list(context, child);

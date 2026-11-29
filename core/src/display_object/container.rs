@@ -14,17 +14,17 @@ use crate::display_object::{Depth, DisplayObject, TDisplayObject, TInteractiveOb
 use crate::focus_tracker::TabOrder;
 use crate::string::WStr;
 use crate::tag_utils::SwfMovieData;
+use fnv::FnvHashSet;
 use gc_arena::{Collect, Mutation};
 use ruffle_macros::{enum_trait_object, istr};
 use ruffle_render::commands::CommandHandler;
-use fnv::FnvHashSet;
 use std::cell::{Ref, RefCell, RefMut};
-use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fmt::Debug;
 use std::ops::Bound;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 
 /// Dispatch the `removedFromStage` event on a child and all of it's
 /// grandchildren, recursively.
@@ -220,6 +220,9 @@ pub trait TDisplayObjectContainer<'gc>:
         child.set_place_frame(0);
         child.set_depth(depth);
 
+        if removed_child.is_some() {
+            DisplayObject::from(self).base().note_children_changed();
+        }
         if let Some(removed_child) = removed_child
             && !self.raw_container().is_action_script_3()
         {

@@ -1,6 +1,7 @@
-//! Smooth motion: between two movie frames, objects that moved in the latest one are drawn
-//! part of the way from where they were to where they are, so motion looks continuous at the
-//! display's rate. Only drawing is affected; scripts, hit tests and bounds see real positions.
+//! Smooth motion: an object that moves is drawn gliding from where it was to where it is over
+//! one frame's time, starting when it moved (scripts move things at frame starts or from
+//! timers part-way through a frame), so motion looks continuous at the display's rate. Only
+//! drawing is affected; scripts, hit tests and bounds see real positions.
 
 use ruffle_render::matrix::Matrix;
 use std::cell::Cell;
@@ -17,8 +18,12 @@ thread_local! {
     static EPOCH: Cell<u32> = const { Cell::new(0) };
     /// The latest epoch in which something drawn before moved.
     static MOVED: Cell<u32> = const { Cell::new(0) };
-    /// While a frame is drawn smoothly: the epoch it shows and how far into it (0..=1).
-    static DRAW: Cell<Option<(u32, f32)>> = const { Cell::new(None) };
+    /// While a frame is drawn smoothly: the epoch it shows and the time it's drawn at.
+    static DRAW: Cell<Option<(u32, f64)>> = const { Cell::new(None) };
+    /// A frame's length (seconds) for the movie drawn last: how long a glide takes.
+    static FRAME: Cell<f64> = const { Cell::new(1.0 / 24.0) };
+    /// The clock glides are timed with.
+    static START: std::time::Instant = std::time::Instant::now();
     /// The longest step tweened (twips) for a settled object starting to move.
     static HOP_STEP: Cell<i32> = const { Cell::new(30 * Twips::TWIPS_PER_PIXEL) };
     /// Motion blur: 0 off, 1 fast objects, 2 everything moving (see `set_blur`).
@@ -72,22 +77,49 @@ pub fn next_epoch() -> u32 {
     })
 }
 
-/// Whether something that had been drawn moved during the given frame.
+/// Whether something that had been drawn moved during the given frame or the one before (a
+/// glide started late in a frame runs on into the next).
 pub fn moved_in(epoch: u32) -> bool {
-    MOVED.with(|m| m.get()) == epoch
+    let moved = MOVED.with(|m| m.get());
+    moved == epoch || moved == epoch.wrapping_sub(1)
 }
 
-/// Sets (or, with None, ends) a smooth draw showing `epoch` at `alpha` of the way through.
-pub fn set_draw(draw: Option<(u32, f32)>) {
-    DRAW.with(|d| d.set(draw));
+/// Seconds on the glide clock.
+fn now() -> f64 {
+    START.with(|s| s.elapsed().as_secs_f64())
 }
+
+/// Starts a smooth draw of frame `epoch` of a movie whose frames last `frame` seconds (with
+/// None, ends it).
+pub fn set_draw(draw: Option<(u32, f64)>) {
+    DRAW.with(|d| d.set(draw.map(|(epoch, _)| (epoch, now()))));
+    if let Some((_, frame)) = draw {
+        FRAME.with(|f| f.set(frame.max(0.001)));
+    }
+}
+
+/// How far through a glide that started at `start` the draw under way is (0..), if smoothing.
+fn progress(start: f64) -> Option<f32> {
+    let (_, at) = DRAW.with(|d| d.get())?;
+    Some(((at - start) / FRAME.with(|f| f.get())).max(0.0) as f32)
+}
+
+/// Moves this close together are one move (a script setting x, then y).
+const SAME_MOVE: f64 = 0.004;
 
 /// An object's motion within the current frame.
 #[derive(Clone, Copy, Default)]
 pub struct Motion {
     /// Where the object was before it first moved in `epoch`.
     from: Matrix,
-    epoch: u32,
+    /// Where the glide before this one started, if it had just ended (moving on): with it, the
+    /// in-between positions follow the parabola through all three, as a hop or a throw
+    /// curves, rather than a straight line bending at every move.
+    before: Option<(i32, i32)>,
+    /// When the glide from `from` started (the glide clock's seconds).
+    start: f64,
+    /// Stage pixels per parent pixel, as last drawn (see `draw`).
+    scale: f32,
     /// Drawn at least once while smoothing: only then is a move worth tweening.
     drawn: bool,
     /// The epoch it was first drawn in.
@@ -137,19 +169,26 @@ impl Motion {
 
     /// Whether this object's children changed in the frame being drawn smoothly.
     pub fn children_changed_now(self) -> bool {
-        DRAW.with(|d| d.get()).is_some_and(|(epoch, _)| self.children_changed == epoch)
+        DRAW.with(|d| d.get())
+            .is_some_and(|(epoch, _)| self.children_changed == epoch)
     }
 
-    /// Notes a move away from `old`; returns the updated motion, if it changed.
+    /// Notes a move away from `old`; returns the updated motion, if it changed. The new glide
+    /// starts where the object is drawn now (part-way through its last glide, if any).
     pub fn moved(self, old: Matrix) -> Option<Self> {
         if !self.drawn {
             return None;
         }
-        let epoch = EPOCH.with(|e| e.get());
-        if self.epoch == epoch {
+        let (epoch, now) = (EPOCH.with(|e| e.get()), now());
+        let since = now - self.start;
+        if since < SAME_MOVE {
             return None;
         }
-        let max_step = if self.epoch == epoch.wrapping_sub(1) {
+        let frame = FRAME.with(|f| f.get());
+        let gliding = self.max_step >= 0 && since < frame;
+        // Moved a frame ago too (even a new object's first step, which snapped): it's moving.
+        let moving_on = since < 1.6 * frame;
+        let max_step = if moving_on {
             MAX_STEP
         } else if epoch.wrapping_sub(self.born) >= SETTLED {
             HOP_STEP.with(|h| h.get())
@@ -159,9 +198,18 @@ impl Motion {
         if max_step >= 0 {
             MOVED.with(|m| m.set(epoch));
         }
+        let from = if gliding {
+            let at = (since / frame) as f32;
+            blend(self.from, self.before, old, at, self.max_step, self.scale)
+        } else {
+            old
+        };
+        let before =
+            (moving_on && self.max_step >= 0).then(|| (self.from.tx.get(), self.from.ty.get()));
         Some(Self {
-            from: old,
-            epoch,
+            from,
+            before,
+            start: now,
             max_step,
             ..self
         })
@@ -171,13 +219,15 @@ impl Motion {
     /// `scale` is how many stage pixels one of its parent's pixels covers: steps are judged
     /// as seen (a puffle's hop inside its scaled-down clip is shorter than it reads).
     /// `parent_changed`: its parent's children changed this frame (see `children_changed`).
+    /// `center`: the middle of its own bounds, in its own space (stretching keeps it still).
     pub fn draw(
         self,
         to: Matrix,
         scale: impl FnOnce() -> f32,
         parent_changed: bool,
+        center: impl FnOnce() -> (f32, f32),
     ) -> (Matrix, Option<Self>) {
-        let Some((epoch, alpha)) = DRAW.with(|d| d.get()) else {
+        let Some((epoch, _)) = DRAW.with(|d| d.get()) else {
             return (to, None);
         };
         if !self.drawn {
@@ -188,33 +238,50 @@ impl Motion {
             };
             return (to, Some(drawn));
         }
-        if self.epoch != epoch || self.max_step < 0 || parent_changed {
+        let Some(at) = progress(self.start) else {
+            return (to, None);
+        };
+        if at >= 1.0 || self.max_step < 0 || parent_changed {
             return (to, None);
         }
         let scale = scale();
-        let matrix = blend(self.from, to, alpha, self.max_step, scale);
+        let updated = (self.scale != scale).then_some(Self { scale, ..self });
+        let matrix = blend(self.from, self.before, to, at, self.max_step, scale);
         if STRETCH.with(|s| s.get()) && !snaps(self.from, to, self.max_step, scale) {
             let dx = (to.tx.get() - self.from.tx.get()) as f32;
             let dy = (to.ty.get() - self.from.ty.get()) as f32;
-            return (stretch(matrix, dx, dy, scale), None);
+            return (stretch(matrix, dx, dy, scale, center()), updated);
         }
-        (matrix, None)
+        (matrix, updated)
     }
 
     /// With motion blur, the matrices of the trail copies (see TRAIL) of an object now at
     /// `to` that is being tweened fast enough; `scale` as for `draw`.
     pub fn trail(self, to: Matrix, scale: f32) -> Option<[Matrix; 3]> {
-        let (epoch, alpha) = DRAW.with(|d| d.get())?;
-        if self.epoch != epoch || self.max_step < 0 || snaps(self.from, to, self.max_step, scale) {
+        let at = progress(self.start)?;
+        if at >= 1.0 || self.max_step < 0 || snaps(self.from, to, self.max_step, scale) {
             return None;
         }
         let dx = (to.tx.get() - self.from.tx.get()) as f32 * scale;
         let dy = (to.ty.get() - self.from.ty.get()) as f32 * scale;
-        let min = if BLUR.with(|b| b.get()) == 1 { FAST_STEP } else { SLOW_STEP };
+        let min = if BLUR.with(|b| b.get()) == 1 {
+            FAST_STEP
+        } else {
+            SLOW_STEP
+        };
         if dx.abs().max(dy.abs()) < min {
             return None;
         }
-        Some(TRAIL.map(|back| blend(self.from, to, (alpha - back).max(0.0), self.max_step, scale)))
+        Some(TRAIL.map(|back| {
+            blend(
+                self.from,
+                self.before,
+                to,
+                (at - back).max(0.0),
+                self.max_step,
+                scale,
+            )
+        }))
     }
 }
 
@@ -228,23 +295,54 @@ fn snaps(from: Matrix, to: Matrix, max_step: i32, scale: f32) -> bool {
         || from.d.signum() != to.d.signum();
     // Animations squash and stretch fast; only an object that was still is being resized.
     let resized = max_step < MAX_STEP
-        && [(from.a, to.a), (from.b, to.b), (from.c, to.c), (from.d, to.d)]
-            .iter()
-            .any(|(f, t)| (t - f).abs() > MAX_RESIZE);
+        && [
+            (from.a, to.a),
+            (from.b, to.b),
+            (from.c, to.c),
+            (from.d, to.d),
+        ]
+        .iter()
+        .any(|(f, t)| (t - f).abs() > MAX_RESIZE);
     let seen = |d: i32| (d as f32 * scale).abs();
     // Position and shape go together (a puffle squashing on landing moves to keep its base
     // on the floor), so a turn or a jump in size snaps the whole matrix.
     seen(dx) > max_step as f32 || seen(dy) > max_step as f32 || flipped || resized
 }
 
-fn blend(from: Matrix, to: Matrix, alpha: f32, max_step: i32, scale: f32) -> Matrix {
+fn blend(
+    from: Matrix,
+    before: Option<(i32, i32)>,
+    to: Matrix,
+    alpha: f32,
+    max_step: i32,
+    scale: f32,
+) -> Matrix {
     if snaps(from, to, max_step, scale) {
         return to;
     }
-    let dx = to.tx.get() - from.tx.get();
-    let dy = to.ty.get() - from.ty.get();
-    let step = |f: Twips, d: i32| Twips::new(f.get() + (d as f32 * alpha).round() as i32);
-    let (tx, ty) = (step(from.tx, dx), step(from.ty, dy));
+    let (p0, p1) = ((from.tx.get(), from.ty.get()), (to.tx.get(), to.ty.get()));
+    // The parabola through the positions a frame apart (before, from, to at t = -1, 0, 1),
+    // from t = 0 to 1: p0 + v t + a t^2 / 2 with v = (p1 - before) / 2, a = p1 - 2 p0 + before.
+    // Without an earlier position, or after a jump to `from`, a straight line.
+    let earlier = before.filter(|b| {
+        let seen = |d: i32| (d as f32 * scale).abs();
+        seen(p0.0 - b.0) <= max_step as f32 && seen(p0.1 - b.1) <= max_step as f32
+    });
+    let along = |p0: i32, p1: i32, b: Option<i32>| -> Twips {
+        let (p0, p1) = (p0 as f32, p1 as f32);
+        let p = match b {
+            Some(b) => {
+                let b = b as f32;
+                let v = (p1 - b) / 2.0;
+                let a = p1 - 2.0 * p0 + b;
+                p0 + v * alpha + a * alpha * alpha / 2.0
+            }
+            None => p0 + (p1 - p0) * alpha,
+        };
+        Twips::new(p.round() as i32)
+    };
+    let tx = along(p0.0, p1.0, earlier.map(|b| b.0));
+    let ty = along(p0.1, p1.1, earlier.map(|b| b.1));
     let mix = |f: f32, t: f32| f + (t - f) * alpha;
     Matrix {
         a: mix(from.a, to.a),
@@ -258,7 +356,9 @@ fn blend(from: Matrix, to: Matrix, alpha: f32, max_step: i32, scale: f32) -> Mat
 
 /// `matrix` stretched along the step (dx, dy) (parent twips) and squashed across it, keeping
 /// its area, when the step is at least FAST_STEP as seen: by up to 60% at 3 FAST_STEPs.
-fn stretch(matrix: Matrix, dx: f32, dy: f32, scale: f32) -> Matrix {
+/// It stretches about `center` (own space), the middle of what it draws, not its origin: a
+/// snowball's clip may draw its ball far from its registration point.
+fn stretch(matrix: Matrix, dx: f32, dy: f32, scale: f32, center: (f32, f32)) -> Matrix {
     let length = (dx * dx + dy * dy).sqrt();
     let seen = length * scale;
     if seen < FAST_STEP {
@@ -270,11 +370,19 @@ fn stretch(matrix: Matrix, dx: f32, dy: f32, scale: f32) -> Matrix {
     // along * u uT + across * (I - u uT), applied to the matrix's linear part.
     let k = along - across;
     let (p00, p01, p11) = (across + k * ux * ux, k * ux * uy, across + k * uy * uy);
+    // The pivot in parent space; t' = P t + (I - P) pivot keeps it in place.
+    let (cx, cy) = center;
+    let (tx, ty) = (matrix.tx.get() as f32, matrix.ty.get() as f32);
+    let px = matrix.a * cx + matrix.c * cy + tx;
+    let py = matrix.b * cx + matrix.d * cy + ty;
+    let nx = p00 * tx + p01 * ty + (px - (p00 * px + p01 * py));
+    let ny = p01 * tx + p11 * ty + (py - (p01 * px + p11 * py));
     Matrix {
         a: p00 * matrix.a + p01 * matrix.b,
         b: p01 * matrix.a + p11 * matrix.b,
         c: p00 * matrix.c + p01 * matrix.d,
         d: p01 * matrix.c + p11 * matrix.d,
-        ..matrix
+        tx: Twips::new(nx.round() as i32),
+        ty: Twips::new(ny.round() as i32),
     }
 }
