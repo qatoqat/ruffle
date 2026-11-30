@@ -91,6 +91,9 @@ nellymoser = ["nellymoser-rs"]
 audio = ["dasp"]
 known_stubs = ["linkme", "serde"]
 default_compatibility_rules = []
+# Optional optimizations that may differ from Flash Player, each switched on at run time with
+# `Player::set_inexact` (see `inexact`).
+inexact = []
 egui = ["dep:egui", "dep:egui_extras", "png"]
 # Text views of the display tree and script state, for test tools (`crate::inspect`).
 inspect = []

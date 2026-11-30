@@ -44,6 +44,7 @@ pub mod socket;
 mod streams;
 pub mod string;
 mod system_properties;
+pub mod inexact;
 pub mod tag_utils;
 mod tessellation_cache;
 pub mod timer;
