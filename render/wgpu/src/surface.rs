@@ -81,7 +81,7 @@ impl Surface {
         layer: LayerRef<'encoder>,
         texture_pool: &'global mut TexturePool,
     ) {
-        let target = self.draw_commands(
+        let (_target, resolved) = self.draw_commands_into(
             render_target_mode,
             descriptors,
             meshes,
@@ -91,7 +91,13 @@ impl Surface {
             draw_encoder,
             layer,
             texture_pool,
+            Some(frame_view),
         );
+        // The last pass resolved its samples straight into the frame: no copy needed.
+        if resolved {
+            return;
+        }
+        let target = _target;
 
         run_copy_pipeline(
             descriptors,
@@ -117,6 +123,38 @@ impl Surface {
         nearest_layer: LayerRef<'encoder>,
         texture_pool: &'encoder mut TexturePool,
     ) -> CommandTarget {
+        self.draw_commands_into(
+            render_target_mode,
+            descriptors,
+            meshes,
+            commands,
+            staging_belt,
+            chunk_buffers,
+            draw_encoder,
+            nearest_layer,
+            texture_pool,
+            None,
+        )
+        .0
+    }
+
+    /// `draw_commands`, resolving the last pass's samples into `frame` when it is a draw pass of
+    /// a multisampled target (then true): the frame needs no copy from this target.
+    #[expect(clippy::too_many_arguments)]
+    fn draw_commands_into<'encoder, 'global: 'encoder>(
+        &self,
+        render_target_mode: RenderTargetMode,
+        descriptors: &'encoder Descriptors,
+        meshes: &'encoder Vec<Mesh>,
+        commands: CommandList,
+        staging_belt: &'encoder mut wgpu::util::StagingBelt,
+        chunk_buffers: &'encoder mut ChunkBuffers,
+        draw_encoder: &'encoder mut Scope<'global, wgpu::CommandEncoder>,
+        nearest_layer: LayerRef<'encoder>,
+        texture_pool: &'encoder mut TexturePool,
+        frame: Option<&wgpu::TextureView>,
+    ) -> (CommandTarget, bool) {
+        let mut resolved_into_frame = false;
         let target = CommandTarget::new(
             descriptors,
             texture_pool,
@@ -172,7 +210,15 @@ impl Surface {
                             }
                         ),
                         wgpu::RenderPassDescriptor {
-                            color_attachments: &[target.color_attachments_resolving(resolve)],
+                            color_attachments: &[match frame {
+                                Some(frame)
+                                    if chunks.peek().is_none() && target.has_resolve_buffer() =>
+                                {
+                                    resolved_into_frame = true;
+                                    target.color_attachments_resolving_to(frame)
+                                }
+                                _ => target.color_attachments_resolving(resolve),
+                            }],
                             depth_stencil_attachment: if needs_stencil {
                                 target.stencil_attachment(descriptors, texture_pool)
                             } else {
@@ -353,7 +399,7 @@ impl Surface {
         // If nothing happened, ensure it's cleared so we don't operate on garbage data
         target.ensure_cleared(draw_encoder);
 
-        target
+        (target, resolved_into_frame)
     }
 
     pub fn quality(&self) -> StageQuality {

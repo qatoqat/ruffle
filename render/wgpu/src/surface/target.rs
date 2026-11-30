@@ -374,6 +374,21 @@ impl CommandTarget {
         })
     }
 
+    /// Like `color_attachments_resolving(true)`, resolving into `view` (the frame being drawn,
+    /// in this target's format and size) instead of this target's color texture.
+    pub fn color_attachments_resolving_to<'a>(
+        &'a self,
+        view: &'a wgpu::TextureView,
+    ) -> Option<wgpu::RenderPassColorAttachment<'a>> {
+        let mut attachment = self.color_attachments_resolving(false)?;
+        attachment.resolve_target = Some(view);
+        Some(attachment)
+    }
+
+    pub fn has_resolve_buffer(&self) -> bool {
+        self.resolve_buffer.is_some()
+    }
+
     pub fn sample_count(&self) -> u32 {
         self.sample_count
     }
