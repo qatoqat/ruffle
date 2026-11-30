@@ -1403,7 +1403,10 @@ fn abstract_interpret_ops<'gc>(
                         optimize_op_to!(Op::GetScriptGlobals { script });
 
                         stack_push_done = true;
-                        stack.push_class_not_null(activation, script.global_class())?;
+                        // A script not made yet (`inexact::LAZY_SCRIPTS`) is made now: its exact type
+                    // decides how some lookups resolve (as in Flash Player).
+                    let class = crate::avm2::object::TObject::instance_class(&script.ensure_globals(activation.context)?);
+                    stack.push_class_not_null(activation, class)?;
                     }
 
                     // Ignore global scope for now
@@ -1420,7 +1423,10 @@ fn abstract_interpret_ops<'gc>(
                     // See comment above for GetScriptGlobals optimization
                     optimize_op_to!(Op::GetScriptGlobals { script });
 
-                    stack.push_class_not_null(activation, script.global_class())?;
+                    // A script not made yet (`inexact::LAZY_SCRIPTS`) is made now: its exact type
+                    // decides how some lookups resolve (as in Flash Player).
+                    let class = crate::avm2::object::TObject::instance_class(&script.ensure_globals(activation.context)?);
+                    stack.push_class_not_null(activation, class)?;
                 } else {
                     stack.push_any(activation)?;
                 }

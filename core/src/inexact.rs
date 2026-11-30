@@ -29,6 +29,9 @@ pub const RELEASE_MAPPED: u32 = 1 << 3;
 /// often (`ruffle_core` itself only defines the flag).
 pub const RELEASE_CODE: u32 = 1 << 4;
 
+/// Loaded AS3 code's scripts make their global objects, and classes are built, when first needed.
+pub const LAZY_SCRIPTS: u32 = 1 << 5;
+
 /// Every optional optimization (empty without the `inexact` feature).
 #[cfg(feature = "inexact")]
 pub const ALL: &[Optimization] = &[Optimization {
@@ -64,6 +67,12 @@ pub const ALL: &[Optimization] = &[Optimization {
     gives_up: "Program and library code is let go of every 20 seconds and read back when next \
         run (graphics drivers load much they never use again); the first frames after can be a \
         touch slower.",
+}, Optimization {
+    bit: LAZY_SCRIPTS,
+    key: "lazy_scripts",
+    label: "Prepare game code when used",
+    gives_up: "The game's code is set up the first time each part is needed rather than all at \
+        once on loading (much is never used); a broken part shows up only then.",
 }];
 #[cfg(not(feature = "inexact"))]
 pub const ALL: &[Optimization] = &[];

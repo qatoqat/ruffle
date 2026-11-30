@@ -60,6 +60,10 @@ struct DomainDataMut<'gc> {
     /// to perform early interface resolution.
     classes: PropertyMap<'gc, Class<'gc>>,
 
+    /// Classes of loaded code not built yet (`inexact::LAZY_SCRIPTS`): built when first looked
+    /// up (see `get_class`), or with their script.
+    pending: PropertyMap<'gc, (crate::avm2::TranslationUnit<'gc>, u32)>,
+
     /// All children of this domain. This is intended exclusively for
     /// use with `debug_ui`
     #[cfg(feature = "egui")]
@@ -92,6 +96,7 @@ impl<'gc> Domain<'gc> {
                 cell: RefLock::new(DomainDataMut {
                     defs: PropertyMap::new(),
                     classes: PropertyMap::new(),
+                    pending: PropertyMap::new(),
                     #[cfg(feature = "egui")]
                     children: Vec::new(),
                 }),
@@ -146,6 +151,7 @@ impl<'gc> Domain<'gc> {
                 cell: RefLock::new(DomainDataMut {
                     defs: PropertyMap::new(),
                     classes: PropertyMap::new(),
+                    pending: PropertyMap::new(),
                     #[cfg(feature = "egui")]
                     children: Vec::new(),
                 }),
@@ -184,9 +190,15 @@ impl<'gc> Domain<'gc> {
         false
     }
 
+    /// Whether a class of this name has been built here or in a parent.
+    fn has_built_class(self, name: QName<'gc>) -> bool {
+        self.cell().classes.contains_key(name)
+            || self.0.parent.is_some_and(|parent| parent.has_built_class(name))
+    }
+
     /// Determine if a class has been defined within the current domain (including parents)
     pub fn has_class(self, name: QName<'gc>) -> bool {
-        if self.cell().classes.contains_key(name) {
+        if self.cell().classes.contains_key(name) || self.cell().pending.contains_key(name) {
             return true;
         }
 
@@ -231,12 +243,58 @@ impl<'gc> Domain<'gc> {
         None
     }
 
+    /// Builds a class waiting in this domain or a parent (see `pending`).
+    fn load_pending(
+        self,
+        context: &mut UpdateContext<'gc>,
+        multiname: &Multiname<'gc>,
+    ) -> Option<Class<'gc>> {
+        let found = self
+            .cell()
+            .pending
+            .get_with_ns_for_multiname(multiname)
+            .map(|(ns, v)| (ns, *v));
+        let Some((ns, (unit, index))) = found else {
+            return self.0.parent.and_then(|parent| parent.load_pending(context, multiname));
+        };
+        let name = QName::new(ns, multiname.local_name()?);
+        // Left pending until exported: building it can look it up again (the class is cached in
+        // its unit before its traits load, so that lookup finds it there).
+        let mut activation = Activation::from_domain(context, unit.domain());
+        // As `Avm2::do_abc`: lookups while building (its superclass) go through its own domain.
+        activation.set_outer(crate::avm2::scope::ScopeChain::new(unit.domain()));
+        match unit.load_class(index, &mut activation) {
+            Ok(class) => {
+                unit.domain().export_class(class.name(), class, activation.gc());
+                Some(class)
+            }
+            Err(e) => {
+                tracing::warn!("Couldn't build class {name:?} when first used: {e:?}");
+                None
+            }
+        }
+    }
+
+    /// Notes a class of `unit` to build when first needed (see `pending`).
+    pub fn export_pending(
+        self,
+        name: QName<'gc>,
+        unit: crate::avm2::TranslationUnit<'gc>,
+        index: u32,
+        mc: &Mutation<'gc>,
+    ) {
+        self.cell_mut(mc).pending.insert_at_end(name, (unit, index));
+    }
+
     pub fn get_class(
         self,
         context: &mut UpdateContext<'gc>,
         multiname: &Multiname<'gc>,
     ) -> Option<Class<'gc>> {
-        let class = self.get_class_inner(multiname);
+        // Not built yet (`inexact::LAZY_SCRIPTS`): built now.
+        let class = self
+            .get_class_inner(multiname)
+            .or_else(|| self.load_pending(context, multiname));
 
         if let Some(class) = class
             && let Some(param) = multiname.param()
@@ -342,10 +400,20 @@ impl<'gc> Domain<'gc> {
     ///
     /// This does nothing if the definition already exists in this domain or a parent.
     pub fn export_class(self, export_name: QName<'gc>, class: Class<'gc>, mc: &Mutation<'gc>) {
-        if self.has_class(export_name) {
+        // Built already, here or in a parent.
+        if self.has_built_class(export_name) {
             return;
         }
-        self.cell_mut(mc).classes.insert_at_end(export_name, class);
+        // A parent's that isn't built yet (`inexact::LAZY_SCRIPTS`) wins too, as it would have
+        // been built first; this domain's own pending entry is this class.
+        if let Some(parent) = self.0.parent
+            && (parent.has_class(export_name) || parent.has_definition(export_name))
+        {
+            return;
+        }
+        let mut cell = self.cell_mut(mc);
+        cell.pending.remove(export_name);
+        cell.classes.insert_at_end(export_name, class);
     }
 
     pub fn defs(&self) -> Ref<'_, PropertyMap<'gc, Script<'gc>>> {

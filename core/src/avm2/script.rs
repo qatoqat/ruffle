@@ -17,7 +17,9 @@ use crate::context::UpdateContext;
 use crate::string::{AvmAtom, AvmString};
 use crate::tag_utils::SwfMovie;
 use gc_arena::barrier::field;
-use gc_arena::lock::OnceLock;
+use gc_arena::lock::{Lock, OnceLock};
+use gc_arena::barrier::unlock;
+use crate::avm2::QName;
 use gc_arena::{Collect, Gc, Mutation};
 use std::cell::Cell;
 use std::fmt::Debug;
@@ -106,6 +108,21 @@ impl<'gc> TranslationUnit<'gc> {
         };
 
         Self(Gc::new(mc, this))
+    }
+
+    /// Notes every class to be built when first needed (`inexact::LAZY_SCRIPTS`) instead of
+    /// building them all now: a client's libraries define thousands it never uses.
+    pub fn note_classes(self, activation: &mut Activation<'_, 'gc>) -> Result<(), Error<'gc>> {
+        let abc = self.abc();
+        for (i, instance) in abc.instances.iter().enumerate() {
+            let name = QName::from_abc_multiname(activation, self, instance.name)?;
+            // As `Domain::export_class`: the first definition of a name (here or in a parent)
+            // stays the one found by name.
+            if !self.domain().has_class(name) {
+                self.domain().export_pending(name, self, i as u32, activation.gc());
+            }
+        }
+        Ok(())
     }
 
     pub fn load_classes(self, activation: &mut Activation<'_, 'gc>) -> Result<(), Error<'gc>> {
@@ -528,8 +545,12 @@ pub struct Script<'gc>(pub Gc<'gc, ScriptData<'gc>>);
 #[derive(Clone, Collect)]
 #[collect(no_drop)]
 pub struct ScriptData<'gc> {
-    /// The global object for the script.
-    globals: Object<'gc>,
+    /// The global object for the script; with `inexact::LAZY_SCRIPTS`, made (with its classes)
+    /// when first needed (see `ensure_globals`).
+    globals: Lock<Option<Object<'gc>>>,
+
+    /// Its index in `translation_unit`.
+    index: u32,
 
     /// The domain associated with this script.
     domain: Domain<'gc>,
@@ -563,12 +584,21 @@ impl<'gc> Script<'gc> {
 
         let init = unit.load_method(script.init_method, false, activation)?;
 
-        let globals = Script::create_globals_object(unit, script, domain, init, activation)?;
+        // Loaded code (not the player's own) gets its global object and classes when first
+        // needed: a client's libraries define thousands of classes it never touches.
+        let lazy = crate::inexact::on(crate::inexact::LAZY_SCRIPTS)
+            && !domain.is_playerglobals_domain(activation.avm2());
+        let globals = if lazy {
+            None
+        } else {
+            Some(Script::create_globals_object(unit, script, domain, init, activation)?)
+        };
 
         let created_script = Self(Gc::new(
             activation.gc(),
             ScriptData {
-                globals,
+                globals: Lock::new(globals),
+                index: script_index,
                 domain,
                 init,
                 initialized: Cell::new(false),
@@ -577,8 +607,15 @@ impl<'gc> Script<'gc> {
         ));
 
         // Export script traits in domain now that the Script is created
-        for trait_ in created_script.global_class().traits() {
-            domain.export_definition(trait_.name(), created_script, activation.gc());
+        if lazy {
+            for abc_trait in &script.traits {
+                let name = QName::from_abc_multiname(activation, unit, abc_trait.name)?;
+                domain.export_definition(name, created_script, activation.gc());
+            }
+        } else {
+            for trait_ in created_script.global_class().traits() {
+                domain.export_definition(trait_.name(), created_script, activation.gc());
+            }
         }
 
         Ok(created_script)
@@ -645,7 +682,24 @@ impl<'gc> Script<'gc> {
 
     /// Return the entrypoint for the script and the scope it should run in.
     pub fn init(self) -> (Method<'gc>, Object<'gc>, Domain<'gc>) {
-        (self.0.init, self.0.globals, self.0.domain)
+        let globals = self.0.globals.get().expect("globals made before initializing");
+        (self.0.init, globals, self.0.domain)
+    }
+
+    /// Makes the global object (and so the script's classes) if not made yet.
+    pub fn ensure_globals(self, context: &mut UpdateContext<'gc>) -> Result<Object<'gc>, Error<'gc>> {
+        if let Some(globals) = self.0.globals.get() {
+            return Ok(globals);
+        }
+        let unit = self.0.translation_unit;
+        let abc = unit.abc();
+        let script = &abc.scripts[self.0.index as usize];
+        let mut activation = Activation::from_domain(context, self.0.domain);
+        // As `Avm2::do_abc`: lookups while building go through the script's own domain.
+        activation.set_outer(crate::avm2::scope::ScopeChain::new(self.0.domain));
+        let globals = Script::create_globals_object(unit, script, self.0.domain, self.0.init, &mut activation)?;
+        unlock!(Gc::write(activation.gc(), self.0), ScriptData, globals).set(Some(globals));
+        Ok(globals)
     }
 
     pub fn domain(self) -> Domain<'gc> {
@@ -657,7 +711,7 @@ impl<'gc> Script<'gc> {
     }
 
     pub fn global_class(self) -> Class<'gc> {
-        self.0.globals.instance_class()
+        self.0.globals.get().expect("globals made").instance_class()
     }
 
     /// Return the global scope for the script.
@@ -666,13 +720,14 @@ impl<'gc> Script<'gc> {
     /// the same stack.
     #[inline]
     pub fn globals(self, context: &mut UpdateContext<'gc>) -> Result<Object<'gc>, Error<'gc>> {
+        let globals = self.ensure_globals(context)?;
         if !self.0.initialized.get() {
             self.0.initialized.set(true);
 
             Avm2::run_script_initializer(self, context)?;
         }
 
-        Ok(self.0.globals)
+        Ok(globals)
     }
 }
 

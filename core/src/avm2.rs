@@ -555,7 +555,11 @@ impl<'gc> Avm2<'gc> {
 
         let num_scripts = abc.scripts.len();
         let tunit = TranslationUnit::from_abc(abc, domain, name, movie, activation.gc());
-        tunit.load_classes(&mut activation)?;
+        if crate::inexact::on(crate::inexact::LAZY_SCRIPTS) {
+            tunit.note_classes(&mut activation)?;
+        } else {
+            tunit.load_classes(&mut activation)?;
+        }
         for i in 0..num_scripts {
             tunit.load_script(i as u32, &mut activation)?;
         }
