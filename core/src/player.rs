@@ -1030,10 +1030,10 @@ impl Player {
         crate::display_object::motion::set_eased(prefixes, seconds, curve);
     }
 
-    /// Runs the optimizations that may differ from Flash Player (see `crate::inexact`); needs
-    /// the `inexact` feature.
-    pub fn set_inexact(&mut self, on: bool) {
-        crate::inexact::set(on);
+    /// Which optional optimizations that may differ from Flash Player run, as a mask of
+    /// `crate::inexact::ALL` bits; needs the `inexact` feature.
+    pub fn set_inexact(&mut self, mask: u32) {
+        crate::inexact::set(mask);
     }
 
     /// Draws upright text outlines as bitmaps rasterized at their exact size and position
