@@ -350,6 +350,19 @@ impl<'gc> Font<'gc> {
         encoding: &'static swf::Encoding,
         font_type: FontType,
     ) -> Font<'gc> {
+        Self::from_swf_tag_in(gc_context, renderer, tag, encoding, font_type, None)
+    }
+
+    /// Like `from_swf_tag`, for a tag read with `read_define_font_2_ranges` from `tag_bytes`:
+    /// glyphs keep slices of the movie's data rather than copies.
+    pub fn from_swf_tag_in(
+        gc_context: &Mutation<'gc>,
+        renderer: &mut dyn RenderBackend,
+        tag: swf::Font,
+        encoding: &'static swf::Encoding,
+        font_type: FontType,
+        tag_bytes: Option<&crate::tag_utils::SwfSlice>,
+    ) -> Font<'gc> {
         let mut code_point_to_glyph = fnv::FnvHashMap::default();
 
         let descriptor = FontDescriptor::from_swf_tag(&tag, encoding);
@@ -370,7 +383,7 @@ impl<'gc> Font<'gc> {
                 let character = char::from_u32(code as u32).unwrap_or(char::REPLACEMENT_CHARACTER);
                 code_point_to_glyph.insert(code, index);
 
-                let glyph = Glyph::from_swf(character, swf_glyph);
+                let glyph = Glyph::from_swf_in(character, swf_glyph, tag_bytes);
 
                 // Eager-load ASCII characters.
                 if code < 128 {

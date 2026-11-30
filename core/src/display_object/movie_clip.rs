@@ -3990,14 +3990,16 @@ impl<'gc, 'a> MovieClipShared<'gc> {
         context: &mut UpdateContext<'gc>,
         reader: &mut SwfStream<'a>,
     ) -> Result<(), Error> {
-        let font = reader.read_define_font_2_lazy(2)?;
+        let tag = SwfSlice::from(self.movie()).to_subslice(reader.get_ref());
+        let font = reader.read_define_font_2_ranges(2)?;
         let font_id = font.id;
-        let font_object = Font::from_swf_tag(
+        let font_object = Font::from_swf_tag_in(
             context.gc(),
             context.renderer,
             font,
             reader.encoding(),
             FontType::Embedded,
+            (!tag.is_empty()).then_some(&tag),
         );
         self.library_mut(context)
             .register_character(font_id, Character::Font(font_object));
@@ -4010,14 +4012,16 @@ impl<'gc, 'a> MovieClipShared<'gc> {
         context: &mut UpdateContext<'gc>,
         reader: &mut SwfStream<'a>,
     ) -> Result<(), Error> {
-        let font = reader.read_define_font_2_lazy(3)?;
+        let tag = SwfSlice::from(self.movie()).to_subslice(reader.get_ref());
+        let font = reader.read_define_font_2_ranges(3)?;
         let font_id = font.id;
-        let font_object = Font::from_swf_tag(
+        let font_object = Font::from_swf_tag_in(
             context.gc(),
             context.renderer,
             font,
             reader.encoding(),
             FontType::Embedded,
+            (!tag.is_empty()).then_some(&tag),
         );
         self.library_mut(context)
             .register_character(font_id, Character::Font(font_object));

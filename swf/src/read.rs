@@ -1041,16 +1041,23 @@ impl<'a> Reader<'a> {
     }
 
     pub fn read_define_font_2(&mut self, version: u8) -> Result<Font<'a>> {
-        self.read_define_font_2_with(version, false)
+        self.read_define_font_2_with(version, false, false)
     }
 
     /// Like `read_define_font_2`, but keeps each glyph's shape as raw bytes in
     /// `Glyph::raw_shape`, a fraction of the size of the parsed records.
     pub fn read_define_font_2_lazy(&mut self, version: u8) -> Result<Font<'a>> {
-        self.read_define_font_2_with(version, true)
+        self.read_define_font_2_with(version, true, false)
     }
 
-    fn read_define_font_2_with(&mut self, version: u8, lazy: bool) -> Result<Font<'a>> {
+    /// Like `read_define_font_2_lazy`, with glyph shapes noted as ranges of the tag body (from
+    /// where this reader is now) instead of copied: for a caller that keeps the tag's bytes.
+    pub fn read_define_font_2_ranges(&mut self, version: u8) -> Result<Font<'a>> {
+        self.read_define_font_2_with(version, true, true)
+    }
+
+    fn read_define_font_2_with(&mut self, version: u8, lazy: bool, ranges: bool) -> Result<Font<'a>> {
+        let base = self.input;
         let id = self.read_character_id()?;
         let flags = FontFlag::from_bits_truncate(self.read_u8()?);
         let language = self.read_language()?;
@@ -1109,10 +1116,20 @@ impl<'a> Reader<'a> {
                 // Parsed even when lazy, so a broken glyph still fails the tag as before.
                 let records = self.read_glyph_shape()?;
                 if lazy {
-                    let data = start[..start.len() - self.input.len()].into();
-                    glyph.raw_shape = Some(RawGlyphShape {
-                        swf_version: self.version,
-                        data,
+                    let len = start.len() - self.input.len();
+                    let at = start.as_ptr() as usize - base.as_ptr() as usize;
+                    glyph.raw_shape = Some(if ranges {
+                        RawGlyphShape {
+                            swf_version: self.version,
+                            data: Box::default(),
+                            range: Some((at as u32, (at + len) as u32)),
+                        }
+                    } else {
+                        RawGlyphShape {
+                            swf_version: self.version,
+                            data: start[..len].into(),
+                            range: None,
+                        }
                     });
                 } else {
                     glyph.shape_records = records;
@@ -1182,7 +1199,7 @@ impl<'a> Reader<'a> {
         })
     }
 
-    fn read_glyph_shape(&mut self) -> Result<Vec<ShapeRecord>> {
+    pub fn read_glyph_shape(&mut self) -> Result<Vec<ShapeRecord>> {
         let num_bits = self.read_u8()?;
         let mut shape_context = ShapeContext {
             swf_version: self.version,

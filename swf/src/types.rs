@@ -1240,6 +1240,9 @@ pub struct Glyph {
 pub struct RawGlyphShape {
     pub(crate) swf_version: u8,
     pub(crate) data: Box<[u8]>,
+    /// With `Reader::read_define_font_2_ranges`: where the shape is in the tag body (its start
+    /// and end), `data` being left empty.
+    pub range: Option<(u32, u32)>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
