@@ -109,6 +109,14 @@ impl fmt::Debug for Object<'_> {
     }
 }
 
+/// What `Object::lookup_hashed` found.
+pub(super) enum Lookup<'gc> {
+    /// A getter function (with its property id) to call.
+    Getter(u32, Object<'gc>),
+    Value(Value<'gc>),
+    Miss,
+}
+
 impl<'gc> Object<'gc> {
     pub fn as_weak(self) -> ObjectWeak<'gc> {
         ObjectWeak(Gc::downgrade(self.0))
@@ -241,6 +249,39 @@ impl<'gc> Object<'gc> {
     ) -> Option<Value<'gc>> {
         let name = name.into();
         self.get_local_stored_hashed(name, name_hash(&name), activation)
+    }
+
+    /// One probe of this object's own properties for a prototype-chain lookup: its getter (if a
+    /// function), else its stored value, else a display object's child or built-in property.
+    /// `None` for a `super` object, which callers handle the long way.
+    pub(super) fn lookup_hashed(
+        self,
+        name: AvmString<'gc>,
+        hash: NameHash,
+        activation: &mut Activation<'_, 'gc>,
+    ) -> Option<Lookup<'gc>> {
+        if self.as_super_object().is_some() {
+            return None;
+        }
+        let found = {
+            let read = self.0.borrow();
+            let found = read
+                .properties
+                .get_hashed(&name, hash, activation.is_case_sensitive())
+                .filter(|property| property.allow_swf_version(activation.swf_version()))
+                .map(|property| (property.id(), property.getter(), property.data()));
+            match found {
+                Some((id, Some(getter), _)) if getter.as_function().is_some() => {
+                    return Some(Lookup::Getter(id, getter));
+                }
+                Some((_, _, data)) => return Some(Lookup::Value(data)),
+                None => read.native.as_display_object(),
+            }
+        };
+        Some(match found.and_then(|dobj| stage_object::get_property(dobj, name, activation)) {
+            Some(value) => Lookup::Value(value),
+            None => Lookup::Miss,
+        })
     }
 
     /// Like `get_local_stored`, with the name's hash already worked out.

@@ -476,10 +476,27 @@ pub fn search_prototype<'gc>(
             return Err(Error::PrototypeRecursionLimit);
         }
 
-        if let Some(result) = p
-            .call_getter_hashed(name, hash, this.into(), activation)
-            .transpose()
-        {
+        // One probe for both the getter and the value (`super` objects go the long way).
+        let lookup = p.lookup_hashed(name, hash, activation);
+        let getter_result = match lookup {
+            Some(script_object::Lookup::Getter(property_id, getter)) => {
+                let exec = getter.as_function().expect("checked by lookup_hashed");
+                Some(exec.exec(
+                    crate::avm1::function::ExecutionName::Static("[Getter]"),
+                    activation,
+                    this.into(),
+                    1,
+                    &[],
+                    crate::avm1::function::ExecutionReason::PropertyCall { property_id },
+                    getter,
+                ))
+            }
+            Some(_) => None,
+            None => p
+                .call_getter_hashed(name, hash, this.into(), activation)
+                .transpose(),
+        };
+        if let Some(result) = getter_result {
             match result {
                 Err(Error::PropertyRecursionLimit) => {
                     // Flash falls back to local resolution for compatibility
@@ -495,8 +512,16 @@ pub fn search_prototype<'gc>(
             };
         }
 
-        if let Some(value) = p.get_local_stored_hashed(name, hash, activation) {
-            return Ok(Some((value, depth)));
+        match lookup {
+            Some(script_object::Lookup::Value(value)) => return Ok(Some((value, depth))),
+            Some(script_object::Lookup::Miss) => {}
+            // After a getter hit its recursion limit (it may have changed the stored value), or
+            // for `super`: probe again.
+            _ => {
+                if let Some(value) = p.get_local_stored_hashed(name, hash, activation) {
+                    return Ok(Some((value, depth)));
+                }
+            }
         }
 
         proto = p.proto(activation);
