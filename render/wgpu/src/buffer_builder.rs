@@ -85,6 +85,11 @@ impl BufferBuilder {
         }
     }
 
+    /// The bytes added so far.
+    pub fn bytes(&self) -> &[u8] {
+        &self.inner
+    }
+
     pub fn len(&self) -> usize {
         self.inner.len()
     }

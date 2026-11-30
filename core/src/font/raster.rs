@@ -5,17 +5,94 @@
 //! from washing out. Each glyph keeps its last few rasterizations as bitmaps.
 
 use ruffle_render::backend::RenderBackend;
-use ruffle_render::bitmap::{Bitmap, BitmapFormat, BitmapHandle};
-use std::cell::Cell;
+use ruffle_render::bitmap::{Bitmap, BitmapFormat, BitmapHandle, PixelRegion};
+use std::cell::{Cell, RefCell};
 use swf::{ShapeRecord, Twips};
 
 thread_local! {
     static ENABLED: Cell<bool> = const { Cell::new(false) };
+    static ATLAS: RefCell<Atlas> = const { RefCell::new(Atlas::new()) };
+}
+
+/// The side of the texture all rasterized glyphs share: drawing them from one texture spares
+/// the renderer a texture and a binding per glyph (a room of name tags is hundreds of them).
+const ATLAS_SIDE: u32 = 1024;
+
+/// Glyphs packed in rows into one texture; when it fills up it starts over (a new
+/// `generation`), and glyphs placed before are rasterized again when next drawn.
+struct Atlas {
+    handle: Option<BitmapHandle>,
+    pixels: Vec<u8>,
+    x: u32,
+    y: u32,
+    row: u32,
+    generation: u32,
+}
+
+impl Atlas {
+    const fn new() -> Self {
+        Self {
+            handle: None,
+            pixels: Vec::new(),
+            x: 0,
+            y: 0,
+            row: 0,
+            generation: 1,
+        }
+    }
+
+    /// Puts a `width` x `height` coverage mask in the atlas: its texture, region and generation.
+    fn place(
+        &mut self,
+        width: u32,
+        height: u32,
+        coverage: &[u8],
+        renderer: &mut dyn RenderBackend,
+    ) -> Option<(BitmapHandle, PixelRegion, u32)> {
+        if self.handle.is_none() {
+            self.pixels = vec![0; (ATLAS_SIDE * ATLAS_SIDE * 4) as usize];
+            let bitmap = Bitmap::new(ATLAS_SIDE, ATLAS_SIDE, BitmapFormat::Rgba, &self.pixels[..]);
+            self.handle = Some(renderer.register_bitmap(bitmap).ok()?);
+        }
+        // A pixel's gap between glyphs, so none bleeds into another.
+        if self.x + width + 1 > ATLAS_SIDE {
+            (self.x, self.y, self.row) = (0, self.y + self.row + 1, 0);
+        }
+        if self.y + height + 1 > ATLAS_SIDE {
+            self.pixels.fill(0);
+            (self.x, self.y, self.row) = (0, 0, 0);
+            self.generation += 1;
+        }
+        let (x, y) = (self.x, self.y);
+        for row in 0..height {
+            let start = (((y + row) * ATLAS_SIDE + x) * 4) as usize;
+            let line = &coverage[(row * width) as usize..((row + 1) * width) as usize];
+            for (i, &c) in line.iter().enumerate() {
+                // White, premultiplied: tinted by the text's colour transform when drawn.
+                self.pixels[start + i * 4..start + i * 4 + 4].copy_from_slice(&[c, c, c, c]);
+            }
+        }
+        let handle = self.handle.clone()?;
+        let region = PixelRegion::for_region(x, y, width, height);
+        let bitmap = Bitmap::new(ATLAS_SIDE, ATLAS_SIDE, BitmapFormat::Rgba, &self.pixels[..]);
+        renderer.update_texture(&handle, bitmap, region).ok()?;
+        self.x += width + 1;
+        self.row = self.row.max(height);
+        Some((handle, region, self.generation))
+    }
 }
 
 /// Draws glyph outlines as rasterized bitmaps (see the module docs).
+/// Also starts the glyph atlas over: it belongs to one renderer, and this is called for each
+/// new player.
 pub fn set_enabled(on: bool) {
     ENABLED.with(|e| e.set(on));
+    ATLAS.with(|a| {
+        let mut atlas = a.borrow_mut();
+        let generation = atlas.generation + 1;
+        *atlas = Atlas::new();
+        atlas.generation = generation;
+    });
 }
 
 pub fn enabled() -> bool {
@@ -36,7 +113,11 @@ const MAX_SIDE: i32 = 256;
 #[derive(Clone, Debug)]
 pub struct RasterGlyph {
     key: [i32; 4],
+    /// The atlas generation it was placed in (see `Atlas`).
+    generation: u32,
     pub handle: BitmapHandle,
+    /// Where in the atlas it is.
+    pub region: PixelRegion,
     /// The bitmap's top-left corner, in pixels from the pixel the glyph's origin falls in.
     pub left: i32,
     pub top: i32,
@@ -71,24 +152,24 @@ impl RasterCache {
             0,
         ];
         let _ = fy;
+        let generation = ATLAS.with(|a| a.borrow().generation);
+        // Glyphs from an atlas that has since started over are gone.
+        self.0.retain(|g| g.generation == generation);
         if let Some(i) = self.0.iter().position(|g| g.key == key) {
             return self.0.get(i);
         }
         let (fx, fy) = (key[2] as f32 / STEPS, key[3] as f32 / STEPS);
         let (left, top, width, height, coverage) = rasterize(records, a, d, fx, fy)?;
-        let mut rgba = Vec::with_capacity(coverage.len() * 4);
-        for c in coverage {
-            // White, premultiplied: tinted by the text's colour transform when drawn.
-            rgba.extend_from_slice(&[c, c, c, c]);
-        }
-        let bitmap = Bitmap::new(width, height, BitmapFormat::Rgba, rgba);
-        let handle = renderer.register_bitmap(bitmap).ok()?;
+        let (handle, region, generation) =
+            ATLAS.with(|a| a.borrow_mut().place(width, height, &coverage, renderer))?;
         if self.0.len() >= KEPT {
             self.0.remove(0);
         }
         self.0.push(RasterGlyph {
             key,
+            generation,
             handle,
+            region,
             left,
             top,
             width,

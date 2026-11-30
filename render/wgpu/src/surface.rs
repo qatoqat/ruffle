@@ -186,8 +186,17 @@ impl Surface {
                         needs_stencil,
                     );
 
-                    for command in &chunk {
-                        renderer.execute(&mut render_pass.scope(command.name()), command);
+                    // A profiler scope per draw costs queries and channel messages for each
+                    // one; only worth it when they are timed or labelled.
+                    if cfg!(feature = "profile-with-tracy") || cfg!(feature = "render_debug_labels")
+                    {
+                        for command in &chunk {
+                            renderer.execute(&mut render_pass.scope(command.name()), command);
+                        }
+                    } else {
+                        for command in &chunk {
+                            renderer.execute(&mut render_pass, command);
+                        }
                     }
                 }
                 Chunk::Blend {

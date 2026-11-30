@@ -74,6 +74,11 @@ pub struct WgpuRenderBackend<T: RenderTarget> {
     surface: Surface,
     meshes: Vec<Mesh>,
     shape_tessellator: ShapeTessellator,
+    /// Shared vertex and index buffers for shape meshes (see `mesh_arena`).
+    mesh_vertices: crate::mesh_arena::Arena,
+    mesh_indices: crate::mesh_arena::Arena,
+    /// The uniform buffer of shapes without gradients.
+    empty_uniforms: wgpu::Buffer,
     // This is currently unused - we just store it to report in
     // `get_viewport_dimensions`
     viewport_scale_factor: f64,
@@ -267,12 +272,24 @@ impl<T: RenderTarget> WgpuRenderBackend<T> {
         #[cfg(not(feature = "profile-with-tracy"))]
         let profiler = GpuProfiler::new(&descriptors.device, profiler_settings)?;
 
+        let empty_uniforms = descriptors.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Shape uniforms (none)"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM,
+            mapped_at_creation: false,
+        });
         Ok(Self {
             descriptors,
             target,
             surface,
             meshes: Vec::new(),
             shape_tessellator: ShapeTessellator::new(),
+            mesh_vertices: crate::mesh_arena::Arena::new(
+                wgpu::BufferUsages::VERTEX,
+                "Shape vertices",
+            ),
+            mesh_indices: crate::mesh_arena::Arena::new(wgpu::BufferUsages::INDEX, "Shape indices"),
+            empty_uniforms,
             viewport_scale_factor: 1.0,
             texture_pool: TexturePool::new(),
             offscreen_texture_pool: TexturePool::new(),
@@ -328,25 +345,32 @@ impl<T: RenderTarget> WgpuRenderBackend<T> {
             }
         }
 
-        let uniform_buffer = uniform_buffer.finish(
-            &self.descriptors.device,
-            create_debug_label!("Shape {} uniforms", shape_id),
-            wgpu::BufferUsages::UNIFORM,
-        );
-        let vertex_buffer = vertex_buffer.finish(
-            &self.descriptors.device,
-            create_debug_label!("Shape {} vertices", shape_id),
-            wgpu::BufferUsages::VERTEX,
-        );
-        let index_buffer = index_buffer.finish(
-            &self.descriptors.device,
-            create_debug_label!("Shape {} indices", shape_id),
-            wgpu::BufferUsages::INDEX,
-        );
+        // Only gradient fills use uniforms; other shapes share one empty buffer.
+        let uniform_buffer = if uniform_buffer.len() == 0 {
+            self.empty_uniforms.clone()
+        } else {
+            uniform_buffer.finish(
+                &self.descriptors.device,
+                create_debug_label!("Shape {} uniforms", shape_id),
+                wgpu::BufferUsages::UNIFORM,
+            )
+        };
+        let (device, queue) = (&self.descriptors.device, &self.descriptors.queue);
+        let (vertex_buffer, vertex_base) =
+            self.mesh_vertices
+                .place(device, queue, vertex_buffer.bytes());
+        let (index_buffer, index_base) =
+            self.mesh_indices.place(device, queue, index_buffer.bytes());
+        // Indices count from each draw's own vertices, so only the ranges move.
+        let index_base = (index_base / 4) as u32;
 
         let draws = draws
             .into_iter()
-            .map(|d| d.finish(&self.descriptors, &uniform_buffer, &gradients))
+            .map(|mut d| {
+                d.vertices = crate::mesh_arena::shifted(&d.vertices, vertex_base);
+                d.index_offset += index_base;
+                d.finish(&self.descriptors, &uniform_buffer, &gradients)
+            })
             .collect();
 
         Mesh {

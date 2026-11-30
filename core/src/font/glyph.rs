@@ -243,7 +243,7 @@ impl Glyph {
     /// With sharp text on, draws an outline glyph shown upright and unskewed as a bitmap
     /// rasterized for its exact size and pixel position (see `raster`); false if it isn't.
     fn render_sharp<'gc>(&self, context: &mut RenderContext<'_, 'gc>) -> bool {
-        use ruffle_render::bitmap::{PixelRegion, PixelSnapping};
+        use ruffle_render::bitmap::PixelSnapping;
         use ruffle_render::commands::CommandHandler;
 
         let GlyphShape::Swf(glyph) = &self.shape else {
@@ -279,7 +279,7 @@ impl Glyph {
             },
             false,
             PixelSnapping::Never,
-            PixelRegion::for_whole_size(raster.width, raster.height),
+            raster.region,
         );
         true
     }
