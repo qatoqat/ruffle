@@ -39,6 +39,8 @@ thread_local! {
     static GOTO: Cell<u32> = const { Cell::new(0) };
     /// Frames new objects stay hidden while smoothing (see `set_hide_new`).
     static HIDE_NEW: Cell<u32> = const { Cell::new(0) };
+    /// Path texts of objects never hidden as new (see `set_hide_new_except`).
+    static HIDE_EXCEPT: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Whether moves made by timeline frames glide, not only moves made by scripts. A character is
@@ -99,6 +101,17 @@ pub fn set_young_glides(mode: u8) {
 /// arrival (placing, shrinking art to size) happens out of sight.
 pub fn set_hide_new(frames: u32) {
     HIDE_NEW.with(|h| h.set(frames.min(24)));
+}
+
+/// Objects whose path contains one of `texts` are never hidden as new (see `set_hide_new`):
+/// things the game throws (a snowball, shown at the hand) must show from their first frame.
+pub fn set_hide_new_except(texts: Vec<String>) {
+    HIDE_EXCEPT.with(|h| *h.borrow_mut() = texts);
+}
+
+/// Whether an object with this path is never hidden as new.
+pub fn shown_when_new(path: &str) -> bool {
+    HIDE_EXCEPT.with(|h| h.borrow().iter().any(|t| path.contains(t.as_str())))
 }
 
 /// Sets the longest jump (in pixels) of a still object that is tweened rather than snapped:

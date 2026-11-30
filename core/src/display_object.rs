@@ -1128,7 +1128,7 @@ pub fn render_base<'gc>(
         if let Some(motion) = motion {
             base.motion.set(motion);
         }
-        if hidden {
+        if hidden && !motion::shown_when_new(&this.path().to_string()) {
             return;
         }
     }

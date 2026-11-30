@@ -1039,6 +1039,12 @@ impl Player {
         crate::display_object::motion::set_hide_new(frames);
     }
 
+    /// Objects whose path contains one of `texts` are never hidden as new (see
+    /// `display_object::motion::set_hide_new_except`).
+    pub fn set_hide_new_except(&mut self, texts: Vec<String>) {
+        crate::display_object::motion::set_hide_new_except(texts);
+    }
+
     /// Mouse moves, presses and releases go to each AVM1 clip's `onMouseMove` (etc.) only if
     /// it has one when the event is dispatched. Flash, and Ruffle without this, queue the
     /// call for every clip and look the handler up when it runs, so a handler added by
