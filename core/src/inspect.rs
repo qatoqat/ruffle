@@ -388,3 +388,24 @@ fn avm2_text(value: Avm2Value) -> String {
         Avm2Value::Object(object) => format!("[{}]", object.instance_class().name().local_name()),
     }
 }
+
+/// Live movies (after a full collection), counted by URL without its query: one `count url` per
+/// line, most first. For finding what loaded content stays alive.
+pub fn movies(player: &mut Player) -> String {
+    player.collect_all();
+    player.mutate_with_update_context(|context| {
+        let mut counts: std::collections::BTreeMap<String, usize> = Default::default();
+        for movie in context.library.known_movies() {
+            let url = movie.url().split('?').next().unwrap_or_default().to_owned();
+            *counts.entry(url).or_default() += 1;
+        }
+        let mut lines: Vec<_> = counts.into_iter().collect();
+        lines.sort_by(|a, b| b.1.cmp(&a.1));
+        let total: usize = lines.iter().map(|l| l.1).sum();
+        let mut out = format!("{total} movies\n");
+        for (url, n) in lines {
+            out.push_str(&format!("{n} {url}\n"));
+        }
+        out
+    })
+}
