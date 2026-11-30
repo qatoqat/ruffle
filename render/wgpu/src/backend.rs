@@ -630,14 +630,14 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
                     &mut self.chunk_buffers,
                     &mut self
                         .profiler
-                        .scope("Draw to CAB", &mut self.active_frame.command_encoder),
+                        .scope("Draw to CAB", { self.active_frame.recorded = true; &mut self.active_frame.command_encoder }),
                     LayerRef::None,
                     &mut self.offscreen_texture_pool,
                 );
             } else {
                 let mut scope = self
                     .profiler
-                    .scope("Filters", &mut self.active_frame.command_encoder);
+                    .scope("Filters", { self.active_frame.recorded = true; &mut self.active_frame.command_encoder });
                 // We're relying on there being no impotent filters here,
                 // so that we can safely start by using the actual CAB texture.
                 // It's guaranteed that at least one filter would have used it and moved the target to something else,
@@ -699,14 +699,14 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
             &mut self.chunk_buffers,
             &mut self
                 .profiler
-                .scope("Frame commands", &mut self.active_frame.command_encoder),
+                .scope("Frame commands", { self.active_frame.recorded = true; &mut self.active_frame.command_encoder }),
             &self.meshes,
             commands,
             LayerRef::None,
             &mut self.texture_pool,
         );
         self.profiler
-            .resolve_queries(&mut self.active_frame.command_encoder);
+            .resolve_queries({ self.active_frame.recorded = true; &mut self.active_frame.command_encoder });
         self.active_frame.staging_belt.finish();
 
         self.active_frame
@@ -873,7 +873,7 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
             &mut self.chunk_buffers,
             &mut self
                 .profiler
-                .scope("Offscreen commands", &mut self.active_frame.command_encoder),
+                .scope("Offscreen commands", { self.active_frame.recorded = true; &mut self.active_frame.command_encoder }),
             &self.meshes,
             commands,
             LayerRef::Current,
@@ -931,7 +931,7 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
 
         let applied_filter = self.descriptors.filters.apply(
             &self.descriptors,
-            &mut self.active_frame.command_encoder,
+            { self.active_frame.recorded = true; &mut self.active_frame.command_encoder },
             &mut self.offscreen_texture_pool,
             &mut self.active_frame.staging_belt,
             FilterSource {
@@ -962,7 +962,7 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
             return None;
         }
 
-        self.active_frame.command_encoder.copy_texture_to_texture(
+        { self.active_frame.recorded = true; &mut self.active_frame.command_encoder }.copy_texture_to_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: applied_filter.color_texture(),
                 mip_level: 0,
@@ -1097,7 +1097,7 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
             ShaderMode::ShaderJob,
             arguments,
             &target_texture.texture,
-            &mut self.active_frame.command_encoder,
+            { self.active_frame.recorded = true; &mut self.active_frame.command_encoder },
             Some(wgpu::RenderPassColorAttachment {
                 view: frame_output.view(),
                 resolve_target: None,
@@ -1312,6 +1312,9 @@ pub struct ActiveFrame {
     pub staging_belt: wgpu::util::StagingBelt,
     pub command_encoder: wgpu::CommandEncoder,
     draws_since_flush: u32,
+    /// Whether anything was recorded since the encoder was last submitted: set by each user of
+    /// `command_encoder` (see `submit_direct`).
+    pub recorded: bool,
 }
 
 impl ActiveFrame {
@@ -1319,6 +1322,7 @@ impl ActiveFrame {
 
     pub fn new(descriptors: &Descriptors) -> Self {
         Self {
+            recorded: false,
             command_encoder: descriptors
                 .device
                 .create_command_encoder(&Default::default()),
@@ -1334,6 +1338,7 @@ impl ActiveFrame {
         frame: T::Frame,
     ) -> SubmissionIndex {
         self.draws_since_flush = 0;
+        self.recorded = false;
         self.staging_belt.finish();
         let draw_encoder = std::mem::replace(
             &mut self.command_encoder,
@@ -1351,8 +1356,20 @@ impl ActiveFrame {
         index
     }
 
+    /// The encoder to record into this frame.
+    pub fn encoder(&mut self) -> &mut wgpu::CommandEncoder {
+        self.recorded = true;
+        &mut self.command_encoder
+    }
+
     pub fn submit_direct(&mut self, descriptors: &Descriptors) -> SubmissionIndex {
         self.draws_since_flush = 0;
+        // Nothing recorded (texture uploads while loading, one after another): no submission.
+        // Each made a new encoder, and wgpu keeps every finished one with its driver memory
+        // (a load's bursts left ~50 MB of them).
+        if !std::mem::take(&mut self.recorded) {
+            return descriptors.queue.submit(None);
+        }
         self.staging_belt.finish();
         let draw_encoder = std::mem::replace(
             &mut self.command_encoder,

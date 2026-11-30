@@ -209,6 +209,7 @@ impl QueueSyncHandle {
                 );
 
                 let buffer = pool.take(&descriptors, buffer_dimensions.clone());
+                frame.recorded = true;
                 frame.command_encoder.copy_texture_to_buffer(
                     wgpu::TexelCopyTextureInfo {
                         texture: &texture.texture,
