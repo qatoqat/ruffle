@@ -113,27 +113,15 @@ impl<'gc> Graphic<'gc> {
             return Some(handle);
         }
 
-        // Not into cached bitmaps: one drawn without the shape would keep it missing.
-        if crate::inexact::on(crate::inexact::BACKGROUND_TESSELLATION)
-            && !data.main_thread_only.get()
-            && !context.is_offscreen
-        {
+        if crate::inexact::on(crate::inexact::BACKGROUND_TESSELLATION) {
+            if !context.is_offscreen {
+                LAST_SCALE.with(|l| l.set(current_scale));
+            }
+            // A mesh asked for when the shape was placed may be in; else it's made here, as
+            // a shape is never left out of a frame (that showed as flicker).
             crate::background_tessellation::drain(context.renderer, context.library);
             if let Some(handle) = near(data) {
                 return Some(handle);
-            }
-            if !data.pending.get()
-                && crate::background_tessellation::request(data, shared.id, current_scale)
-            {
-                data.pending.set(true);
-            }
-            if data.pending.get() {
-                // Meanwhile, the shape at another scale if it has been drawn before.
-                return data
-                    .scaled_handle
-                    .borrow()
-                    .as_ref()
-                    .and_then(|cache| cache.latest());
             }
             if data.empty.get() == Some(true) {
                 return None;
@@ -174,6 +162,34 @@ impl<'gc> Graphic<'gc> {
         }
 
         Some(new_handle)
+    }
+}
+
+thread_local! {
+    /// The scale shapes were last drawn at, a guess for ones about to be shown.
+    static LAST_SCALE: Cell<f32> = const { Cell::new(1.0) };
+}
+
+impl<'gc> Graphic<'gc> {
+    /// Asks a worker for this shape's mesh as it's placed, before it's drawn (see
+    /// `background_tessellation`).
+    fn prefetch(self) {
+        if !crate::inexact::on(crate::inexact::BACKGROUND_TESSELLATION) {
+            return;
+        }
+        let shared = self.0.shared.get();
+        let data = &shared.data;
+        if data.pending.get()
+            || data.main_thread_only.get()
+            || data.empty.get() == Some(true)
+            || data.scaled_handle.borrow().is_some()
+        {
+            return;
+        }
+        let scale = LAST_SCALE.with(|l| l.get());
+        if crate::background_tessellation::request(data, shared.id, scale) {
+            data.pending.set(true);
+        }
     }
 }
 
@@ -237,6 +253,7 @@ impl<'gc> TDisplayObject<'gc> for Graphic<'gc> {
             .get_graphic(id)
         {
             self.set_shared(context.gc(), new_graphic);
+            self.prefetch();
         } else {
             tracing::warn!("PlaceObject: expected Graphic at character ID {}", id);
         }
@@ -253,16 +270,7 @@ impl<'gc> TDisplayObject<'gc> for Graphic<'gc> {
             drawing.borrow().render(context);
         } else if !{
             let data = &self.0.shared.get().data;
-            // In the background, a worker finds out whether it's empty.
-            if crate::inexact::on(crate::inexact::BACKGROUND_TESSELLATION)
-                && !data.main_thread_only.get()
-                && !context.is_offscreen
-                && data.empty.get().is_none()
-            {
-                false
-            } else {
-                data.is_empty(context.library, data)
-            }
+            data.is_empty(context.library, data)
         } {
             let transform = context.transform_stack.transform();
 
@@ -317,6 +325,7 @@ impl<'gc> TDisplayObject<'gc> for Graphic<'gc> {
         _instantiated_by: Instantiator,
         _run_frame: bool,
     ) {
+        self.prefetch();
         if self.movie().is_action_script_3() {
             self.set_default_instance_name(context);
         }

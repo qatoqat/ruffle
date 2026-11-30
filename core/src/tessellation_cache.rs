@@ -84,14 +84,6 @@ impl TessellationCache {
     }
 
     /// Returns the number of cached entries currently stored in the cache.
-    /// The most recently used handle, at whatever scale.
-    pub(crate) fn latest(&self) -> Option<ShapeHandle> {
-        self.len
-            .checked_sub(1)
-            .and_then(|i| self.entries[i].as_ref())
-            .map(|(_, handle)| handle.clone())
-    }
-
     pub(crate) fn len(&self) -> usize {
         self.len
     }

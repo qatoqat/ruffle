@@ -33,8 +33,9 @@ pub const ALL: &[Optimization] = &[Optimization {
     bit: BACKGROUND_TESSELLATION,
     key: "background_tessellation",
     label: "Prepare shapes in the background",
-    gives_up: "New shapes (a new frame of an outfit's animation, say) are prepared on other cores \
-        and can appear a frame or two late instead of slowing the game.",
+    gives_up: "Shapes are prepared on other cores as soon as they're placed; one not ready when \
+        drawn is prepared then, as without this, so nothing shows late. Costs some extra work on \
+        the other cores.",
 }, Optimization {
     bit: BOUNDS_PER_FRAME,
     key: "bounds_per_frame",
