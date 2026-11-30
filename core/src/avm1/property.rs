@@ -50,8 +50,8 @@ static NEXT_PROPERTY_ID: AtomicU32 = AtomicU32::new(1);
 pub struct Property<'gc> {
     id: u32,
     data: Value<'gc>,
-    getter: Option<Object<'gc>>,
-    setter: Option<Object<'gc>>,
+    /// A virtual property's getter and setter (rare: kept apart so stored properties stay small).
+    accessors: Option<Box<(Object<'gc>, Option<Object<'gc>>)>>,
     #[collect(require_static)]
     attributes: Attribute,
 }
@@ -61,8 +61,7 @@ impl<'gc> Property<'gc> {
         Self {
             id: NEXT_PROPERTY_ID.fetch_add(1, Ordering::Relaxed),
             data,
-            getter: None,
-            setter: None,
+            accessors: None,
             attributes,
         }
     }
@@ -75,8 +74,7 @@ impl<'gc> Property<'gc> {
         Self {
             id: NEXT_PROPERTY_ID.fetch_add(1, Ordering::Relaxed),
             data: Value::Undefined,
-            getter: Some(getter),
-            setter,
+            accessors: Some(Box::new((getter, setter))),
             attributes,
         }
     }
@@ -91,11 +89,11 @@ impl<'gc> Property<'gc> {
     }
 
     pub fn getter(&self) -> Option<Object<'gc>> {
-        self.getter
+        self.accessors.as_ref().map(|a| a.0)
     }
 
     pub fn setter(&self) -> Option<Object<'gc>> {
-        self.setter
+        self.accessors.as_ref().and_then(|a| a.1)
     }
 
     /// Store data on this property, ignoring virtual setters.
@@ -111,8 +109,7 @@ impl<'gc> Property<'gc> {
 
     /// Make this property virtual by attaching a getter/setter to it.
     pub fn set_virtual(&mut self, getter: Object<'gc>, setter: Option<Object<'gc>>) {
-        self.getter = Some(getter);
-        self.setter = setter;
+        self.accessors = Some(Box::new((getter, setter)));
     }
 
     /// List this property's attributes.
@@ -138,7 +135,7 @@ impl<'gc> Property<'gc> {
     }
 
     pub fn is_virtual(&self) -> bool {
-        self.getter.is_some()
+        self.accessors.is_some()
     }
 
     /// Checks if this property is accessible in the given SWF version.
@@ -156,8 +153,8 @@ impl fmt::Debug for Property<'_> {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.debug_struct("Property")
             .field("data", &self.data)
-            .field("getter", &self.getter)
-            .field("setter", &self.setter)
+            .field("getter", &self.getter())
+            .field("setter", &self.setter())
             .field("attributes", &self.attributes)
             .finish()
     }

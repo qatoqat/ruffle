@@ -375,7 +375,7 @@ struct DisplayObjectBaseMut {
 
     /// If this Display Object should cacheAsBitmap - and if so, the cache itself.
     /// None means not cached, Some means cached.
-    cache: Option<BitmapCache>,
+    cache: Option<Box<BitmapCache>>,
 }
 
 impl Default for DisplayObjectBase<'_> {
@@ -958,7 +958,7 @@ impl<'gc> DisplayObjectBase<'gc> {
         self.recheck_cache_as_bitmap();
     }
 
-    fn bitmap_cache_mut(&self) -> RefMut<'_, Option<BitmapCache>> {
+    fn bitmap_cache_mut(&self) -> RefMut<'_, Option<Box<BitmapCache>>> {
         RefMut::map(self.cell.borrow_mut(), |c| &mut c.cache)
     }
 
@@ -3625,3 +3625,4 @@ impl<'gc> DisplayObjectWeak<'gc> {
         }
     }
 }
+
