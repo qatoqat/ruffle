@@ -145,7 +145,11 @@ impl Surface {
             texture_pool,
         );
 
-        for chunk in chunks {
+        let mut chunks = chunks.into_iter().peekable();
+        while let Some(chunk) = chunks.next() {
+            // Draws followed by more draws leave their samples unresolved (see
+            // `color_attachments_resolving`); blends read the resolved texture.
+            let resolve = !matches!(chunks.peek(), Some(Chunk::Draw { .. }));
             match chunk {
                 Chunk::Draw {
                     chunk,
@@ -168,7 +172,7 @@ impl Surface {
                             }
                         ),
                         wgpu::RenderPassDescriptor {
-                            color_attachments: &[target.color_attachments()],
+                            color_attachments: &[target.color_attachments_resolving(resolve)],
                             depth_stencil_attachment: if needs_stencil {
                                 target.stencil_attachment(descriptors, texture_pool)
                             } else {

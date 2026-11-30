@@ -342,6 +342,17 @@ impl CommandTarget {
     }
 
     pub fn color_attachments(&self) -> Option<wgpu::RenderPassColorAttachment<'_>> {
+        self.color_attachments_resolving(true)
+    }
+
+    /// Like `color_attachments`, but with multisampling the samples are resolved into the color
+    /// texture only if `resolve`: a pass followed by another drawing into the same samples (which
+    /// are kept) needn't, as only the last resolve is read. Each resolve reads and writes the
+    /// whole target.
+    pub fn color_attachments_resolving(
+        &self,
+        resolve: bool,
+    ) -> Option<wgpu::RenderPassColorAttachment<'_>> {
         let mut load = wgpu::LoadOp::Load;
         if self.color_needs_clear.set(false).is_ok()
             && let Some(clear_color) = self.render_target_mode.color()
@@ -350,7 +361,11 @@ impl CommandTarget {
         }
         Some(wgpu::RenderPassColorAttachment {
             view: self.frame_buffer.view(),
-            resolve_target: self.resolve_buffer.as_ref().map(|b| b.view()),
+            resolve_target: self
+                .resolve_buffer
+                .as_ref()
+                .filter(|_| resolve)
+                .map(|b| b.view()),
             ops: wgpu::Operations {
                 load,
                 store: wgpu::StoreOp::Store,
