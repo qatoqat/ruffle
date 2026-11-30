@@ -11,9 +11,19 @@ pub struct Optimization {
     pub gives_up: &'static str,
 }
 
+/// Removed AS2 clips that hold a loaded movie get an empty one (see
+/// `display_object::container::detach_removed_movie`).
+pub const FREE_REMOVED_CLIPS: u32 = 1 << 0;
+
 /// Every optional optimization (empty without the `inexact` feature).
 #[cfg(feature = "inexact")]
-pub const ALL: &[Optimization] = &[];
+pub const ALL: &[Optimization] = &[Optimization {
+    bit: FREE_REMOVED_CLIPS,
+    key: "free_removed_clips",
+    label: "Free removed clips",
+    gives_up: "Rooms and other loaded parts are freed once taken off screen (Club Penguin otherwise \
+        keeps every room visited). A script still holding one finds it empty.",
+}];
 #[cfg(not(feature = "inexact"))]
 pub const ALL: &[Optimization] = &[];
 

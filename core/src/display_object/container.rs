@@ -664,6 +664,9 @@ fn detach_removed_movie<'gc>(
     parent: DisplayObject<'gc>,
     context: &mut UpdateContext<'gc>,
 ) {
+    if !crate::inexact::on(crate::inexact::FREE_REMOVED_CLIPS) {
+        return;
+    }
     let Some(clip) = child.as_movie_clip() else {
         return;
     };
