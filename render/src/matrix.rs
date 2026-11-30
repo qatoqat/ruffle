@@ -231,6 +231,25 @@ impl std::ops::Mul<Rectangle<Twips>> for Matrix {
             return Default::default();
         }
 
+        if self.b == 0.0 && self.c == 0.0 {
+            // No rotation or skew: each edge maps on its own, with the same rounding as the
+            // corners below (`c * y` and `b * x` add only a signed zero there).
+            let (x0, x1) = (
+                round_to_i32(self.a * rhs.x_min.get() as f32).wrapping_add(self.tx.get()),
+                round_to_i32(self.a * rhs.x_max.get() as f32).wrapping_add(self.tx.get()),
+            );
+            let (y0, y1) = (
+                round_to_i32(self.d * rhs.y_min.get() as f32).wrapping_add(self.ty.get()),
+                round_to_i32(self.d * rhs.y_max.get() as f32).wrapping_add(self.ty.get()),
+            );
+            return Rectangle {
+                x_min: Twips::new(x0.min(x1)),
+                x_max: Twips::new(x0.max(x1)),
+                y_min: Twips::new(y0.min(y1)),
+                y_max: Twips::new(y0.max(y1)),
+            };
+        }
+
         let p0 = self * Point::new(rhs.x_min, rhs.y_min);
         let p1 = self * Point::new(rhs.x_min, rhs.y_max);
         let p2 = self * Point::new(rhs.x_max, rhs.y_min);
@@ -298,7 +317,17 @@ impl From<Matrix> for swf::Matrix {
 /// (e.g., both 1.5 and 2.5 will round to 2).
 /// This is the rounding method used by Flash for the above transforms.
 /// This also clamps out-of-range values and NaN to `i32::MIN`.
+#[inline]
 fn round_to_i32(f: f32) -> i32 {
+    #[cfg(target_arch = "x86_64")]
+    if f.is_finite() {
+        // cvtss2si rounds ties to even (the default MXCSR mode) and gives i32::MIN out of range,
+        // as below, without a call into libm's rintf.
+        // SAFETY: SSE is part of x86_64.
+        return unsafe {
+            std::arch::x86_64::_mm_cvtss_si32(std::arch::x86_64::_mm_set_ss(f))
+        };
+    }
     if f.is_finite() {
         if f < 2_147_483_648.0_f32 {
             f.round_ties_even() as i32
@@ -992,5 +1021,80 @@ mod tests {
         assert_eq!(round_to_i32(2147483520f32), 2147483520);
         assert_eq!(round_to_i32(2147483648f32), i32::MIN);
         assert_eq!(round_to_i32(2147483904f32), i32::MIN);
+    }
+}
+
+#[cfg(test)]
+mod fast_path_tests {
+    use super::*;
+
+    fn corners(m: Matrix, r: Rectangle<Twips>) -> Rectangle<Twips> {
+        let p = [
+            m * Point::new(r.x_min, r.y_min),
+            m * Point::new(r.x_min, r.y_max),
+            m * Point::new(r.x_max, r.y_min),
+            m * Point::new(r.x_max, r.y_max),
+        ];
+        Rectangle {
+            x_min: p.iter().map(|p| p.x).min().unwrap(),
+            x_max: p.iter().map(|p| p.x).max().unwrap(),
+            y_min: p.iter().map(|p| p.y).min().unwrap(),
+            y_max: p.iter().map(|p| p.y).max().unwrap(),
+        }
+    }
+
+    fn reference_round(f: f32) -> i32 {
+        if !f.is_finite() {
+            0
+        } else if f < 2_147_483_648.0 {
+            f.round_ties_even() as i32
+        } else {
+            i32::MIN
+        }
+    }
+
+    #[test]
+    fn rounding_matches_reference() {
+        let mut v = vec![0.5f32, 1.5, 2.5, -0.5, -1.5, -2.5, 8388607.0, 8388607.5, 1e10, -1e10,
+            2_147_483_520.0, 2_147_483_648.0, -2_147_483_648.0, -2_147_483_904.0, f32::NAN,
+            f32::INFINITY, f32::NEG_INFINITY, -0.0, 0.0];
+        let mut x = 0x1234_5678u32;
+        for _ in 0..200_000 {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            v.push(f32::from_bits(x));
+        }
+        for f in v {
+            assert_eq!(round_to_i32(f), reference_round(f), "{f}");
+        }
+    }
+
+    #[test]
+    fn axis_aligned_rect_matches_corners() {
+        let mut x = 0x9e37_79b9u32;
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            x
+        };
+        let scales = [1.0f32, -1.0, 0.5, -2.25, 0.0, -0.0, 1e-7, 3.3, f32::NAN, 1e9];
+        for _ in 0..50_000 {
+            let a = scales[next() as usize % scales.len()];
+            let d = scales[next() as usize % scales.len()];
+            let tx = Twips::new(next() as i32);
+            let ty = Twips::new((next() as i32) >> (next() % 31));
+            let m = Matrix { a, b: 0.0, c: 0.0, d, tx, ty };
+            let (x0, x1) = ((next() as i32) >> 8, (next() as i32) >> 8);
+            let (y0, y1) = ((next() as i32) >> 8, (next() as i32) >> 8);
+            let r = Rectangle {
+                x_min: Twips::new(x0.min(x1)),
+                x_max: Twips::new(x0.max(x1)),
+                y_min: Twips::new(y0.min(y1)),
+                y_max: Twips::new(y0.max(y1)),
+            };
+            assert_eq!(m * r, corners(m, r), "{m:?} {r:?}");
+        }
     }
 }
