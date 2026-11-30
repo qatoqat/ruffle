@@ -59,9 +59,12 @@ impl Atlas {
             (self.x, self.y, self.row) = (0, self.y + self.row + 1, 0);
         }
         if self.y + height + 1 > ATLAS_SIDE {
-            self.pixels.fill(0);
+            // A new texture rather than clearing this one: draws already queued this frame
+            // still hold the old one, and overwriting it under them garbles their text.
+            self.handle = None;
             (self.x, self.y, self.row) = (0, 0, 0);
             self.generation += 1;
+            return self.place(width, height, coverage, renderer);
         }
         let (x, y) = (self.x, self.y);
         for row in 0..height {
