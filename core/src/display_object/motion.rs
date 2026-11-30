@@ -152,8 +152,8 @@ pub struct Motion {
     scripted: bool,
     /// Made less than SETTLED frames before its latest move (see `set_young_glides`).
     young: bool,
-    /// Its latest move continued the one before steadily (see `steady`).
-    steady: bool,
+    /// Its latest move came a frame after the one before (it is moving, not just placed).
+    moving_on: bool,
     /// Whether it is eased (see `set_eased`), and the EASED_GENERATION that was found in (0:
     /// not looked at yet).
     eased: (u8, bool),
@@ -298,12 +298,23 @@ impl Motion {
         );
         let steady = moving_on && steady(last, step);
         let young = epoch.wrapping_sub(self.born) < SETTLED;
-        let small = step.0.abs().max(step.1.abs()) * self.scale.max(0.01) <= YOUNG_STEP;
+        // Scripts move a thrown snowball and its arc (a child) in steps of up to ~20 px: both
+        // must glide from the first step, or the visible ball jumps out of its path.
+        let young_step = if scripted {
+            2.0 * YOUNG_STEP
+        } else {
+            YOUNG_STEP
+        };
+        let small = step.0.abs().max(step.1.abs()) * self.scale.max(0.01) <= young_step;
         // A young object never squashes and stretches freely: a big size change snaps (penguin
         // parts are placed at their art's size and shrunk, sometimes over a few frames).
-        // An animation's one-off jump (two parts of a waving arm trading places) snaps; only
-        // continuing timeline motion (swinging lights) glides.
-        let max_step = if !scripted && (GOTO.with(|g| g.get()) > 0 || !moving_on) {
+        // An animation's one-off jump (two parts of a waving arm trading places, ~70 px) snaps;
+        // a first step that small (a snowball's animated arc setting off) or continuing timeline
+        // motion (swinging lights) glides.
+        // In the parent's own units: the arm's parts sit in a scaled-down clip, where a 70 unit
+        // swap shows as ~23 px, about a snowball arc's first step.
+        let jump = !moving_on && step.0.abs().max(step.1.abs()) > 2.0 * YOUNG_STEP;
+        let max_step = if !scripted && (GOTO.with(|g| g.get()) > 0 || jump) {
             -1
         } else if young && YOUNG.with(|y| y.get()) == 0 {
             -1
@@ -331,7 +342,7 @@ impl Motion {
             max_step,
             scripted,
             young,
-            steady,
+            moving_on,
             ..self
         })
     }
@@ -392,8 +403,9 @@ impl Motion {
         }
         let scale = scale();
         let updated = (self.scale != scale).then_some(Self { scale, ..self });
-        // Only a thrown thing: moved by script, steadily (not an animation's freshly placed part).
-        if self.young && self.scripted && self.steady && YOUNG.with(|y| y.get()) == 2 {
+        // Only something new that keeps moving frame after frame (a thrown ball and its animated
+        // arc, both from their second step), not an animation part placed once.
+        if self.young && self.moving_on && YOUNG.with(|y| y.get()) == 2 {
             // On time: from where it is towards where its last step would take it next.
             let ahead = Matrix {
                 tx: to.tx + (to.tx - self.from.tx),
