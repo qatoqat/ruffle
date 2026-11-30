@@ -113,6 +113,18 @@ pub trait RenderBackend: Any {
         region: PixelRegion,
     ) -> Result<(), Error>;
 
+    /// Like `update_texture`, for a region nothing drawn so far this frame reads (a texture
+    /// filled piece by piece, such as a glyph atlas): no need to finish the draws recorded
+    /// before it first.
+    fn update_texture_unread(
+        &mut self,
+        handle: &BitmapHandle,
+        bitmap: Bitmap<'_>,
+        region: PixelRegion,
+    ) -> Result<(), Error> {
+        self.update_texture(handle, bitmap, region)
+    }
+
     fn create_context3d(&mut self, profile: Context3DProfile) -> Result<Box<dyn Context3D>, Error>;
 
     fn debug_info(&self) -> Cow<'static, str>;

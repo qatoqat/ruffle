@@ -831,6 +831,57 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
         Ok(())
     }
 
+    fn update_texture_unread(
+        &mut self,
+        handle: &BitmapHandle,
+        bitmap: Bitmap<'_>,
+        mut region: PixelRegion,
+    ) -> Result<(), BitmapError> {
+        if region.width() == 0 || region.height() == 0 {
+            // Nothing to do. It's important to bail out now, as the
+            // write_texture call panics when the source buffer is of zero size.
+            return Ok(());
+        }
+
+        let texture = as_texture(handle);
+
+        let mut bitmap = bitmap.to_rgba();
+        if self.clamp_bitmap(&mut bitmap) {
+            // If we're updating a resized texture, just redo the whole thing.
+            // We can't trivially map pixel regions as we use a filter to resize.
+            region = PixelRegion::for_whole_size(bitmap.width(), bitmap.height());
+        }
+
+        let extent = wgpu::Extent3d {
+            width: region.width(),
+            height: region.height(),
+            depth_or_array_layers: 1,
+        };
+
+        self.descriptors.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: region.x_min,
+                    y: region.y_min,
+                    z: 0,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            &bitmap.data()[(region.y_min * texture.texture.width() * 4) as usize
+                ..(region.y_max * texture.texture.width() * 4) as usize],
+            wgpu::TexelCopyBufferLayout {
+                offset: (region.x_min * 4) as wgpu::BufferAddress,
+                bytes_per_row: Some(4 * texture.texture.width()),
+                rows_per_image: None,
+            },
+            extent,
+        );
+
+        Ok(())
+    }
+
     #[instrument(level = "debug", skip_all)]
     fn render_offscreen(
         &mut self,

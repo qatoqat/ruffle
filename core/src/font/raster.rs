@@ -78,7 +78,7 @@ impl Atlas {
         let handle = self.handle.clone()?;
         let region = PixelRegion::for_region(x, y, width, height);
         let bitmap = Bitmap::new(ATLAS_SIDE, ATLAS_SIDE, BitmapFormat::Rgba, &self.pixels[..]);
-        renderer.update_texture(&handle, bitmap, region).ok()?;
+        renderer.update_texture_unread(&handle, bitmap, region).ok()?;
         self.x += width + 1;
         self.row = self.row.max(height);
         Some((handle, region, self.generation))
