@@ -32,7 +32,7 @@ thread_local! {
     static YOUNG: Cell<u8> = const { Cell::new(1) };
     /// Names (prefixes) of objects eased toward where they are, and over how many seconds
     /// (see `set_eased`).
-    static EASED: RefCell<(Vec<String>, f32)> = const { RefCell::new((Vec::new(), 0.0)) };
+    static EASED: RefCell<(Vec<String>, f32, Ease)> = const { RefCell::new((Vec::new(), 0.0, Ease::InOut)) };
     /// Bumped by `set_eased`, so objects look at their names again.
     static EASED_GENERATION: Cell<u8> = const { Cell::new(1) };
     /// Nesting of timeline gotos and loops under way (see `in_goto`).
@@ -54,9 +54,20 @@ pub fn set_smooth_frames(on: bool) {
 /// which the game moves at a constant speed, starting and stopping dead) are drawn following
 /// where they are like a critically damped spring, settling in about `seconds`: they speed up
 /// and slow down smoothly, trailing a little. An empty list or 0 seconds turns it off.
-pub fn set_eased(prefixes: Vec<String>, seconds: f32) {
-    EASED.with(|e| *e.borrow_mut() = (prefixes, seconds.max(0.0)));
+pub fn set_eased(prefixes: Vec<String>, seconds: f32, curve: Ease) {
+    EASED.with(|e| *e.borrow_mut() = (prefixes, seconds.max(0.0), curve));
     EASED_GENERATION.with(|g| g.set(g.get().wrapping_add(1).max(1)));
+}
+
+/// How an eased object (see `set_eased`) speeds up and slows down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ease {
+    /// Both: a critically damped spring.
+    InOut,
+    /// Speeds up gently when it sets off, stops close behind where it is.
+    In,
+    /// Sets off at once, brakes smoothly when it stops.
+    Out,
 }
 
 /// Whether an object named `name` is eased (see `set_eased`).
@@ -157,8 +168,8 @@ pub struct Motion {
     /// Whether it is eased (see `set_eased`), and the EASED_GENERATION that was found in (0:
     /// not looked at yet).
     eased: (u8, bool),
-    /// Its eased position and velocity (twips, twips a second) and when they were last drawn.
-    spring: Option<(f32, f32, f32, f32, f64)>,
+    /// Its easing state (see `set_eased`).
+    spring: Option<Spring>,
     /// Drawn at least once while smoothing: only then is a move worth tweening.
     drawn: bool,
     /// The epoch it was first drawn in.
@@ -419,49 +430,123 @@ impl Motion {
 }
 
 impl Motion {
-    /// Drawn at `at` (glide clock) in frame `epoch`: the spring position following `to`.
+    /// Drawn at `at` (glide clock) in frame `epoch`: the eased position following `to`.
     fn spring(self, to: Matrix, epoch: u32, at: f64) -> (Matrix, Option<Self>) {
         let (tx, ty) = (to.tx.get() as f32, to.ty.get() as f32);
-        let omega = 2.0 / EASED.with(|e| e.borrow().1).max(0.01);
-        let (x, y, vx, vy) = match self.spring {
-            // Far off (a teleport, a room change) or new: put it there.
-            Some((x, y, vx, vy, last)) if (x - tx).abs().max((y - ty).abs()) <= MAX_STEP as f32 => {
-                // Critically damped spring, solved exactly over the time since the last draw.
-                let dt = ((at - last) as f32).clamp(0.0, 0.1);
+        let (seconds, curve) = EASED.with(|e| (e.borrow().1.max(0.01), e.borrow().2));
+        let omega = 2.0 / seconds;
+        let near = |s: &Spring| (s.x - tx).abs().max((s.y - ty).abs()) <= MAX_STEP as f32;
+        // Far off (a teleport, a room change) or new: put it there.
+        let s = match self.spring.filter(near) {
+            Some(s) => {
+                let dt = ((at - s.at) as f32).clamp(0.0, 0.1);
+                // The game's pace: how fast where it has it changes, smoothed over ~0.1 s (it
+                // moves in 4 px steps, one a frame).
+                let k = 1.0 - (-dt / 0.1).exp();
+                let (ux, uy) = if dt > 0.0 {
+                    (
+                        s.ux + ((tx - s.tx) / dt - s.ux) * k,
+                        s.uy + ((ty - s.ty) / dt - s.uy) * k,
+                    )
+                } else {
+                    (s.ux, s.uy)
+                };
+                // A critically damped spring throughout (smooth however the game steps it). In
+                // stops close behind (stiff once the game stops it); Out sets off at once (given
+                // the game's pace the moment it starts).
+                let frame = FRAME.with(|f| f.get());
+                let stepped = tx != s.tx || ty != s.ty;
+                let was_moving = at - s.moved_at < 1.6 * frame;
+                let moved_at = if stepped { at } else { s.moved_at };
+                let moving = at - moved_at < 1.6 * frame;
+                let (mut vx0, mut vy0) = (s.vx, s.vy);
+                if curve == Ease::Out && stepped && !was_moving {
+                    (vx0, vy0) = ((tx - s.tx) / frame as f32, (ty - s.ty) / frame as f32);
+                }
+                let omega = if curve == Ease::In && !moving {
+                    2.0 / 0.02
+                } else {
+                    omega
+                };
                 let e = (-omega * dt).exp();
                 let step = |p: f32, v: f32, target: f32| {
                     let off = p - target;
                     let a = v + omega * off;
                     (target + (off + a * dt) * e, (v - omega * a * dt) * e)
                 };
-                let (x, vx) = step(x, vx, tx);
-                let (y, vy) = step(y, vy, ty);
-                (x, y, vx, vy)
+                let ((x, vx), (y, vy)) = (step(s.x, vx0, tx), step(s.y, vy0, ty));
+                Spring {
+                    x,
+                    y,
+                    vx,
+                    vy,
+                    tx,
+                    ty,
+                    ux,
+                    uy,
+                    at,
+                    moved_at,
+                }
             }
-            _ => (tx, ty, 0.0, 0.0),
+            None => Spring {
+                x: tx,
+                y: ty,
+                tx,
+                ty,
+                at,
+                moved_at: at - 1.0,
+                ..Default::default()
+            },
         };
-        let settled = (x - tx).abs().max((y - ty).abs()) < 1.0 && vx.abs().max(vy.abs()) < 20.0;
-        let (x, y, vx, vy) = if settled {
-            (tx, ty, 0.0, 0.0)
+        let settled = (s.x - tx).abs().max((s.y - ty).abs()) < 1.0
+            && s.vx.abs().max(s.vy.abs()) < 20.0
+            && s.ux.abs().max(s.uy.abs()) < 20.0;
+        let s = if settled {
+            Spring {
+                x: tx,
+                y: ty,
+                vx: 0.0,
+                vy: 0.0,
+                ux: 0.0,
+                uy: 0.0,
+                ..s
+            }
         } else {
-            (x, y, vx, vy)
+            s
         };
         if !settled {
             // Keep drawing smoothly while it is still catching up.
             MOVED.with(|m| m.set(epoch));
         }
         let matrix = Matrix {
-            tx: Twips::new(x.round() as i32),
-            ty: Twips::new(y.round() as i32),
+            tx: Twips::new(s.x.round() as i32),
+            ty: Twips::new(s.y.round() as i32),
             ..to
         };
         let updated = Self {
             drawn: true,
-            spring: Some((x, y, vx, vy, at)),
+            spring: Some(s),
             ..self
         };
         (matrix, Some(updated))
     }
+}
+
+/// An eased object's drawn position and velocity, where the game had it and how fast that was
+/// moving (smoothed), in twips and twips a second, and when it was last drawn.
+#[derive(Clone, Copy, Debug, Default)]
+struct Spring {
+    x: f32,
+    y: f32,
+    vx: f32,
+    vy: f32,
+    tx: f32,
+    ty: f32,
+    ux: f32,
+    uy: f32,
+    at: f64,
+    /// When where the game has it last changed.
+    moved_at: f64,
 }
 
 /// Whether `step` follows `last` steadily: similar length (within 2x) and direction (within

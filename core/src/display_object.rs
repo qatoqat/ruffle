@@ -1148,6 +1148,12 @@ pub fn render_base<'gc>(
             transform.matrix = this.base().drawn_matrix(scale, parent_changed);
             #[cfg(feature = "inspect")]
             crate::inspect::trace_draw(this, &transform.matrix, &this.base().matrix());
+            #[cfg(feature = "inspect")]
+            crate::inspect::mark_draw(
+                this,
+                &(context.transform_stack.transform().matrix * transform.matrix),
+                context.stage.view_matrix(),
+            );
         }
         context.transform_stack.push(&transform);
     }

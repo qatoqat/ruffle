@@ -34,6 +34,90 @@ pub fn trace_take() -> Vec<String> {
         .unwrap_or_default()
 }
 
+thread_local! {
+    /// While marking (see `marks`): the path text marked and where marked objects were drawn
+    /// (device twips; drawn or as the game has it) and when.
+    static MARKS: RefCell<Option<(String, std::collections::VecDeque<(f32, f32, bool, Instant)>)>> =
+        const { RefCell::new(None) };
+}
+
+/// Marks where objects whose path contains `text` are drawn, on top of the movie: green where
+/// drawn, red where the game has them (smooth motion draws them in between), for the last two
+/// seconds. None stops.
+pub fn marks(text: Option<&str>) {
+    MARKS.with(|m| *m.borrow_mut() = text.map(|t| (t.to_owned(), Default::default())));
+}
+
+pub fn marking() -> bool {
+    MARKS.with(|m| m.borrow().is_some())
+}
+
+/// Called for each object drawn, with its drawn matrix on the device: records it if marked.
+pub(crate) fn mark_draw(
+    object: DisplayObject,
+    drawn: &ruffle_render::matrix::Matrix,
+    view: ruffle_render::matrix::Matrix,
+) {
+    MARKS.with(|m| {
+        let mut marks = m.borrow_mut();
+        let Some((text, points)) = marks.as_mut() else {
+            return;
+        };
+        if !object.path().to_string().contains(text.as_str()) {
+            return;
+        }
+        let actual = view * object.local_to_global_matrix();
+        let now = Instant::now();
+        for (matrix, is_drawn) in [(drawn, true), (&actual, false)] {
+            points.push_back((
+                matrix.tx.get() as f32,
+                matrix.ty.get() as f32,
+                is_drawn,
+                now,
+            ));
+        }
+        while points.len() > 20_000 {
+            points.pop_front();
+        }
+    });
+}
+
+/// Draws the marks (see `marks`) over the frame.
+pub(crate) fn draw_marks(context: &mut crate::context::RenderContext<'_, '_>) {
+    use ruffle_render::commands::CommandHandler;
+    use swf::{Color, Twips};
+    MARKS.with(|m| {
+        let mut marks = m.borrow_mut();
+        let Some((_, points)) = marks.as_mut() else {
+            return;
+        };
+        let now = Instant::now();
+        while points
+            .front()
+            .is_some_and(|p| now.duration_since(p.3).as_secs_f32() > 2.0)
+        {
+            points.pop_front();
+        }
+        for &(x, y, drawn, _) in points.iter() {
+            let (color, size) = if drawn {
+                (Color::from_rgb(0x30FF30, 255), 4.0)
+            } else {
+                (Color::from_rgb(0xFF3030, 255), 3.0)
+            };
+            let half = Twips::from_pixels(f64::from(size) / 2.0);
+            context.commands.draw_rect(
+                color,
+                ruffle_render::matrix::Matrix::create_box(
+                    size,
+                    size,
+                    Twips::new(x as i32) - half,
+                    Twips::new(y as i32) - half,
+                ),
+            );
+        }
+    });
+}
+
 /// Called for each object drawn with its transform: records it if traced.
 pub(crate) fn trace_draw(
     object: DisplayObject,

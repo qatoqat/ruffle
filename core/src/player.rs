@@ -1018,8 +1018,13 @@ impl Player {
 
     /// With smooth motion, objects named with one of `prefixes` follow where they are like a
     /// spring settling in `seconds` (0: off; see `display_object::motion::set_eased`).
-    pub fn set_eased(&mut self, prefixes: Vec<String>, seconds: f32) {
-        crate::display_object::motion::set_eased(prefixes, seconds);
+    pub fn set_eased(
+        &mut self,
+        prefixes: Vec<String>,
+        seconds: f32,
+        curve: crate::display_object::motion::Ease,
+    ) {
+        crate::display_object::motion::set_eased(prefixes, seconds, curve);
     }
 
     /// Draws upright text outlines as bitmaps rasterized at their exact size and position
@@ -2198,6 +2203,8 @@ impl Player {
 
             stage.render_viewport(&mut render_context);
             crate::display_object::motion::set_draw(None);
+            #[cfg(feature = "inspect")]
+            crate::inspect::draw_marks(&mut render_context);
 
             #[cfg(feature = "egui")]
             {
