@@ -15,6 +15,9 @@ pub struct Optimization {
 /// `display_object::container::detach_removed_movie`).
 pub const FREE_REMOVED_CLIPS: u32 = 1 << 0;
 
+/// Shapes are parsed and tessellated on worker threads (see `background_tessellation`).
+pub const BACKGROUND_TESSELLATION: u32 = 1 << 1;
+
 /// Every optional optimization (empty without the `inexact` feature).
 #[cfg(feature = "inexact")]
 pub const ALL: &[Optimization] = &[Optimization {
@@ -23,6 +26,12 @@ pub const ALL: &[Optimization] = &[Optimization {
     label: "Free removed clips",
     gives_up: "Rooms and other loaded parts are freed once taken off screen (Club Penguin otherwise \
         keeps every room visited). A script still holding one finds it empty.",
+}, Optimization {
+    bit: BACKGROUND_TESSELLATION,
+    key: "background_tessellation",
+    label: "Prepare shapes in the background",
+    gives_up: "New shapes (a new frame of an outfit's animation, say) are prepared on other cores \
+        and can appear a frame or two late instead of slowing the game.",
 }];
 #[cfg(not(feature = "inexact"))]
 pub const ALL: &[Optimization] = &[];

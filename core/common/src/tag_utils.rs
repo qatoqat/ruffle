@@ -551,6 +551,11 @@ impl AsRef<[u8]> for SwfSlice {
 }
 
 impl SwfSlice {
+    /// The version of the SWF this is from.
+    pub fn swf_version(&self) -> u8 {
+        self.swf_version
+    }
+
     /// Creates an empty SwfSlice.
     #[inline]
     pub fn empty(movie: SwfMovie<'_>) -> Self {

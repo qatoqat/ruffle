@@ -310,7 +310,16 @@ impl<T: RenderTarget> WgpuRenderBackend<T> {
         let lyon_mesh =
             self.shape_tessellator
                 .tessellate_shape_with_scale(shape, bitmap_source, scale);
+        self.upload_mesh(lyon_mesh, shape_id, bitmap_source)
+    }
 
+    /// Puts a tessellated shape's draws on the GPU.
+    fn upload_mesh(
+        &mut self,
+        lyon_mesh: ruffle_render::tessellator::Mesh,
+        shape_id: u16,
+        bitmap_source: &dyn BitmapSource,
+    ) -> Mesh {
         let mut draws = Vec::with_capacity(lyon_mesh.draws.len());
         let mut uniform_buffer = BufferBuilder::new(
             &self.descriptors.limits,
@@ -555,6 +564,15 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
     ) -> ShapeHandle {
         let mesh = self.register_shape_internal(shape, bitmap_source, 1.0);
         ShapeHandle(Arc::new(mesh))
+    }
+
+    fn register_tessellated_shape(
+        &mut self,
+        mesh: ruffle_render::tessellator::Mesh,
+        shape_id: u16,
+        bitmap_source: &dyn BitmapSource,
+    ) -> Option<ShapeHandle> {
+        Some(ShapeHandle(Arc::new(self.upload_mesh(mesh, shape_id, bitmap_source))))
     }
 
     #[instrument(level = "debug", skip_all)]

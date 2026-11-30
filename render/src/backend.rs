@@ -46,6 +46,18 @@ pub trait RenderBackend: Any {
         self.register_shape(shape, bitmap_source)
     }
 
+    /// Uploads a shape tessellated elsewhere (see `crate::tessellator::ShapeTessellator`), for
+    /// tessellating off the main thread; `None` where the backend can't (callers then
+    /// register the shape as usual).
+    fn register_tessellated_shape(
+        &mut self,
+        _mesh: crate::tessellator::Mesh,
+        _shape_id: u16,
+        _bitmap_source: &dyn BitmapSource,
+    ) -> Option<ShapeHandle> {
+        None
+    }
+
     fn render_offscreen(
         &mut self,
         handle: BitmapHandle,

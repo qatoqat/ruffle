@@ -1,0 +1,168 @@
+//! Shapes parsed and tessellated on worker threads (`inexact::BACKGROUND_TESSELLATION`): a
+//! client showing many animated avatars meets hundreds of new shapes a second (each new frame
+//! of an outfit's animation), and tessellating them held up the main thread. A shape asked for
+//! is drawn once its mesh comes back, a frame or two later; meanwhile a mesh of it at another
+//! scale is drawn if there is one, else nothing.
+
+use crate::display_object::ShapeData;
+use ruffle_render::backend::RenderBackend;
+use ruffle_render::bitmap::{BitmapHandle, BitmapSize, BitmapSource};
+use ruffle_render::tessellator::{Mesh, ShapeTessellator};
+use std::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+
+const WORKERS: usize = 2;
+
+struct Job {
+    id: u64,
+    tag: Vec<u8>,
+    swf_version: u8,
+    shape_version: u8,
+    scale: f32,
+}
+
+enum Outcome {
+    Mesh(Mesh),
+    Empty,
+    /// Needs the main thread (bitmap fills, or a tag that didn't parse).
+    Fallback,
+}
+
+struct Done {
+    id: u64,
+    scale: f32,
+    outcome: Outcome,
+}
+
+struct State {
+    jobs: Sender<Job>,
+    done: Receiver<Done>,
+    waiting: fnv::FnvHashMap<u64, (Weak<ShapeData>, u16)>,
+    next: u64,
+}
+
+thread_local! {
+    static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+}
+
+/// Answers no bitmap sizes, noting that one was asked for.
+struct NoBitmaps(Cell<bool>);
+
+impl BitmapSource for NoBitmaps {
+    fn bitmap_size(&self, _id: u16) -> Option<BitmapSize> {
+        self.0.set(true);
+        None
+    }
+
+    fn bitmap_handle(&self, _id: u16, _renderer: &mut dyn RenderBackend) -> Option<BitmapHandle> {
+        None
+    }
+}
+
+fn work(job: Job) -> Outcome {
+    let Ok(shape) = swf::read::Reader::new(&job.tag, job.swf_version)
+        .read_define_shape(job.shape_version)
+    else {
+        return Outcome::Fallback;
+    };
+    if shape.shape.is_empty() {
+        return Outcome::Empty;
+    }
+    let bitmaps = NoBitmaps(Cell::new(false));
+    let mesh = ShapeTessellator::new().tessellate_shape_with_scale((&shape).into(), &bitmaps, job.scale);
+    if bitmaps.0.get() {
+        Outcome::Fallback
+    } else {
+        Outcome::Mesh(mesh)
+    }
+}
+
+fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> R {
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let state = s.get_or_insert_with(|| {
+            let (jobs, job_rx) = channel::<Job>();
+            let (done_tx, done) = channel();
+            let job_rx = Arc::new(Mutex::new(job_rx));
+            for i in 0..WORKERS {
+                let (job_rx, done_tx) = (job_rx.clone(), done_tx.clone());
+                let _ = std::thread::Builder::new()
+                    .name(format!("tessellate-{i}"))
+                    .spawn(move || {
+                        loop {
+                            let Ok(job) = job_rx.lock().map(|rx| rx.recv()) else {
+                                return;
+                            };
+                            let Ok(job) = job else {
+                                return;
+                            };
+                            let (id, scale) = (job.id, job.scale);
+                            if done_tx.send(Done { id, scale, outcome: work(job) }).is_err() {
+                                return;
+                            }
+                        }
+                    });
+            }
+            State {
+                jobs,
+                done,
+                waiting: Default::default(),
+                next: 0,
+            }
+        });
+        f(state)
+    })
+}
+
+/// Asks for `data` tessellated at `scale`; false if it can't be done off the main thread.
+pub fn request(data: &Rc<ShapeData>, shape_id: u16, scale: f32) -> bool {
+    let Some((slice, shape_version)) = data.tag() else {
+        return false;
+    };
+    let job = Job {
+        id: 0,
+        tag: slice.data().to_vec(),
+        swf_version: slice.swf_version(),
+        shape_version: *shape_version,
+        scale,
+    };
+    with_state(|state| {
+        let id = state.next;
+        state.next += 1;
+        state.waiting.insert(id, (Rc::downgrade(data), shape_id));
+        state.jobs.send(Job { id, ..job }).is_ok()
+    })
+}
+
+/// Takes in the meshes done so far.
+pub fn drain(renderer: &mut dyn RenderBackend, library: &mut crate::library::Library<'_>) {
+    let done: Vec<_> = STATE.with(|s| match s.borrow().as_ref() {
+        Some(state) => state.done.try_iter().collect(),
+        None => Vec::new(),
+    });
+    for Done { id, scale, outcome } in done {
+        let Some((data, shape_id)) = with_state(|s| s.waiting.remove(&id)) else {
+            continue;
+        };
+        let Some(data) = data.upgrade() else {
+            continue;
+        };
+        data.set_pending(false);
+        match outcome {
+            Outcome::Empty => data.set_empty(),
+            Outcome::Fallback => data.set_main_thread_only(),
+            Outcome::Mesh(mesh) => {
+                match renderer.register_tessellated_shape(mesh, shape_id, &NoBitmaps(Cell::new(false))) {
+                    Some(handle) => {
+                        if data.insert_tessellation(scale, handle) {
+                            library.note_tessellated(&data);
+                        }
+                    }
+                    None => data.set_main_thread_only(),
+                }
+            }
+        }
+    }
+}

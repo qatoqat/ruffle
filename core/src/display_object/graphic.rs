@@ -95,17 +95,48 @@ impl<'gc> Graphic<'gc> {
         self,
         context: &mut RenderContext<'_, 'gc>,
         current_scale: f32,
-    ) -> ShapeHandle {
+    ) -> Option<ShapeHandle> {
         // Since graphics are created from a shared shape, we may be able to reuse a
         // cached tessellation from another instance at a similar scale.
         let shared = self.0.shared.get();
         let data = &shared.data;
         data.last_drawn.set(context.library.frame());
 
-        if let Some(cache) = data.scaled_handle.borrow_mut().as_mut() {
-            if let Some(handle) = cache.find_near_and_touch(current_scale) {
-                // Found a cached handle at a similar scale; reuse it.
-                return handle;
+        let near = |data: &ShapeData| {
+            data.scaled_handle
+                .borrow_mut()
+                .as_mut()
+                .and_then(|cache| cache.find_near_and_touch(current_scale))
+        };
+        if let Some(handle) = near(data) {
+            // Found a cached handle at a similar scale; reuse it.
+            return Some(handle);
+        }
+
+        // Not into cached bitmaps: one drawn without the shape would keep it missing.
+        if crate::inexact::on(crate::inexact::BACKGROUND_TESSELLATION)
+            && !data.main_thread_only.get()
+            && !context.is_offscreen
+        {
+            crate::background_tessellation::drain(context.renderer, context.library);
+            if let Some(handle) = near(data) {
+                return Some(handle);
+            }
+            if !data.pending.get()
+                && crate::background_tessellation::request(data, shared.id, current_scale)
+            {
+                data.pending.set(true);
+            }
+            if data.pending.get() {
+                // Meanwhile, the shape at another scale if it has been drawn before.
+                return data
+                    .scaled_handle
+                    .borrow()
+                    .as_ref()
+                    .and_then(|cache| cache.latest());
+            }
+            if data.empty.get() == Some(true) {
+                return None;
             }
         }
 
@@ -142,7 +173,7 @@ impl<'gc> Graphic<'gc> {
             cache.insert(current_scale, new_handle.clone());
         }
 
-        new_handle
+        Some(new_handle)
     }
 }
 
@@ -222,7 +253,16 @@ impl<'gc> TDisplayObject<'gc> for Graphic<'gc> {
             drawing.borrow().render(context);
         } else if !{
             let data = &self.0.shared.get().data;
-            data.is_empty(context.library, data)
+            // In the background, a worker finds out whether it's empty.
+            if crate::inexact::on(crate::inexact::BACKGROUND_TESSELLATION)
+                && !data.main_thread_only.get()
+                && !context.is_offscreen
+                && data.empty.get().is_none()
+            {
+                false
+            } else {
+                data.is_empty(context.library, data)
+            }
         } {
             let transform = context.transform_stack.transform();
 
@@ -233,9 +273,9 @@ impl<'gc> TDisplayObject<'gc> for Graphic<'gc> {
             let scale_y = f32::abs(matrix.b + matrix.d);
             let current_scale = ((scale_x * scale_x + scale_y * scale_y) / 2.0).sqrt();
 
-            let handle = self.get_or_retessellate_handle(context, current_scale);
-
-            context.commands.render_shape(handle, transform)
+            if let Some(handle) = self.get_or_retessellate_handle(context, current_scale) {
+                context.commands.render_shape(handle, transform)
+            }
         }
     }
 
@@ -349,6 +389,12 @@ pub struct ShapeData {
 
     /// The frame (`Library::frame`) this shape was last drawn on.
     last_drawn: Cell<u32>,
+
+    /// Being tessellated on a worker thread (see `background_tessellation`).
+    pending: Cell<bool>,
+
+    /// Tessellated on the main thread only (it fills with bitmaps, say).
+    main_thread_only: Cell<bool>,
 }
 
 impl fmt::Debug for GraphicShared<'_> {
@@ -394,7 +440,32 @@ impl ShapeData {
             tag,
             scaled_handle: RefCell::new(None),
             last_drawn: Cell::new(0),
+            pending: Cell::new(false),
+            main_thread_only: Cell::new(false),
         }
+    }
+
+    pub fn set_pending(&self, pending: bool) {
+        self.pending.set(pending);
+    }
+
+    pub fn set_empty(&self) {
+        self.empty.set(Some(true));
+    }
+
+    pub fn set_main_thread_only(&self) {
+        self.main_thread_only.set(true);
+    }
+
+    /// Adds a mesh at `scale`; true if it's the shape's first.
+    pub fn insert_tessellation(&self, scale: f32, handle: ShapeHandle) -> bool {
+        self.empty.set(Some(false));
+        let mut cache = self.scaled_handle.borrow_mut();
+        let first = cache.is_none();
+        cache
+            .get_or_insert_with(|| Box::new(TessellationCache::new()))
+            .insert(scale, handle);
+        first
     }
 
     /// The tag this was read from, if it can be read again.
