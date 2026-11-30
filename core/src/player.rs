@@ -351,6 +351,9 @@ pub struct Player {
     run_state: RunState,
     needs_render: bool,
 
+    /// A SWF frame ran since `update` last re-picked the hovered object (see `update`).
+    frame_since_pick: bool,
+
     renderer: Box<dyn RenderBackend>,
     audio: Box<dyn AudioBackend>,
     navigator: Box<dyn NavigatorBackend>,
@@ -2113,6 +2116,7 @@ impl Player {
     #[instrument(level = "debug", skip_all)]
     pub fn run_frame(&mut self) {
         self.motion_epoch = crate::display_object::motion::next_epoch();
+        self.frame_since_pick = true;
         let frame_time = self.frame_time(750_000_000.0);
         let frame_time = Duration::from_nanos(frame_time as u64);
         let (mut execution_limit, may_execute_while_streaming) = match self.load_behavior {
@@ -2548,7 +2552,13 @@ impl Player {
         self.mutate_with_update_context(|context| {
             Self::update_drag(context);
         });
-        self.update_mouse_state(EnumSet::empty(), false, &mut false);
+        // Re-pick what the mouse is over only once a frame has run: scripts from timers and
+        // sockets run nearly every tick, and each pick walks the whole display list. Mouse input
+        // picks on its own right away; a script-only change under a still mouse waits for the next
+        // frame, which is when Flash Player updates hover too.
+        if std::mem::take(&mut self.frame_since_pick) {
+            self.update_mouse_state(EnumSet::empty(), false, &mut false);
+        }
 
         Self::collect(&mut self.gc_arena.borrow_mut());
 
@@ -3370,6 +3380,7 @@ impl PlayerBuilder {
                     RunState::Suspended
                 },
                 needs_render: true,
+                frame_since_pick: true,
                 self_reference: self_ref.clone(),
                 load_behavior: self.load_behavior,
                 spoofed_url: self.spoofed_url.clone(),
