@@ -25,6 +25,10 @@ pub const BOUNDS_PER_FRAME: u32 = 1 << 2;
 /// (`ruffle_core` itself only defines the flag).
 pub const RELEASE_MAPPED: u32 = 1 << 3;
 
+/// The frontend drops its program code's and libraries' unmodified pages from memory every so
+/// often (`ruffle_core` itself only defines the flag).
+pub const RELEASE_CODE: u32 = 1 << 4;
+
 /// Every optional optimization (empty without the `inexact` feature).
 #[cfg(feature = "inexact")]
 pub const ALL: &[Optimization] = &[Optimization {
@@ -53,6 +57,13 @@ pub const ALL: &[Optimization] = &[Optimization {
     gives_up: "Game files read from the disk cache are let go of every few seconds; a part used \
         again is read back from disk (usually from the system's file cache), which can cost a \
         moment the first time.",
+}, Optimization {
+    bit: RELEASE_CODE,
+    key: "release_code",
+    label: "Release unused program code",
+    gives_up: "Program and library code is let go of every 20 seconds and read back when next \
+        run (graphics drivers load much they never use again); the first frames after can be a \
+        touch slower.",
 }];
 #[cfg(not(feature = "inexact"))]
 pub const ALL: &[Optimization] = &[];
