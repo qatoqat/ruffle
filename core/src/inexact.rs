@@ -21,6 +21,10 @@ pub const BACKGROUND_TESSELLATION: u32 = 1 << 1;
 /// Bitmap-cached objects (name tags, glowing avatars) work out their bounds once a movie frame.
 pub const BOUNDS_PER_FRAME: u32 = 1 << 2;
 
+/// The frontend drops memory-mapped SWF files' pages from memory once loaded and every so often
+/// (`ruffle_core` itself only defines the flag).
+pub const RELEASE_MAPPED: u32 = 1 << 3;
+
 /// Every optional optimization (empty without the `inexact` feature).
 #[cfg(feature = "inexact")]
 pub const ALL: &[Optimization] = &[Optimization {
@@ -42,6 +46,13 @@ pub const ALL: &[Optimization] = &[Optimization {
     label: "Measure glowing objects once a frame",
     gives_up: "Objects drawn with a glow or other filter are measured once per game frame rather \
         than every screen refresh, so a part gliding between frames can be clipped by a pixel.",
+}, Optimization {
+    bit: RELEASE_MAPPED,
+    key: "release_mapped",
+    label: "Release game files from memory",
+    gives_up: "Game files read from the disk cache are let go of every few seconds; a part used \
+        again is read back from disk (usually from the system's file cache), which can cost a \
+        moment the first time.",
 }];
 #[cfg(not(feature = "inexact"))]
 pub const ALL: &[Optimization] = &[];
