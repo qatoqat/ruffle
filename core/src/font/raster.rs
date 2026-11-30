@@ -136,9 +136,10 @@ impl RasterCache {
     /// The glyph drawn with scale (`a`, `d`) (device pixels per twip times 20) with its origin
     /// at fractional pixel position (`fx`, `fy`) (each in 0..1); None if it can't be
     /// rasterized (empty, or too large).
-    pub fn get(
+    /// `records` gives the glyph's outline, needed only when it isn't rasterized at this size.
+    pub fn get<'r>(
         &mut self,
-        records: &[ShapeRecord],
+        records: impl FnOnce() -> std::borrow::Cow<'r, [ShapeRecord]>,
         a: f32,
         d: f32,
         fx: f32,
@@ -162,7 +163,7 @@ impl RasterCache {
             return self.0.get(i);
         }
         let (fx, fy) = (key[2] as f32 / STEPS, key[3] as f32 / STEPS);
-        let (left, top, width, height, coverage) = rasterize(records, a, d, fx, fy)?;
+        let (left, top, width, height, coverage) = rasterize(&records(), a, d, fx, fy)?;
         let (handle, region, generation) =
             ATLAS.with(|a| a.borrow_mut().place(width, height, &coverage, renderer))?;
         if self.0.len() >= KEPT {

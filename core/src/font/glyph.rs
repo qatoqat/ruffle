@@ -10,41 +10,28 @@ use std::cell::{Ref, RefCell};
 use swf::{Point, Twips};
 
 #[derive(Debug, Clone)]
-enum SwfGlyphOrShape {
-    Glyph(swf::Glyph),
-    Shape {
-        shape: swf::Shape,
-        // Handle to registered shape, loaded lazily on first render of this glyph.
-        handle: Option<ShapeHandle>,
-        // Its sharp-text bitmaps (see `raster`).
-        raster: RasterCache,
-    },
-    Poisoned,
+/// An outline glyph from a font tag. Only the tag's compact form is kept: the parsed outline is
+/// built again where needed (registering it, hit tests, sharp text at a new size), which is
+/// rare, instead of holding every glyph's records for good.
+struct SwfGlyph {
+    glyph: swf::Glyph,
+    /// Its shape's bounds, once worked out.
+    bounds: Option<swf::Rectangle<Twips>>,
+    // Handle to registered shape, loaded lazily on first render of this glyph.
+    handle: Option<ShapeHandle>,
+    // Its sharp-text bitmaps (see `raster`).
+    raster: RasterCache,
 }
 
-impl SwfGlyphOrShape {
-    fn shape(&mut self) -> (&mut swf::Shape, &mut Option<ShapeHandle>) {
-        if let Self::Glyph(_) = self
-            && let Self::Glyph(glyph) = core::mem::replace(self, Self::Poisoned)
-        {
-            *self = Self::Shape {
-                shape: ruffle_render::shape_utils::swf_glyph_to_shape(glyph),
-                handle: None,
-                raster: RasterCache::default(),
-            };
-        }
-
-        match self {
-            SwfGlyphOrShape::Shape { shape, handle, .. } => (shape, handle),
-            _ => unreachable!(),
-        }
+impl SwfGlyph {
+    fn shape(&self) -> swf::Shape {
+        ruffle_render::shape_utils::swf_glyph_to_shape(self.glyph.clone())
     }
 
-    fn shape_and_raster(&mut self) -> (&swf::Shape, &mut RasterCache) {
-        self.shape();
-        match self {
-            SwfGlyphOrShape::Shape { shape, raster, .. } => (shape, raster),
-            _ => unreachable!(),
+    fn bounds(&mut self) -> swf::Rectangle<Twips> {
+        match self.bounds {
+            Some(bounds) => bounds,
+            None => *self.bounds.insert(self.shape().shape_bounds),
         }
     }
 }
@@ -67,7 +54,7 @@ impl GlyphRenderData {
 
 #[derive(Debug, Clone)]
 enum GlyphShape {
-    Swf(Box<RefCell<SwfGlyphOrShape>>),
+    Swf(Box<RefCell<SwfGlyph>>),
     Drawing(Box<Drawing>),
     AtlasGlyph(FontAtlasGlyph),
     None,
@@ -78,9 +65,12 @@ impl GlyphShape {
         match self {
             GlyphShape::Swf(glyph) => {
                 let mut glyph = glyph.borrow_mut();
-                let (shape, _) = glyph.shape();
-                shape.shape_bounds.contains(point)
-                    && ruffle_render::shape_utils::shape_hit_test(shape, point, local_matrix)
+                glyph.bounds().contains(point)
+                    && ruffle_render::shape_utils::shape_hit_test(
+                        &glyph.shape(),
+                        point,
+                        local_matrix,
+                    )
             }
             GlyphShape::Drawing(drawing) => drawing.hit_test(point, local_matrix),
             GlyphShape::AtlasGlyph(_) => {
@@ -95,11 +85,11 @@ impl GlyphShape {
         match self {
             GlyphShape::Swf(glyph) => {
                 let mut glyph = glyph.borrow_mut();
-                let (shape, handle) = glyph.shape();
-                handle.get_or_insert_with(|| {
-                    renderer.register_shape((&*shape).into(), &NullBitmapSource)
-                });
-                handle.clone().map(GlyphRenderData::from_shape)
+                if glyph.handle.is_none() {
+                    let shape = glyph.shape();
+                    glyph.handle = Some(renderer.register_shape((&shape).into(), &NullBitmapSource));
+                }
+                glyph.handle.clone().map(GlyphRenderData::from_shape)
             }
             GlyphShape::Drawing(drawing) => drawing
                 .register_or_replace(renderer)
@@ -151,7 +141,12 @@ impl Glyph {
     pub fn from_swf(character: char, swf_glyph: swf::Glyph) -> Self {
         Self {
             advance: Twips::new(swf_glyph.advance.into()),
-            shape: GlyphShape::Swf(Box::new(RefCell::new(SwfGlyphOrShape::Glyph(swf_glyph)))),
+            shape: GlyphShape::Swf(Box::new(RefCell::new(SwfGlyph {
+                glyph: swf_glyph,
+                bounds: None,
+                handle: None,
+                raster: RasterCache::default(),
+            }))),
             character,
         }
     }
@@ -261,8 +256,8 @@ impl Glyph {
         let (ox, oy) = (m.tx.get() as f32 / 20.0, m.ty.get() as f32 / 20.0);
         let (ix, iy) = (ox.floor(), oy.round());
         let mut glyph = glyph.borrow_mut();
-        let (shape, cache) = glyph.shape_and_raster();
-        let Some(raster) = cache.get(&shape.shape, m.a, m.d, ox - ix, oy - iy, context.renderer)
+        let SwfGlyph { glyph, raster: cache, .. } = &mut *glyph;
+        let Some(raster) = cache.get(|| glyph.records(), m.a, m.d, ox - ix, oy - iy, context.renderer)
         else {
             return false;
         };
