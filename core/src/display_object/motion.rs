@@ -125,6 +125,11 @@ pub fn set_hop_step(pixels: u32) {
     HOP_STEP.with(|h| h.set(pixels.min(1000) as i32 * Twips::TWIPS_PER_PIXEL));
 }
 
+/// The current movie frame's epoch (see `next_epoch`).
+pub fn epoch() -> u32 {
+    EPOCH.with(|e| e.get())
+}
+
 /// Starts a movie frame; returns its epoch.
 pub fn next_epoch() -> u32 {
     EPOCH.with(|e| {

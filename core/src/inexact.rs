@@ -18,6 +18,9 @@ pub const FREE_REMOVED_CLIPS: u32 = 1 << 0;
 /// Shapes are parsed and tessellated on worker threads (see `background_tessellation`).
 pub const BACKGROUND_TESSELLATION: u32 = 1 << 1;
 
+/// Bitmap-cached objects (name tags, glowing avatars) work out their bounds once a movie frame.
+pub const BOUNDS_PER_FRAME: u32 = 1 << 2;
+
 /// Every optional optimization (empty without the `inexact` feature).
 #[cfg(feature = "inexact")]
 pub const ALL: &[Optimization] = &[Optimization {
@@ -32,6 +35,12 @@ pub const ALL: &[Optimization] = &[Optimization {
     label: "Prepare shapes in the background",
     gives_up: "New shapes (a new frame of an outfit's animation, say) are prepared on other cores \
         and can appear a frame or two late instead of slowing the game.",
+}, Optimization {
+    bit: BOUNDS_PER_FRAME,
+    key: "bounds_per_frame",
+    label: "Measure glowing objects once a frame",
+    gives_up: "Objects drawn with a glow or other filter are measured once per game frame rather \
+        than every screen refresh, so a part gliding between frames can be clipped by a pixel.",
 }];
 #[cfg(not(feature = "inexact"))]
 pub const ALL: &[Optimization] = &[];

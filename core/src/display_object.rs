@@ -117,6 +117,10 @@ pub struct BitmapCache {
     /// Sub-pixel offset of the bitmap's top-left from the object's origin, in twips, and the
     /// scale/skew it was taken at; kept while only the contents change (see `stable_bounds`).
     phase: Option<((i32, i32), [f32; 4])>,
+
+    /// The bounds last worked out, the movie frame (`motion::epoch`) and the matrix they were
+    /// worked out for (see `inexact::BOUNDS_PER_FRAME`).
+    bounds_memo: Option<(u32, Matrix, Rectangle<Twips>)>,
 }
 
 impl BitmapCache {
@@ -1174,11 +1178,38 @@ pub fn render_base<'gc>(
     let cache_info = if context.use_bitmap_cache && this.is_bitmap_cached() {
         let mut cache_info: Option<DrawCacheInfo> = None;
         let base_transform = context.transform_stack.transform();
-        let bounds: Rectangle<Twips> = this.render_bounds_with_transform(
-            &base_transform.matrix,
-            false, // we want to do the filter growth for this object ourselves, to know the offsets
-            &context.stage.view_matrix(),
-        );
+        let m = base_transform.matrix;
+        // Once a movie frame, while unscaled and unrotated: between frames only positions glide.
+        let memo = crate::inexact::on(crate::inexact::BOUNDS_PER_FRAME)
+            .then(|| this.base().bitmap_cache_mut().as_ref().and_then(|c| c.bounds_memo))
+            .flatten()
+            .filter(|(epoch, at, _)| {
+                *epoch == motion::epoch() && (at.a, at.b, at.c, at.d) == (m.a, m.b, m.c, m.d)
+            });
+        let bounds: Rectangle<Twips> = match memo {
+            Some((_, at, bounds)) if bounds.is_valid() => {
+                let (dx, dy) = (m.tx - at.tx, m.ty - at.ty);
+                Rectangle {
+                    x_min: bounds.x_min + dx,
+                    x_max: bounds.x_max + dx,
+                    y_min: bounds.y_min + dy,
+                    y_max: bounds.y_max + dy,
+                }
+            }
+            _ => {
+                let bounds = this.render_bounds_with_transform(
+                    &m,
+                    false, // we want to do the filter growth for this object ourselves, to know the offsets
+                    &context.stage.view_matrix(),
+                );
+                if crate::inexact::on(crate::inexact::BOUNDS_PER_FRAME)
+                    && let Some(cache) = &mut *this.base().bitmap_cache_mut()
+                {
+                    cache.bounds_memo = Some((motion::epoch(), m, bounds));
+                }
+                bounds
+            }
+        };
         let name = this.name();
         let mut filters: Vec<Filter> = this.filters().to_owned();
         let swf_version = this.swf_version();
