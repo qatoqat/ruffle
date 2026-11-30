@@ -165,6 +165,10 @@ pub struct Motion {
     young: bool,
     /// Its latest move came a frame after the one before (it is moving, not just placed).
     moving_on: bool,
+    /// Something just thrown waits where it was for its first step (see `moved`).
+    held: bool,
+    /// Its glide covers two of its steps (the one after it was held).
+    doubled: bool,
     /// Whether it is eased (see `set_eased`), and the EASED_GENERATION that was found in (0:
     /// not looked at yet).
     eased: (u8, bool),
@@ -341,7 +345,14 @@ impl Motion {
         if max_step >= 0 {
             MOVED.with(|m| m.set(epoch));
         }
-        let from = if gliding {
+        // Something just thrown (a CPZero snowball's ball, whose arc only rises from its second
+        // step) waits where it was for its first step and then glides straight to the second,
+        // so the first, flat, step isn't drawn as a line of its own.
+        let hold = young && scripted && !moving_on && max_step >= 0 && YOUNG.with(|y| y.get()) != 0;
+        let after_hold = self.held && moving_on;
+        let from = if after_hold {
+            self.from
+        } else if gliding {
             let at = (since / frame) as f32;
             blend(self.from, old, at, self.max_step, self.scale)
         } else {
@@ -354,6 +365,8 @@ impl Motion {
             scripted,
             young,
             moving_on,
+            held: hold,
+            doubled: after_hold,
             ..self
         })
     }
@@ -412,15 +425,20 @@ impl Motion {
         if at >= 1.0 || self.max_step < 0 || parent_changed || !self.glides() {
             return (to, None);
         }
+        if self.held {
+            // Waiting for its second step (see `moved`).
+            return (self.from, None);
+        }
         let scale = scale();
         let updated = (self.scale != scale).then_some(Self { scale, ..self });
         // Only something new that keeps moving frame after frame (a thrown ball and its animated
         // arc, both from their second step), not an animation part placed once.
         if self.young && self.moving_on && YOUNG.with(|y| y.get()) == 2 {
             // On time: from where it is towards where its last step would take it next.
+            let steps = if self.doubled { 2 } else { 1 };
             let ahead = Matrix {
-                tx: to.tx + (to.tx - self.from.tx),
-                ty: to.ty + (to.ty - self.from.ty),
+                tx: to.tx + (to.tx - self.from.tx) / steps,
+                ty: to.ty + (to.ty - self.from.ty) / steps,
                 ..to
             };
             return (blend(to, ahead, at, self.max_step, scale), updated);
