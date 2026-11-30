@@ -132,10 +132,12 @@ impl<'gc> Graphic<'gc> {
             let mut cache = data.scaled_handle.borrow_mut();
             let cache = cache.get_or_insert_with(|| Box::new(TessellationCache::new()));
             tracing::debug!(
-                "Graphic id={} retessellated: new_scale={:.2}, cache_size={}",
+                "Graphic id={} retessellated: new_scale={:.2}, cache_size={} movie={} shared={}",
                 shared.id,
                 current_scale,
-                cache.len()
+                cache.len(),
+                shared.movie.url(),
+                Rc::strong_count(data)
             );
             cache.insert(current_scale, new_handle.clone());
         }

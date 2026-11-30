@@ -103,6 +103,11 @@ pub fn set_hide_new(frames: u32) {
     HIDE_NEW.with(|h| h.set(frames.min(24)));
 }
 
+/// Whether new objects are being hidden now (a smooth draw with `set_hide_new` on).
+pub fn hiding_new() -> bool {
+    HIDE_NEW.with(|h| h.get()) > 0 && DRAW.with(|d| d.get()).is_some()
+}
+
 /// Objects whose path contains one of `texts` are never hidden as new (see `set_hide_new`):
 /// things the game throws (a snowball, shown at the hand) must show from their first frame.
 pub fn set_hide_new_except(texts: Vec<String>) {
@@ -215,7 +220,7 @@ const YOUNG_STEP: f32 = 12.0 * Twips::TWIPS_PER_PIXEL as f32;
 impl Motion {
     /// Its state for tools (the `inspect` feature).
     #[cfg(feature = "inspect")]
-    pub fn describe(self) -> String {
+    pub fn describe(&self) -> String {
         let (epoch, drawing) = (EPOCH.with(|e| e.get()), DRAW.with(|d| d.get()).is_some());
         format!(
             "motion[epoch={epoch} drawing={drawing} loaded={} after_load={} drawn={} born={} max_step={} start_ago={:.3}]",
@@ -228,17 +233,17 @@ impl Motion {
         )
     }
 
-    pub fn note_children_changed(self) -> Self {
+    pub fn note_children_changed(&self) -> Self {
         Self {
             children_changed: EPOCH.with(|e| e.get()),
-            ..self
+            ..*self
         }
     }
 
-    pub fn note_loaded(self) -> Self {
+    pub fn note_loaded(&self) -> Self {
         Self {
             loaded: EPOCH.with(|e| e.get()),
-            ..self
+            ..*self
         }
     }
 
@@ -246,7 +251,7 @@ impl Motion {
     /// handler (run with the next frames) scales and places it; smooth motion draws often
     /// enough to show that (an oversized penguin blinked), so while smoothing, the clip
     /// isn't drawn until two frames have run since.
-    pub fn hidden_after_load(self) -> bool {
+    pub fn hidden_after_load(&self) -> bool {
         self.loaded != 0
             && DRAW.with(|d| d.get()).is_some()
             && EPOCH.with(|e| e.get()).wrapping_sub(self.loaded) < 2
@@ -259,7 +264,7 @@ impl Motion {
     /// `timeline`: placed by its parent's timeline, an animation frame of something already
     /// on screen unless the parent is new itself: not hidden (a walking penguin's parts are
     /// replaced every few frames and would blink).
-    pub fn hidden_as_new(self, parent_born: Option<u32>, timeline: bool) -> (bool, Option<Self>) {
+    pub fn hidden_as_new(&self, parent_born: Option<u32>, timeline: bool) -> (bool, Option<Self>) {
         let frames = HIDE_NEW.with(|h| h.get());
         let Some((epoch, _)) = DRAW.with(|d| d.get()) else {
             return (false, None);
@@ -278,7 +283,7 @@ impl Motion {
             let updated = Self {
                 drawn: true,
                 born,
-                ..self
+                ..*self
             };
             return (epoch.wrapping_sub(born) < frames, Some(updated));
         }
@@ -286,24 +291,24 @@ impl Motion {
     }
 
     /// Whether its latest move is one that glides (see `set_smooth_frames`).
-    fn glides(self) -> bool {
+    fn glides(&self) -> bool {
         self.scripted || SMOOTH_FRAMES.with(|s| s.get())
     }
 
     /// The epoch it was first drawn in, if it has been.
-    pub fn born(self) -> Option<u32> {
+    pub fn born(&self) -> Option<u32> {
         self.drawn.then_some(self.born)
     }
 
     /// Whether this object's children changed in the frame being drawn smoothly.
-    pub fn children_changed_now(self) -> bool {
+    pub fn children_changed_now(&self) -> bool {
         DRAW.with(|d| d.get())
             .is_some_and(|(epoch, _)| self.children_changed == epoch)
     }
 
     /// Notes a move away from `old`; returns the updated motion, if it changed. The new glide
     /// starts where the object is drawn now (part-way through its last glide, if any).
-    pub fn moved(self, old: Matrix, new: Matrix, scripted: bool) -> Option<Self> {
+    pub fn moved(&self, old: Matrix, new: Matrix, scripted: bool) -> Option<Self> {
         if !self.drawn {
             return None;
         }
@@ -380,7 +385,7 @@ impl Motion {
             moving_on,
             held: hold,
             doubled: after_hold,
-            ..self
+            ..*self
         })
     }
 
@@ -390,7 +395,7 @@ impl Motion {
     /// `parent_changed`: its parent's children changed this frame (see `children_changed`).
     /// `eased`: whether its name is one eased (see `set_eased`), asked once.
     pub fn draw(
-        self,
+        &self,
         to: Matrix,
         scale: impl FnOnce() -> f32,
         parent_changed: bool,
@@ -400,25 +405,28 @@ impl Motion {
             return (to, None);
         };
         let generation = EASED_GENERATION.with(|g| g.get());
-        let ease = if self.eased.0 == generation {
-            self.eased
-        } else {
-            (generation, eased())
-        };
-        let known = Self {
-            eased: ease,
-            ..self
-        };
-        if ease.1 {
-            return known.spring(to, epoch, at);
+        if self.eased.0 != generation {
+            // Its name is looked at again (once per change of what is eased).
+            let known = Self {
+                eased: (generation, eased()),
+                ..*self
+            };
+            let (matrix, updated) = if known.eased.1 {
+                known.spring(to, epoch, at)
+            } else {
+                known.glide(to, epoch, scale, parent_changed)
+            };
+            return (matrix, updated.or(Some(known)));
         }
-        let (matrix, updated) = known.glide(to, epoch, scale, parent_changed);
-        (matrix, updated.or((ease != self.eased).then_some(known)))
+        if self.eased.1 {
+            return self.spring(to, epoch, at);
+        }
+        self.glide(to, epoch, scale, parent_changed)
     }
 
     /// The matrix to draw for an object gliding (or not) toward `to` in frame `epoch`.
     fn glide(
-        self,
+        &self,
         to: Matrix,
         epoch: u32,
         scale: impl FnOnce() -> f32,
@@ -428,7 +436,7 @@ impl Motion {
             let drawn = Self {
                 drawn: true,
                 born: epoch,
-                ..self
+                ..*self
             };
             return (to, Some(drawn));
         }
@@ -443,7 +451,7 @@ impl Motion {
             return (self.from, None);
         }
         let scale = scale();
-        let updated = (self.scale != scale).then_some(Self { scale, ..self });
+        let updated = (self.scale != scale).then_some(Self { scale, ..*self });
         // Only something new that keeps moving frame after frame (a thrown ball and its animated
         // arc, both from their second step), not an animation part placed once.
         if self.young && self.moving_on && YOUNG.with(|y| y.get()) == 2 {
@@ -462,7 +470,7 @@ impl Motion {
 
 impl Motion {
     /// Drawn at `at` (glide clock) in frame `epoch`: the eased position following `to`.
-    fn spring(self, to: Matrix, epoch: u32, at: f64) -> (Matrix, Option<Self>) {
+    fn spring(&self, to: Matrix, epoch: u32, at: f64) -> (Matrix, Option<Self>) {
         let (tx, ty) = (to.tx.get() as f32, to.ty.get() as f32);
         let (seconds, curve) = EASED.with(|e| (e.borrow().1.max(0.01), e.borrow().2));
         let omega = 2.0 / seconds;
@@ -557,7 +565,7 @@ impl Motion {
         let updated = Self {
             drawn: true,
             spring: Some(s),
-            ..self
+            ..*self
         };
         (matrix, Some(updated))
     }

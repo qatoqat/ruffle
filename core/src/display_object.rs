@@ -301,7 +301,7 @@ pub struct DisplayObjectBase<'gc> {
     // (Split into several fields for easier access)
     matrix: Cell<Matrix>,
     #[collect(require_static)]
-    motion: Cell<motion::Motion>,
+    motion: RefCell<motion::Motion>,
     color_transform: Cell<ColorTransform>,
     perspective_projection: Cell<Option<PerspectiveProjection>>,
     tz: Cell<f64>,
@@ -481,10 +481,11 @@ impl<'gc> DisplayObjectBase<'gc> {
     fn put_matrix(&self, matrix: Matrix, scripted: bool) {
         let old = self.matrix.replace(matrix);
         changed_geometry();
-        if old != matrix
-            && let Some(motion) = self.motion.get().moved(old, matrix, scripted)
-        {
-            self.motion.set(motion);
+        if old != matrix {
+            let moved = self.motion.borrow().moved(old, matrix, scripted);
+            if let Some(motion) = moved {
+                *self.motion.borrow_mut() = motion;
+            }
         }
         self.invalidate_bounds();
     }
@@ -499,18 +500,20 @@ impl<'gc> DisplayObjectBase<'gc> {
     /// script additions and removals or reorders: a room changes its children nearly every
     /// frame (chat bubbles, snowballs, depth sorting), and its walkers must still glide.
     fn note_children_changed(&self) {
-        self.motion.set(self.motion.get().note_children_changed());
+        let motion = self.motion.borrow().note_children_changed();
+        *self.motion.borrow_mut() = motion;
     }
 
     /// Its smooth-motion state, for tools (the `inspect` feature).
     #[cfg(feature = "inspect")]
     pub fn motion_state(&self) -> String {
-        self.motion.get().describe()
+        self.motion.borrow().describe()
     }
 
     /// Loaded content just replaced its own (see `motion::Motion::hidden_after_load`).
     pub fn note_loaded(&self) {
-        self.motion.set(self.motion.get().note_loaded());
+        let motion = self.motion.borrow().note_loaded();
+        *self.motion.borrow_mut() = motion;
     }
 
     /// The matrix to draw this object at: its own, or with smooth motion, part of the way there.
@@ -522,10 +525,10 @@ impl<'gc> DisplayObjectBase<'gc> {
         };
         let (matrix, motion) =
             self.motion
-                .get()
+                .borrow()
                 .draw(self.matrix.get(), scale, parent_changed, eased);
         if let Some(motion) = motion {
-            self.motion.set(motion);
+            *self.motion.borrow_mut() = motion;
         }
         matrix
     }
@@ -1112,23 +1115,26 @@ pub fn render_base<'gc>(
         // Skip rendering masks (unless we are rendering one explicitly).
         return;
     }
-    if this.base().motion.get().hidden_after_load() {
+    if this.base().motion.borrow().hidden_after_load() {
         // A cached bitmap drawn now (a chat bubble's) would keep it hidden for good: have it
         // drawn again once this shows.
         this.invalidate_cached_bitmap();
         return;
     }
-    // Only AS2 content is hidden while new (a client's avatars and their clothing); AS3 movies
-    // (an interface rebuilding its rows as settings change) would blink.
-    if !context.is_offscreen && !this.movie().is_action_script_3() {
+    if !context.is_offscreen && motion::hiding_new() {
         let base = this.base();
-        let parent_born = this.parent().and_then(|p| p.base().motion.get().born());
+        let parent_born = this.parent().and_then(|p| p.base().motion.borrow().born());
         let timeline = this.instantiated_by_timeline();
-        let (hidden, motion) = base.motion.get().hidden_as_new(parent_born, timeline);
+        let (hidden, motion) = base.motion.borrow().hidden_as_new(parent_born, timeline);
         if let Some(motion) = motion {
-            base.motion.set(motion);
+            *base.motion.borrow_mut() = motion;
         }
-        if hidden && !motion::shown_when_new(&this.path().to_string()) {
+        // Only AS2 content is hidden while new (a client's avatars and their clothing); AS3
+        // movies (an interface rebuilding its rows as settings change) would blink.
+        if hidden
+            && !this.movie().is_action_script_3()
+            && !motion::shown_when_new(&this.path().to_string())
+        {
             return;
         }
     }
@@ -1144,7 +1150,7 @@ pub fn render_base<'gc>(
             };
             let parent_changed = this
                 .parent()
-                .is_some_and(|parent| parent.base().motion.get().children_changed_now());
+                .is_some_and(|parent| parent.base().motion.borrow().children_changed_now());
             transform.matrix = this.base().drawn_matrix(scale, parent_changed);
             #[cfg(feature = "inspect")]
             crate::inspect::trace_draw(this, &transform.matrix, &this.base().matrix());
