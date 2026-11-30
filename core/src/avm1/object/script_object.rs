@@ -723,6 +723,13 @@ impl<'gc> Object<'gc> {
     /// It is not guaranteed that all objects accept value definitions,
     /// especially if a property name conflicts with a built-in property, such
     /// as `__proto__`.
+    /// Makes room for `additional` more properties (an object filled with a known number).
+    pub fn reserve_properties(self, gc_context: &Mutation<'gc>, additional: usize) {
+        if self.as_super_object().is_none() {
+            self.0.borrow_mut(gc_context).properties.reserve(additional);
+        }
+    }
+
     pub fn define_value(
         self,
         gc_context: &Mutation<'gc>,

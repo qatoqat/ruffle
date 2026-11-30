@@ -600,7 +600,7 @@ fn deserialize_value_inner<'gc>(
                 } else {
                     obj.define_value(
                         activation.gc(),
-                        AvmString::new_utf8(activation.gc(), &entry.name),
+                        amf_key(activation, &entry.name),
                         child,
                         Attribute::empty(),
                     );
@@ -662,6 +662,7 @@ fn deserialize_value_inner<'gc>(
 
             // Register before deserializing children so self-references work.
             reference_cache.insert(value);
+            obj.reserve_properties(activation.gc(), data.elements.len());
 
             for entry in &data.elements {
                 let child = deserialize_value_inner(
@@ -670,7 +671,7 @@ fn deserialize_value_inner<'gc>(
                     reference_cache,
                     xml_is_referenceable,
                 );
-                let name = AvmString::new_utf8(activation.gc(), &entry.name);
+                let name = amf_key(activation, &entry.name);
                 obj.define_value(activation.gc(), name, child, Attribute::empty());
             }
 
@@ -790,7 +791,7 @@ pub(crate) fn deserialize_local_connection_value<'gc>(
                 let mut reference_cache =
                     local_connection_reference_cache(root, references_before_property);
                 let child = deserialize_lso_value(activation, entry.value(), &mut reference_cache);
-                let name = AvmString::new_utf8(activation.gc(), &entry.name);
+                let name = amf_key(activation, &entry.name);
                 obj.define_value(activation.gc(), name, child, Attribute::empty());
                 references_before_property = references_before_property
                     .saturating_add(count_amf0_references(entry.value()))
@@ -1013,4 +1014,11 @@ mod tests {
             Ok(())
         });
     }
+}
+
+/// A property name from AMF data, interned: decoded data repeats the same few keys in every
+/// object, and each would otherwise be a string of its own.
+fn amf_key<'gc>(activation: &mut Activation<'_, 'gc>, name: &str) -> AvmString<'gc> {
+    let name = AvmString::new_utf8(activation.gc(), name);
+    activation.strings().intern(name).into()
 }

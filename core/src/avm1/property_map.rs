@@ -163,6 +163,11 @@ impl<'gc, V> PropertyMap<'gc, V> {
         self.0.get_index(index).map(|(_, v)| v)
     }
 
+    /// Makes room for `additional` more properties at once.
+    pub fn reserve(&mut self, additional: usize) {
+        self.0.reserve_exact(additional);
+    }
+
     pub fn insert(&mut self, key: AvmString<'gc>, value: V, case_sensitive: bool) -> Option<V> {
         match self.entry(key, case_sensitive) {
             Entry::Occupied(entry) => Some(entry.insert(value)),
