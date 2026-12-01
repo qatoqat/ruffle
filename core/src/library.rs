@@ -476,8 +476,38 @@ impl<'gc> MovieLibraries<'gc> {
     }
 
     fn drop_dead(&mut self, fc: &Finalization<'gc>) {
-        self.0.retain(|movie, _| !movie.is_dead(fc));
+        self.0.retain(|movie, slot| {
+            if !movie.is_dead(fc) {
+                return true;
+            }
+            // Its sounds go from the audio backend too (see `take_dead_sounds`).
+            let library = match slot {
+                Slot::Fresh(library) => Some(&**library),
+                // SAFETY: nothing borrows a library while the arena settles (see `LibraryBox`).
+                Slot::Boxed(library) => Some(unsafe { &*library.0.get() }),
+            };
+            if let Some(library) = library {
+                DEAD_SOUNDS.with(|d| {
+                    d.borrow_mut().extend(library.characters.values().filter_map(|c| match c {
+                        Character::Sound(handle) => Some(*handle),
+                        _ => None,
+                    }))
+                });
+            }
+            false
+        });
     }
+}
+
+thread_local! {
+    /// Sounds of libraries dropped with their movies, for the player to unregister.
+    static DEAD_SOUNDS: std::cell::RefCell<Vec<crate::backend::audio::SoundHandle>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Takes the sounds of the libraries dropped since the last call.
+pub fn take_dead_sounds() -> Vec<crate::backend::audio::SoundHandle> {
+    DEAD_SOUNDS.with(|d| std::mem::take(&mut *d.borrow_mut()))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]

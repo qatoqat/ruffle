@@ -2567,6 +2567,9 @@ impl Player {
         }
 
         Self::collect(&mut self.gc_arena.borrow_mut());
+        for sound in crate::library::take_dead_sounds() {
+            self.audio.unregister_sound(sound);
+        }
 
         rval
     }

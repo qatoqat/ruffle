@@ -101,6 +101,9 @@ pub trait AudioBackend: Any {
     /// Registers an sound embedded in an SWF.
     fn register_sound(&mut self, swf_sound: &swf::Sound) -> Result<SoundHandle, RegisterError>;
 
+    /// Forgets a registered sound whose movie is gone (instances still playing keep their data).
+    fn unregister_sound(&mut self, _sound: SoundHandle) {}
+
     /// Registers MP3 audio from an external source.
     fn register_mp3(&mut self, data: &[u8]) -> Result<SoundHandle, DecodeError>;
 
