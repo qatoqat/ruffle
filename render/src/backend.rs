@@ -46,6 +46,10 @@ pub trait RenderBackend: Any {
         self.register_shape(shape, bitmap_source)
     }
 
+    /// Caps the multisampling samples per pixel (1: none) whatever the stage quality asks for;
+    /// for a frontend that smooths edges another way (supersampling). Default: ignored.
+    fn set_max_sample_count(&mut self, _max: u32) {}
+
     /// Uploads a shape tessellated elsewhere (see `crate::tessellator::ShapeTessellator`), for
     /// tessellating off the main thread; `None` where the backend can't (callers then
     /// register the shape as usual).

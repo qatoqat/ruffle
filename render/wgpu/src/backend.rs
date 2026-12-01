@@ -72,6 +72,9 @@ pub struct WgpuRenderBackend<T: RenderTarget> {
     pub(crate) descriptors: Arc<Descriptors>,
     target: T,
     surface: Surface,
+    /// The stage quality asked for, and the cap on its samples (see `set_max_sample_count`).
+    quality: StageQuality,
+    max_sample_count: u32,
     meshes: Vec<Mesh>,
     shape_tessellator: ShapeTessellator,
     /// Shared vertex and index buffers for shape meshes (see `mesh_arena`).
@@ -283,6 +286,8 @@ impl<T: RenderTarget> WgpuRenderBackend<T> {
             descriptors,
             target,
             surface,
+            quality: StageQuality::Low,
+            max_sample_count: u32::MAX,
             meshes: Vec::new(),
             shape_tessellator: ShapeTessellator::new(),
             mesh_vertices: crate::mesh_arena::Arena::new(
@@ -487,12 +492,13 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
         );
         self.target.resize(&self.descriptors.device, width, height);
 
-        self.surface = Surface::new(
+        self.surface = Surface::new_capped(
             &self.descriptors,
-            self.surface.quality(),
+            self.quality,
             width,
             height,
             self.target.format(),
+            self.max_sample_count,
         );
 
         self.viewport_scale_factor = dimensions.scale_factor;
@@ -549,14 +555,24 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
     }
 
     fn set_quality(&mut self, quality: StageQuality) {
+        self.quality = quality;
         self.damage.invalidate();
-        self.surface = Surface::new(
+        self.surface = Surface::new_capped(
             &self.descriptors,
             quality,
             self.surface.size().width,
             self.surface.size().height,
             self.target.format(),
+            self.max_sample_count,
         );
+    }
+
+    fn set_max_sample_count(&mut self, max: u32) {
+        if max != self.max_sample_count {
+            self.max_sample_count = max;
+            let quality = self.quality;
+            self.set_quality(quality);
+        }
     }
 
     fn viewport_dimensions(&self) -> ViewportDimensions {

@@ -36,6 +36,10 @@ pub const LAZY_SCRIPTS: u32 = 1 << 5;
 /// (`ruffle_render_wgpu::damage`; `ruffle_core` itself only defines the flag).
 pub const PARTIAL_REDRAW: u32 = 1 << 6;
 
+/// The frontend turns multisampling off while it supersamples (`ruffle_core` only defines the
+/// flag; see `RenderBackend::set_max_sample_count`).
+pub const NO_MSAA_SUPERSAMPLED: u32 = 1 << 7;
+
 /// Every optional optimization (empty without the `inexact` feature).
 #[cfg(feature = "inexact")]
 pub const ALL: &[Optimization] = &[Optimization {
@@ -84,7 +88,14 @@ pub const ALL: &[Optimization] = &[Optimization {
     gives_up: "Each frame redraws only the part of the screen that changed since the last one \
         (only while supersampling). Should look the same; a missed change would leave a stale \
         patch until the next full redraw, at most a few seconds later.",
-}];
+}, Optimization {
+        bit: NO_MSAA_SUPERSAMPLED,
+        key: "no_msaa_supersampled",
+        label: "No anti-aliasing while supersampled",
+        gives_up: "With supersampling on, edges are smoothed by supersampling alone instead of \
+            both: a little rougher on thin diagonal lines, much less work for the graphics card.",
+    },
+];
 #[cfg(not(feature = "inexact"))]
 pub const ALL: &[Optimization] = &[];
 

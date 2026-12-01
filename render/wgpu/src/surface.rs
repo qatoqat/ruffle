@@ -45,6 +45,18 @@ impl Surface {
         height: u32,
         frame_buffer_format: wgpu::TextureFormat,
     ) -> Self {
+        Self::new_capped(descriptors, quality, width, height, frame_buffer_format, u32::MAX)
+    }
+
+    /// Like `new`, with at most `max_samples` samples per pixel.
+    pub fn new_capped(
+        descriptors: &Descriptors,
+        quality: StageQuality,
+        width: u32,
+        height: u32,
+        frame_buffer_format: wgpu::TextureFormat,
+        max_samples: u32,
+    ) -> Self {
         let size = wgpu::Extent3d {
             width,
             height,
@@ -53,7 +65,7 @@ impl Surface {
 
         let sample_count = supported_sample_count(
             &descriptors.adapter,
-            quality.sample_count(),
+            quality.sample_count().min(max_samples.max(1)),
             frame_buffer_format,
         );
         let pipelines = descriptors.pipelines(sample_count, frame_buffer_format);
