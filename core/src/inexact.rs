@@ -32,6 +32,10 @@ pub const RELEASE_CODE: u32 = 1 << 4;
 /// Loaded AS3 code's scripts make their global objects, and classes are built, when first needed.
 pub const LAZY_SCRIPTS: u32 = 1 << 5;
 
+/// The frontend lets the renderer redraw only the part of the frame that changed
+/// (`ruffle_render_wgpu::damage`; `ruffle_core` itself only defines the flag).
+pub const PARTIAL_REDRAW: u32 = 1 << 6;
+
 /// Every optional optimization (empty without the `inexact` feature).
 #[cfg(feature = "inexact")]
 pub const ALL: &[Optimization] = &[Optimization {
@@ -73,6 +77,13 @@ pub const ALL: &[Optimization] = &[Optimization {
     label: "Prepare game code when used",
     gives_up: "The game's code is set up the first time each part is needed rather than all at \
         once on loading (much is never used); a broken part shows up only then.",
+}, Optimization {
+    bit: PARTIAL_REDRAW,
+    key: "partial_redraw",
+    label: "Redraw only what changed",
+    gives_up: "Each frame redraws only the part of the screen that changed since the last one \
+        (only while supersampling). Should look the same; a missed change would leave a stale \
+        patch until the next full redraw, at most a few seconds later.",
 }];
 #[cfg(not(feature = "inexact"))]
 pub const ALL: &[Optimization] = &[];

@@ -92,6 +92,7 @@ impl Surface {
             layer,
             texture_pool,
             Some(frame_view),
+            &[],
         );
         // The last pass resolved its samples straight into the frame: no copy needed.
         if resolved {
@@ -134,8 +135,39 @@ impl Surface {
             nearest_layer,
             texture_pool,
             None,
+            &[],
         )
         .0
+    }
+
+    /// Draws into a `RenderTargetMode::Persistent` target, only inside the rects of `damage` (x,
+    /// y, width, height; disjoint) if any: the rest keeps the last frame's pixels.
+    #[expect(clippy::too_many_arguments)]
+    pub fn draw_commands_persistent<'encoder, 'global: 'encoder>(
+        &self,
+        render_target_mode: RenderTargetMode,
+        descriptors: &'encoder Descriptors,
+        meshes: &'encoder Vec<Mesh>,
+        commands: CommandList,
+        staging_belt: &'encoder mut wgpu::util::StagingBelt,
+        chunk_buffers: &'encoder mut ChunkBuffers,
+        draw_encoder: &'encoder mut Scope<'global, wgpu::CommandEncoder>,
+        texture_pool: &'encoder mut TexturePool,
+        damage: &[[u32; 4]],
+    ) {
+        self.draw_commands_into(
+            render_target_mode,
+            descriptors,
+            meshes,
+            commands,
+            staging_belt,
+            chunk_buffers,
+            draw_encoder,
+            LayerRef::None,
+            texture_pool,
+            None,
+            damage,
+        );
     }
 
     /// `draw_commands`, resolving the last pass's samples into `frame` when it is a draw pass of
@@ -153,8 +185,14 @@ impl Surface {
         nearest_layer: LayerRef<'encoder>,
         texture_pool: &'encoder mut TexturePool,
         frame: Option<&wgpu::TextureView>,
+        damage: &[[u32; 4]],
     ) -> (CommandTarget, bool) {
         let mut resolved_into_frame = false;
+        let rects: Vec<Option<[u32; 4]>> = if damage.is_empty() {
+            vec![None]
+        } else {
+            damage.iter().copied().map(Some).collect()
+        };
         let target = CommandTarget::new(
             descriptors,
             texture_pool,
@@ -200,6 +238,8 @@ impl Surface {
                         draw_encoder,
                         chunk_buffers,
                     );
+                    // Each rect's replay starts from the same mask state.
+                    let mut states = vec![mask_state; rects.len()];
                     let mut render_pass = draw_encoder.scoped_render_pass(
                         format!(
                             "Chunked draw calls {}",
@@ -229,25 +269,34 @@ impl Surface {
                     );
                     render_pass.set_bind_group(0, target.globals().bind_group(), &[]);
                     render_pass.set_bind_group(1, &chunk_buffers.bind_group, &[]);
-                    let mut renderer = CommandRenderer::new(
-                        &self.pipelines,
-                        chunk_buffers,
-                        &mut mask_state,
-                        needs_stencil,
-                    );
-
-                    // A profiler scope per draw costs queries and channel messages for each
-                    // one; only worth it when they are timed or labelled.
-                    if cfg!(feature = "profile-with-tracy") || cfg!(feature = "render_debug_labels")
-                    {
-                        for command in &chunk {
-                            renderer.execute(&mut render_pass.scope(command.name()), command);
+                    // Partial redraw: the chunk again in each (disjoint) damaged rect.
+                    for (rect, state) in rects.iter().zip(states.iter_mut()) {
+                        if let Some([x, y, w, h]) = *rect {
+                            render_pass.set_scissor_rect(x, y, w, h);
                         }
-                    } else {
-                        for command in &chunk {
-                            renderer.execute(&mut render_pass, command);
+                        let mut renderer = CommandRenderer::new(
+                            &self.pipelines,
+                            chunk_buffers,
+                            state,
+                            needs_stencil,
+                        );
+
+                        // A profiler scope per draw costs queries and channel messages for each
+                        // one; only worth it when they are timed or labelled.
+                        if cfg!(feature = "profile-with-tracy")
+                            || cfg!(feature = "render_debug_labels")
+                        {
+                            for command in &chunk {
+                                renderer.execute(&mut render_pass.scope(command.name()), command);
+                            }
+                        } else {
+                            for command in &chunk {
+                                renderer.execute(&mut render_pass, command);
+                            }
                         }
                     }
+                    drop(render_pass);
+                    mask_state = *states.last().expect("a rect at least");
                 }
                 Chunk::Blend {
                     texture,
@@ -391,7 +440,12 @@ impl Surface {
                         wgpu::IndexFormat::Uint32,
                     );
 
-                    render_pass.draw_indexed(descriptors.quad.indices_quad.clone(), 0, 0..1);
+                    for rect in rects.iter() {
+                        if let Some([x, y, w, h]) = *rect {
+                            render_pass.set_scissor_rect(x, y, w, h);
+                        }
+                        render_pass.draw_indexed(descriptors.quad.indices_quad.clone(), 0, 0..1);
+                    }
                 }
             }
         }

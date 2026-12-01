@@ -232,8 +232,18 @@ impl CommandTarget {
             )
         };
 
-        let (frame_buffer, resolve_buffer) =
-            if let RenderTargetMode::ExistingWithColor(texture, _) = &render_target_mode {
+        let (frame_buffer, resolve_buffer) = if let RenderTargetMode::Persistent {
+            msaa, resolved, ..
+        } = &render_target_mode
+        {
+            match msaa {
+                Some(msaa) => (
+                    FrameBuffer::new_manual(msaa.clone(), msaa.size()),
+                    Some(ResolveBuffer::new_manual(resolved.clone())),
+                ),
+                None => (FrameBuffer::new_manual(resolved.clone(), resolved.size()), None),
+            }
+        } else if let RenderTargetMode::ExistingWithColor(texture, _) = &render_target_mode {
                 if sample_count > 1 {
                     (
                         make_pooled_frame_buffer(),

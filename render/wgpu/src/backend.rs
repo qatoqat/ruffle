@@ -88,6 +88,7 @@ pub struct WgpuRenderBackend<T: RenderTarget> {
     chunk_buffers: ChunkBuffers,
     active_frame: ActiveFrame,
     profiler: GpuProfiler,
+    damage: crate::damage::State,
 }
 
 impl WgpuRenderBackend<SwapChainTarget> {
@@ -297,6 +298,7 @@ impl<T: RenderTarget> WgpuRenderBackend<T> {
             chunk_buffers,
             active_frame,
             profiler,
+            damage: Default::default(),
         })
     }
 
@@ -338,6 +340,11 @@ impl<T: RenderTarget> WgpuRenderBackend<T> {
             ));
         }
 
+        let mut bounds: Option<[f32; 4]> = None;
+        for v in lyon_mesh.draws.iter().flat_map(|d| &d.vertices) {
+            let b = bounds.get_or_insert([v.x, v.y, v.x, v.y]);
+            *b = [b[0].min(v.x), b[1].min(v.y), b[2].max(v.x), b[3].max(v.y)];
+        }
         for draw in lyon_mesh.draws {
             let draw_id = draws.len();
             if let Some(draw) = PendingDraw::new(
@@ -386,6 +393,8 @@ impl<T: RenderTarget> WgpuRenderBackend<T> {
             draws,
             vertex_buffer,
             index_buffer,
+            stamp: crate::next_stamp(),
+            bounds,
         }
     }
 
@@ -488,6 +497,7 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
 
         self.viewport_scale_factor = dimensions.scale_factor;
         self.texture_pool = TexturePool::new();
+        self.damage.invalidate();
     }
 
     fn create_context3d(
@@ -539,6 +549,7 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
     }
 
     fn set_quality(&mut self, quality: StageQuality) {
+        self.damage.invalidate();
         self.surface = Surface::new(
             &self.descriptors,
             quality,
@@ -605,6 +616,7 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
 
         for entry in cache_entries {
             let texture = as_texture(&entry.handle);
+            texture.touch();
             let surface = Surface::new(
                 &self.descriptors,
                 self.surface.quality(),
@@ -686,31 +698,137 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
             self.active_frame.maybe_flush(&self.descriptors);
         }
 
-        self.surface.draw_commands_and_copy_to(
-            frame_output.view(),
-            RenderTargetMode::FreshWithColor(wgpu::Color {
-                r: f64::from(clear.r) / 255.0,
-                g: f64::from(clear.g) / 255.0,
-                b: f64::from(clear.b) / 255.0,
-                a: f64::from(clear.a) / 255.0,
-            }),
-            &self.descriptors,
-            &mut self.active_frame.staging_belt,
-            &mut self.chunk_buffers,
-            &mut self
-                .profiler
-                .scope("Frame commands", { self.active_frame.recorded = true; &mut self.active_frame.command_encoder }),
-            &self.meshes,
-            commands,
-            LayerRef::None,
-            &mut self.texture_pool,
-        );
+        let clear_color = wgpu::Color {
+            r: f64::from(clear.r) / 255.0,
+            g: f64::from(clear.g) / 255.0,
+            b: f64::from(clear.b) / 255.0,
+            a: f64::from(clear.a) / 255.0,
+        };
+        let mut verify = None;
+        if let Some((resolved, epoch)) = self.target.persistent_frame() {
+            // Partial redraw (see `damage`): draw only what changed over the last frame's pixels.
+            let state = (
+                epoch,
+                u32::from_le_bytes([clear.r, clear.g, clear.b, clear.a]),
+                self.surface.sample_count(),
+            );
+            let sample_count = self.surface.sample_count();
+            let msaa = (sample_count > 1).then(|| {
+                self.damage.msaa(
+                    &self.descriptors.device,
+                    resolved.size(),
+                    resolved.format(),
+                    sample_count,
+                )
+            });
+            let (damage, entries) =
+                self.damage
+                    .next(&commands, state, clear.a == 255, resolved.width(), resolved.height());
+            let scope = &mut self.profiler.scope("Frame commands", {
+                self.active_frame.recorded = true;
+                &mut self.active_frame.command_encoder
+            });
+            match damage {
+                crate::damage::Damage::None => {}
+                crate::damage::Damage::Full => self.surface.draw_commands_persistent(
+                    RenderTargetMode::Persistent {
+                        msaa,
+                        resolved,
+                        clear: Some(clear_color),
+                    },
+                    &self.descriptors,
+                    &self.meshes,
+                    commands,
+                    &mut self.active_frame.staging_belt,
+                    &mut self.chunk_buffers,
+                    scope,
+                    &mut self.texture_pool,
+                    &[],
+                ),
+                crate::damage::Damage::Rects(rects) => {
+                    let mut commands = crate::damage::cull(commands_for_cull(commands, &mut verify, &resolved, &rects, self.damage.verifying()), &entries, &rects);
+                    // The background, exactly as clearing gives it (the color is opaque).
+                    commands.commands.insert(
+                        0,
+                        ruffle_render::commands::Command::DrawRect {
+                            color: clear,
+                            matrix: ruffle_render::matrix::Matrix::scale(
+                                resolved.width() as f32,
+                                resolved.height() as f32,
+                            ),
+                        },
+                    );
+                    self.surface.draw_commands_persistent(
+                        RenderTargetMode::Persistent {
+                            msaa,
+                            resolved,
+                            clear: None,
+                        },
+                        &self.descriptors,
+                        &self.meshes,
+                        commands,
+                        &mut self.active_frame.staging_belt,
+                        &mut self.chunk_buffers,
+                        scope,
+                        &mut self.texture_pool,
+                        &rects,
+                    );
+                }
+            }
+        } else {
+            self.damage.invalidate();
+            self.surface.draw_commands_and_copy_to(
+                frame_output.view(),
+                RenderTargetMode::FreshWithColor(clear_color),
+                &self.descriptors,
+                &mut self.active_frame.staging_belt,
+                &mut self.chunk_buffers,
+                &mut self.profiler.scope("Frame commands", {
+                    self.active_frame.recorded = true;
+                    &mut self.active_frame.command_encoder
+                }),
+                &self.meshes,
+                commands,
+                LayerRef::None,
+                &mut self.texture_pool,
+            );
+        }
+        // Checking partial redraw: the same frame drawn whole, to compare.
+        let verify = verify.map(|(commands, resolved, rects)| {
+            let full = self.surface.draw_commands(
+                RenderTargetMode::FreshWithColor(clear_color),
+                &self.descriptors,
+                &self.meshes,
+                commands,
+                &mut self.active_frame.staging_belt,
+                &mut self.chunk_buffers,
+                &mut self.profiler.scope("Damage check", {
+                    self.active_frame.recorded = true;
+                    &mut self.active_frame.command_encoder
+                }),
+                LayerRef::None,
+                &mut self.texture_pool,
+            );
+            full.ensure_cleared(&mut self.active_frame.command_encoder);
+            let buffers = [full.color_texture(), &resolved].map(|texture| {
+                crate::damage::read_back(
+                    &self.descriptors.device,
+                    &mut self.active_frame.command_encoder,
+                    texture,
+                )
+            });
+            (buffers, rects)
+        });
         self.profiler
             .resolve_queries({ self.active_frame.recorded = true; &mut self.active_frame.command_encoder });
         self.active_frame.staging_belt.finish();
 
-        self.active_frame
+        let index = self.active_frame
             .submit_for_target(&self.descriptors, &self.target, frame_output);
+        if let Some((buffers, rects)) = verify {
+            self.damage
+                .check(&self.descriptors.device, buffers, index, &rects);
+        }
         self.offscreen_texture_pool = TexturePool::new();
         self.profiler
             .end_frame()
@@ -773,6 +891,7 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
             clamped_linear: Default::default(),
             clamped_nearest: Default::default(),
             copy_count: Cell::new(0),
+            stamp: Cell::new(crate::next_stamp()),
         }));
 
         Ok(handle)
@@ -792,6 +911,7 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
         }
 
         let texture = as_texture(handle);
+        texture.touch();
 
         let mut bitmap = bitmap.to_rgba();
         if self.clamp_bitmap(&mut bitmap) {
@@ -844,6 +964,7 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
         }
 
         let texture = as_texture(handle);
+        texture.touch();
 
         let mut bitmap = bitmap.to_rgba();
         if self.clamp_bitmap(&mut bitmap) {
@@ -891,6 +1012,7 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
         bounds: PixelRegion,
     ) -> Option<Box<dyn SyncHandle>> {
         let texture = as_texture(&handle);
+        texture.touch();
 
         let extent = wgpu::Extent3d {
             width: texture.texture.width(),
@@ -963,6 +1085,7 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
     ) -> Option<Box<dyn SyncHandle>> {
         let source_texture = as_texture(&source);
         let dest_texture = as_texture(&destination);
+        dest_texture.touch();
 
         let copy_area = PixelRegion::for_whole_size(
             dest_texture.texture.width(),
@@ -1102,11 +1225,13 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
                     clamped_linear: Default::default(),
                     clamped_nearest: Default::default(),
                     copy_count: Cell::new(0),
+            stamp: Cell::new(crate::next_stamp()),
                 }))
             }
         };
 
         let target_texture = as_texture(&target_handle);
+        target_texture.touch();
 
         let extent = wgpu::Extent3d {
             width: target_texture.texture.width(),
@@ -1254,6 +1379,7 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
             clamped_linear: Default::default(),
             clamped_nearest: Default::default(),
             copy_count: Cell::new(0),
+            stamp: Cell::new(crate::next_stamp()),
         })))
     }
 
@@ -1332,6 +1458,21 @@ async fn request_device(
         .await
 }
 
+/// `commands`, keeping a copy in `verify` (with the frame and damage) when checking partial
+/// redraw.
+fn commands_for_cull(
+    commands: CommandList,
+    verify: &mut Option<(CommandList, wgpu::Texture, Vec<[u32; 4]>)>,
+    resolved: &wgpu::Texture,
+    rects: &[[u32; 4]],
+    verifying: bool,
+) -> CommandList {
+    if verifying {
+        *verify = Some((commands.clone(), resolved.clone(), rects.to_vec()));
+    }
+    commands
+}
+
 /// Determines how we choose our frame buffer
 #[derive(Clone)]
 pub enum RenderTargetMode {
@@ -1347,6 +1488,14 @@ pub enum RenderTargetMode {
     FreshWithTexture(wgpu::Texture),
     // Use the provided texture as our frame buffer, and clear it with the given color.
     ExistingWithColor(wgpu::Texture, wgpu::Color),
+    // Draw over textures kept from the last frame (see `damage`): the multisampled one if
+    // multisampling, and the one it resolves into (else drawn into directly). Cleared with the
+    // color, if given; otherwise their contents are drawn over.
+    Persistent {
+        msaa: Option<wgpu::Texture>,
+        resolved: wgpu::Texture,
+        clear: Option<wgpu::Color>,
+    },
 }
 
 impl RenderTargetMode {
@@ -1355,6 +1504,7 @@ impl RenderTargetMode {
             RenderTargetMode::FreshWithColor(color) => Some(*color),
             RenderTargetMode::FreshWithTexture(_) => None,
             RenderTargetMode::ExistingWithColor(_, color) => Some(*color),
+            RenderTargetMode::Persistent { clear, .. } => *clear,
         }
     }
 }

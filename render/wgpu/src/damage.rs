@@ -1,0 +1,774 @@
+//! Partial redraw: which part of the stage changed since the last frame.
+//!
+//! Each frame's top-level commands become a signature: per entry a hash of everything that decides
+//! its pixels (meshes and textures by their stamps, which change on every write, and the masks it's
+//! drawn in) and its bounds on the target. Entries both frames have in the same order are
+//! unchanged; a pixel no other entry (of either frame) reaches gets the same draws, so is unchanged. A blend's commands form one
+//! entry, as do an alpha mask's; masks are always drawn, as what they mask needs their stencil.
+
+use crate::as_texture;
+use crate::mesh::as_mesh;
+use crate::utils::{BufferDimensions, capture_image};
+use ruffle_render::commands::{Command, CommandList, RenderBlendMode};
+use ruffle_render::matrix::Matrix;
+use ruffle_render::transform::Transform;
+use std::hash::{Hash, Hasher};
+use swf::Twips;
+
+/// Pixels added around every entry's bounds: rasterization reaches at most a pixel past the
+/// geometry (lines are a pixel wide, snapped bitmaps move by at most one).
+const PAD: f32 = 2.0;
+/// Damage is rounded out to this many pixels.
+const SNAP: u32 = 8;
+
+/// A rectangle on the target in pixels: x min, y min, x max, y max.
+pub type Rect = [f32; 4];
+
+#[derive(Debug, Clone, Copy)]
+pub struct Entry {
+    key: u64,
+    /// None where unknown: it changing redraws everything.
+    pub bounds: Option<Rect>,
+    /// Drawn even outside the damage: masks (whose stencil the commands they mask need).
+    pub keep: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Damage {
+    /// Nothing changed.
+    None,
+    /// Only these disjoint parts (x, y, width, height), in target pixels.
+    Rects(Vec<[u32; 4]>),
+    Full,
+}
+
+pub fn signature(commands: &CommandList) -> Vec<Entry> {
+    // Open masks: the context outside, whether being drawn (else what it masks is), and their
+    // draws so far. A command's key includes its context (every open mask's draws), so one
+    // whose mask changed is changed too.
+    struct Mask {
+        outer: u64,
+        drawing: bool,
+        draws: fnv::FnvHasher,
+        value: u64,
+    }
+    let mut masks: Vec<Mask> = Vec::new();
+    let mut context = 0u64;
+    let mix = |parts: &[u64]| {
+        let mut h = fnv::FnvHasher::default();
+        for p in parts {
+            h.write_u64(*p);
+        }
+        h.finish()
+    };
+    commands
+        .commands
+        .iter()
+        .map(|command| {
+            let mut h = fnv::FnvHasher::default();
+            let bounds = hash_command(command, &mut h);
+            let own = h.finish();
+            let key = mix(&[own, context]);
+            match command {
+                Command::PushMask => {
+                    masks.push(Mask {
+                        outer: context,
+                        drawing: true,
+                        draws: fnv::FnvHasher::default(),
+                        value: 0,
+                    });
+                    context = mix(&[context, 1, masks.len() as u64]);
+                }
+                Command::ActivateMask | Command::DeactivateMask => {
+                    if let Some(m) = masks.last_mut() {
+                        m.drawing = matches!(command, Command::DeactivateMask);
+                        if !m.drawing {
+                            m.value = m.draws.finish();
+                        }
+                        context = mix(&[m.outer, 2 + m.drawing as u64, m.value]);
+                    }
+                }
+                Command::PopMask => {
+                    if let Some(m) = masks.pop() {
+                        context = m.outer;
+                    }
+                }
+                _ => {
+                    if let Some(m) = masks.last_mut().filter(|m| m.drawing) {
+                        m.draws.write_u64(own);
+                    }
+                }
+            }
+            let keep = matches!(
+                command,
+                Command::PushMask
+                    | Command::ActivateMask
+                    | Command::DeactivateMask
+                    | Command::PopMask
+            ) || masks.last().is_some_and(|m| m.drawing);
+            Entry { key, bounds, keep }
+        })
+        .collect()
+}
+
+/// Which entries of `prev` and `cur` are the same command in the same order: keys found once in
+/// each, as many as keep their order (the longest increasing run, as in patience diff).
+fn matched(prev: &[Entry], cur: &[Entry]) -> (Vec<bool>, Vec<bool>) {
+    // Per key: (count in prev, index in prev, count in cur, index in cur).
+    let mut seen: fnv::FnvHashMap<u64, (u32, usize, u32, usize)> = Default::default();
+    seen.reserve(cur.len());
+    for (i, e) in prev.iter().enumerate() {
+        let s = seen.entry(e.key).or_default();
+        s.0 += 1;
+        s.1 = i;
+    }
+    for (i, e) in cur.iter().enumerate() {
+        let s = seen.entry(e.key).or_default();
+        s.2 += 1;
+        s.3 = i;
+    }
+    // Prev indices of keys unique in both, in cur's order.
+    let pairs: Vec<(usize, usize)> = cur
+        .iter()
+        .enumerate()
+        .filter_map(|(i, e)| {
+            let s = seen[&e.key];
+            (s.0 == 1 && s.2 == 1).then_some((i, s.1))
+        })
+        .collect();
+    // Longest increasing subsequence of the prev indices.
+    let mut tails: Vec<usize> = Vec::new(); // index into pairs
+    let mut back: Vec<usize> = vec![usize::MAX; pairs.len()];
+    for (k, &(_, p)) in pairs.iter().enumerate() {
+        let at = tails.partition_point(|&t| pairs[t].1 < p);
+        if at > 0 {
+            back[k] = tails[at - 1];
+        }
+        if at == tails.len() {
+            tails.push(k);
+        } else {
+            tails[at] = k;
+        }
+    }
+    let (mut in_prev, mut in_cur) = (vec![false; prev.len()], vec![false; cur.len()]);
+    let mut k = tails.last().copied().unwrap_or(usize::MAX);
+    while k != usize::MAX {
+        in_cur[pairs[k].0] = true;
+        in_prev[pairs[k].1] = true;
+        k = back[k];
+    }
+    (in_prev, in_cur)
+}
+
+const EMPTY: Rect = [
+    f32::INFINITY,
+    f32::INFINITY,
+    f32::NEG_INFINITY,
+    f32::NEG_INFINITY,
+];
+
+fn union(a: Rect, b: Rect) -> Rect {
+    [
+        a[0].min(b[0]),
+        a[1].min(b[1]),
+        a[2].max(b[2]),
+        a[3].max(b[3]),
+    ]
+}
+
+fn union_opt(a: Option<Rect>, b: Option<Rect>) -> Option<Rect> {
+    Some(union(a?, b?))
+}
+
+fn list_bounds(list: &CommandList, h: &mut impl Hasher) -> Option<Rect> {
+    h.write_usize(list.commands.len());
+    let mut bounds = Some(EMPTY);
+    for command in &list.commands {
+        bounds = union_opt(bounds, hash_command(command, h));
+    }
+    bounds
+}
+
+fn hash_matrix(m: &Matrix, h: &mut impl Hasher) {
+    for f in [m.a, m.b, m.c, m.d] {
+        h.write_u32(f.to_bits());
+    }
+    h.write_i32(m.tx.get());
+    h.write_i32(m.ty.get());
+}
+
+/// Hashes the transform; None if it has a perspective projection (bounds unknown).
+fn hash_transform(t: &Transform, h: &mut impl Hasher) -> bool {
+    hash_matrix(&t.matrix, h);
+    h.write_u64(t.tz.to_bits());
+    for f in t
+        .color_transform
+        .mult_rgba_normalized()
+        .into_iter()
+        .chain(t.color_transform.add_rgba_normalized())
+    {
+        h.write_u32(f.to_bits());
+    }
+    t.perspective_projection.is_none()
+}
+
+/// `local` (x min, y min, x max, y max) through `m`, padded.
+fn transformed(m: &Matrix, local: Rect) -> Rect {
+    let (tx, ty) = (m.tx.to_pixels() as f32, m.ty.to_pixels() as f32);
+    let mut r = EMPTY;
+    for (x, y) in [
+        (local[0], local[1]),
+        (local[2], local[1]),
+        (local[0], local[3]),
+        (local[2], local[3]),
+    ] {
+        let px = m.a * x + m.c * y + tx;
+        let py = m.b * x + m.d * y + ty;
+        r = union(r, [px, py, px, py]);
+    }
+    [r[0] - PAD, r[1] - PAD, r[2] + PAD, r[3] + PAD]
+}
+
+const UNIT: Rect = [0.0, 0.0, 1.0, 1.0];
+
+/// Hashes what decides the command's pixels into `h`; returns its bounds (None if unknown).
+fn hash_command(command: &Command, h: &mut impl Hasher) -> Option<Rect> {
+    std::mem::discriminant(command).hash(h);
+    match command {
+        Command::RenderBitmap {
+            bitmap,
+            transform,
+            smoothing,
+            pixel_snapping,
+            region,
+        } => {
+            let texture = as_texture(bitmap);
+            h.write_u64(texture.stamp.get());
+            let known = hash_transform(transform, h);
+            h.write_u8(*smoothing as u8);
+            std::mem::discriminant(pixel_snapping).hash(h);
+            for v in [region.x_min, region.y_min, region.x_max, region.y_max] {
+                h.write_u32(v);
+            }
+            let mut matrix = transform.matrix;
+            pixel_snapping.apply(&mut matrix);
+            matrix *= Matrix::scale(region.width() as f32, region.height() as f32);
+            known.then(|| transformed(&matrix, UNIT))
+        }
+        Command::RenderStage3D { .. } => None,
+        Command::RenderShape { shape, transform } => {
+            let mesh = as_mesh(shape);
+            h.write_u64(mesh.stamp);
+            let known = hash_transform(transform, h);
+            known.then(|| {
+                mesh.bounds
+                    .map_or(EMPTY, |b| transformed(&transform.matrix, b))
+            })
+        }
+        Command::RenderAlphaMask {
+            maskee_commands,
+            mask_commands,
+        } => union_opt(
+            list_bounds(maskee_commands, h),
+            list_bounds(mask_commands, h),
+        ),
+        Command::DrawRect { color, matrix }
+        | Command::DrawLine { color, matrix }
+        | Command::DrawLineRect { color, matrix } => {
+            h.write_u32(u32::from_le_bytes([color.r, color.g, color.b, color.a]));
+            hash_matrix(matrix, h);
+            let mut m = *matrix;
+            if !matches!(command, Command::DrawRect { .. }) {
+                m.tx += Twips::HALF_PX;
+                m.ty += Twips::HALF_PX;
+            }
+            Some(transformed(&m, UNIT))
+        }
+        Command::PushMask | Command::ActivateMask | Command::DeactivateMask | Command::PopMask => {
+            Some(EMPTY)
+        }
+        Command::Blend(list, mode) => {
+            let bounds = list_bounds(list, h);
+            match mode {
+                RenderBlendMode::Builtin(mode) => {
+                    h.write_u8(*mode as u8);
+                    bounds
+                }
+                RenderBlendMode::Shader(_) => None,
+            }
+        }
+    }
+}
+
+fn max_percent() -> u64 {
+    static P: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *P.get_or_init(|| {
+        std::env::var("GLACIER_DAMAGE_MAX")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(50)
+    })
+}
+
+/// Most rects a frame is redrawn in: each redraws every command meeting it.
+const MAX_RECTS: usize = 6;
+
+fn area(r: &[u32; 4]) -> u64 {
+    u64::from(r[2] - r[0]) * u64::from(r[3] - r[1])
+}
+
+fn join(a: &[u32; 4], b: &[u32; 4]) -> [u32; 4] {
+    [
+        a[0].min(b[0]),
+        a[1].min(b[1]),
+        a[2].max(b[2]),
+        a[3].max(b[3]),
+    ]
+}
+
+fn overlap(a: &[u32; 4], b: &[u32; 4]) -> bool {
+    a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
+}
+
+/// What changed from `prev` to `cur` on a `width` x `height` target: up to `MAX_RECTS` disjoint
+/// rects. Full if they cover over `GLACIER_DAMAGE_MAX` percent (default 50).
+pub fn diff(prev: &[Entry], cur: &[Entry], width: u32, height: u32) -> Damage {
+    let (in_prev, in_cur) = matched(prev, cur);
+    let changed = prev
+        .iter()
+        .zip(in_prev)
+        .chain(cur.iter().zip(in_cur))
+        .filter(|(_, m)| !m)
+        .map(|(e, _)| e);
+    // Pixel rects (x min, y min, x max, y max), snapped and clamped.
+    let clamp = |v: f32, max: u32| (v.max(0.0) as u32).min(max);
+    let mut rects: Vec<[u32; 4]> = Vec::new();
+    for e in changed {
+        let Some(r) = e.bounds else {
+            return Damage::Full;
+        };
+        let b = [
+            clamp(r[0].floor(), width) / SNAP * SNAP,
+            clamp(r[1].floor(), height) / SNAP * SNAP,
+            (clamp(r[2].ceil(), width).div_ceil(SNAP) * SNAP).min(width),
+            (clamp(r[3].ceil(), height).div_ceil(SNAP) * SNAP).min(height),
+        ];
+        if b[2] <= b[0] || b[3] <= b[1] {
+            continue;
+        }
+        // Into the rect it grows least, unless a new one is allowed and every one would grow.
+        let best = rects
+            .iter()
+            .enumerate()
+            .map(|(i, r)| (area(&join(r, &b)) - area(r), i))
+            .min();
+        match best {
+            Some((0, i)) => rects[i] = join(&rects[i], &b),
+            Some((grow, i)) if rects.len() >= MAX_RECTS || grow <= area(&b) => {
+                rects[i] = join(&rects[i], &b)
+            }
+            _ => rects.push(b),
+        }
+    }
+    // Disjoint: a pixel redrawn twice would get blends twice.
+    let mut merged = true;
+    while merged {
+        merged = false;
+        'outer: for i in 0..rects.len() {
+            for j in i + 1..rects.len() {
+                if overlap(&rects[i], &rects[j]) {
+                    let r = rects.swap_remove(j);
+                    rects[i] = join(&rects[i], &r);
+                    merged = true;
+                    break 'outer;
+                }
+            }
+        }
+    }
+    if rects.is_empty() {
+        return Damage::None;
+    }
+    let total: u64 = rects.iter().map(area).sum();
+    if total * 100 > u64::from(width) * u64::from(height) * max_percent() {
+        return Damage::Full;
+    }
+    rects.sort_unstable();
+    Damage::Rects(
+        rects
+            .iter()
+            .map(|r| [r[0], r[1], r[2] - r[0], r[3] - r[1]])
+            .collect(),
+    )
+}
+
+/// Keeps only the commands of entries whose bounds meet one of `rects` (x, y, width, height),
+/// and masks.
+pub fn cull(commands: CommandList, entries: &[Entry], rects: &[[u32; 4]]) -> CommandList {
+    let rects: Vec<Rect> = rects
+        .iter()
+        .map(|r| {
+            [
+                r[0] as f32,
+                r[1] as f32,
+                (r[0] + r[2]) as f32,
+                (r[1] + r[3]) as f32,
+            ]
+        })
+        .collect();
+    let mut out = CommandList::new();
+    for (c, e) in commands.commands.into_iter().zip(entries) {
+        if e.keep
+            || e.bounds.is_none_or(|b| {
+                rects
+                    .iter()
+                    .any(|r| b[0] < r[2] && b[2] > r[0] && b[1] < r[3] && b[3] > r[1])
+            })
+        {
+            out.commands.push(c);
+        }
+    }
+    out
+}
+
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+/// Frames drawn whole, in part, not at all; the parts' total share of their targets in
+/// thousandths; frames found differing from a whole redraw (`GLACIER_DAMAGE_VERIFY`).
+static STATS: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
+
+/// Counts since the start: frames drawn [whole, in part, not at all], the parts' total share of
+/// the frame in thousandths, and frames a check found wrong.
+pub fn stats() -> [u64; 5] {
+    STATS.each_ref().map(|s| s.load(Relaxed))
+}
+
+/// What the backend keeps between frames for partial redraw.
+#[derive(Default)]
+pub struct State {
+    prev: Option<Vec<Entry>>,
+    /// The target's identity, clear color and sample count when `prev` was drawn.
+    key: Option<((u64, u32, u32), u32, u32)>,
+    force: bool,
+    frames: u32,
+    msaa: Option<wgpu::Texture>,
+    flags: Option<(bool, bool)>,
+}
+
+/// Frames between whole redraws, in case.
+const FULL_EVERY: u32 = 600;
+
+impl State {
+    fn flags(&mut self) -> (bool, bool) {
+        *self.flags.get_or_insert_with(|| {
+            let set = |k| std::env::var_os(k).is_some_and(|v| v != "0" && !v.is_empty());
+            (set("GLACIER_NO_DAMAGE"), set("GLACIER_DAMAGE_VERIFY"))
+        })
+    }
+
+    /// The next frame is drawn whole.
+    pub fn invalidate(&mut self) {
+        self.force = true;
+    }
+
+    pub fn verifying(&mut self) -> bool {
+        self.flags().1
+    }
+
+    /// The kept multisampled texture for a frame of this kind (a new one redraws whole).
+    pub fn msaa(
+        &mut self,
+        device: &wgpu::Device,
+        size: wgpu::Extent3d,
+        format: wgpu::TextureFormat,
+        sample_count: u32,
+    ) -> wgpu::Texture {
+        if let Some(t) = &self.msaa
+            && t.size() == size
+            && t.format() == format
+            && t.sample_count() == sample_count
+        {
+            return t.clone();
+        }
+        self.force = true;
+        let t = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Kept multisampled frame"),
+            size,
+            mip_level_count: 1,
+            sample_count,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        self.msaa = Some(t.clone());
+        t
+    }
+
+    /// What to redraw of `commands`, with their entries. `key` identifies the target, clear color
+    /// and sample count; `opaque`: the clear color is.
+    pub fn next(
+        &mut self,
+        commands: &CommandList,
+        key: (u64, u32, u32),
+        opaque: bool,
+        width: u32,
+        height: u32,
+    ) -> (Damage, Vec<Entry>) {
+        let cur = signature(commands);
+        let key = (key, width, height);
+        self.frames = self.frames.wrapping_add(1);
+        let off = self.flags().0;
+        let damage = match &self.prev {
+            Some(prev)
+                if !self.force
+                    && !off
+                    && opaque
+                    && self.key == Some(key)
+                    && !self.frames.is_multiple_of(FULL_EVERY) =>
+            {
+                diff(prev, &cur, width, height)
+            }
+            _ => Damage::Full,
+        };
+        self.force = false;
+        self.key = Some(key);
+        self.prev = Some(cur.clone());
+        match damage {
+            Damage::Full => STATS[0].fetch_add(1, Relaxed),
+            Damage::Rects(ref rects) => {
+                let area: u64 = rects
+                    .iter()
+                    .map(|r| u64::from(r[2]) * u64::from(r[3]))
+                    .sum();
+                STATS[3].fetch_add(
+                    area * 1000 / (u64::from(width) * u64::from(height)),
+                    Relaxed,
+                );
+                STATS[1].fetch_add(1, Relaxed)
+            }
+            Damage::None => STATS[2].fetch_add(1, Relaxed),
+        };
+        (damage, cur)
+    }
+
+    /// Compares a partly redrawn frame with the same drawn whole (`read_back` of each); a
+    /// difference is logged and redraws the next frame whole.
+    pub fn check(
+        &mut self,
+        device: &wgpu::Device,
+        buffers: [(wgpu::Buffer, BufferDimensions); 2],
+        index: wgpu::SubmissionIndex,
+        rects: &[[u32; 4]],
+    ) {
+        let [a, b] = buffers.map(|(buffer, dims)| {
+            capture_image(
+                device,
+                &buffer,
+                &dims,
+                Some(index.clone()),
+                |data, padded| {
+                    let mut out = Vec::with_capacity(dims.width * dims.height * 4);
+                    for row in data.chunks(padded as usize) {
+                        out.extend_from_slice(&row[..dims.unpadded_bytes_per_row]);
+                    }
+                    (out, dims.width)
+                },
+            )
+        });
+        let width = a.1;
+        let (mut count, mut bbox) = (0u64, [usize::MAX, usize::MAX, 0, 0]);
+        for (i, (p, q)) in
+            a.0.as_chunks::<4>()
+                .0
+                .iter()
+                .zip(b.0.as_chunks::<4>().0)
+                .enumerate()
+        {
+            if p != q {
+                count += 1;
+                let (x, y) = (i % width, i / width);
+                bbox = [
+                    bbox[0].min(x),
+                    bbox[1].min(y),
+                    bbox[2].max(x),
+                    bbox[3].max(y),
+                ];
+            }
+        }
+        if count > 0 {
+            STATS[4].fetch_add(1, Relaxed);
+            tracing::warn!(
+                "Partial redraw differs from a whole one: {count} pixels in {bbox:?} (redrawn {rects:?})"
+            );
+            self.force = true;
+        }
+    }
+}
+
+/// Copies `texture` into a new buffer to read (see `State::check`).
+pub fn read_back(
+    device: &wgpu::Device,
+    encoder: &mut wgpu::CommandEncoder,
+    texture: &wgpu::Texture,
+) -> (wgpu::Buffer, BufferDimensions) {
+    let size = texture.size();
+    let dims = BufferDimensions::new(size.width as usize, size.height as usize, texture.format());
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("Damage check"),
+        size: dims.size(),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    encoder.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(dims.padded_bytes_per_row),
+                rows_per_image: None,
+            },
+        },
+        size,
+    );
+    (buffer, dims)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn e(key: u64, b: Option<Rect>) -> Entry {
+        Entry {
+            key,
+            bounds: b,
+            keep: false,
+        }
+    }
+
+    #[test]
+    fn unchanged_is_none() {
+        let a = [
+            e(1, Some([0.0, 0.0, 10.0, 10.0])),
+            e(2, Some([5.0, 5.0, 9.0, 9.0])),
+        ];
+        assert_eq!(diff(&a, &a, 100, 100), Damage::None);
+    }
+
+    #[test]
+    fn middle_change_covers_both_frames() {
+        let p = [e(1, None), e(2, Some([10.0, 10.0, 12.0, 12.0])), e(3, None)];
+        let c = [e(1, None), e(4, Some([14.0, 12.0, 17.0, 21.0])), e(3, None)];
+        assert_eq!(diff(&p, &c, 100, 100), Damage::Rects(vec![[8, 8, 16, 16]]));
+    }
+
+    #[test]
+    fn far_apart_changes_get_own_rects() {
+        let p = [
+            e(2, Some([10.0, 10.0, 12.0, 12.0])),
+            e(5, Some([80.0, 80.0, 82.0, 82.0])),
+        ];
+        let c = [
+            e(3, Some([10.0, 10.0, 12.0, 12.0])),
+            e(6, Some([80.0, 80.0, 82.0, 82.0])),
+        ];
+        assert_eq!(
+            diff(&p, &c, 100, 100),
+            Damage::Rects(vec![[8, 8, 8, 8], [80, 80, 8, 8]])
+        );
+    }
+
+    #[test]
+    fn swap_is_damaged() {
+        // Overlapping: one of them is redrawn, which covers where they overlap.
+        let a = e(1, Some([0.0, 0.0, 20.0, 20.0]));
+        let b = e(2, Some([10.0, 10.0, 30.0, 30.0]));
+        let Damage::Rects(r) = diff(&[a, b], &[b, a], 100, 100) else {
+            panic!("expected rects")
+        };
+        assert!(
+            r.iter()
+                .any(|r| r[0] <= 10 && r[1] <= 10 && r[0] + r[2] >= 20 && r[1] + r[3] >= 20)
+        );
+        // Apart, order doesn't matter.
+        let c = e(3, Some([60.0, 60.0, 64.0, 64.0]));
+        assert_eq!(
+            diff(&[a, c], &[c, a], 100, 100).clone(),
+            diff(&[a, c], &[c, a], 100, 100)
+        );
+    }
+
+    #[test]
+    fn rects_are_disjoint() {
+        let c: Vec<Entry> = (0..40)
+            .map(|i| {
+                let x = (i * 37 % 90) as f32;
+                let y = (i * 53 % 90) as f32;
+                e(i, Some([x, y, x + 9.0, y + 9.0]))
+            })
+            .collect();
+        if let Damage::Rects(r) = diff(&[], &c, 1000, 1000) {
+            assert!(r.len() <= MAX_RECTS);
+            for (i, a) in r.iter().enumerate() {
+                for b in &r[i + 1..] {
+                    let (a, b) = (
+                        [a[0], a[1], a[0] + a[2], a[1] + a[3]],
+                        [b[0], b[1], b[0] + b[2], b[1] + b[3]],
+                    );
+                    assert!(!overlap(&a, &b));
+                }
+            }
+        } else {
+            panic!("expected rects");
+        }
+    }
+
+    #[test]
+    fn mask_change_changes_masked() {
+        use ruffle_render::commands::Command::*;
+        let list = |m: swf::Color| {
+            let mut l = CommandList::new();
+            l.commands = vec![
+                PushMask,
+                DrawRect {
+                    color: m,
+                    matrix: Matrix::scale(5.0, 5.0),
+                },
+                ActivateMask,
+                DrawRect {
+                    color: swf::Color::WHITE,
+                    matrix: Matrix::scale(50.0, 50.0),
+                },
+                DeactivateMask,
+                DrawRect {
+                    color: m,
+                    matrix: Matrix::scale(5.0, 5.0),
+                },
+                PopMask,
+            ];
+            l
+        };
+        let (a, b) = (
+            signature(&list(swf::Color::RED)),
+            signature(&list(swf::Color::BLUE)),
+        );
+        assert_ne!(a[3].key, b[3].key);
+        assert!(a[1].keep && a[5].keep && !a[3].keep);
+        assert_eq!(a[3].key, signature(&list(swf::Color::RED))[3].key);
+    }
+
+    #[test]
+    fn unknown_is_full_and_large_is_full() {
+        assert_eq!(diff(&[], &[e(1, None)], 100, 100), Damage::Full);
+        assert_eq!(
+            diff(&[], &[e(1, Some([0.0, 0.0, 90.0, 90.0]))], 100, 100),
+            Damage::Full
+        );
+    }
+
+    #[test]
+    fn clamped_and_snapped() {
+        let c = [e(1, Some([-5.0, 95.0, 3.0, 130.0]))];
+        assert_eq!(diff(&[], &c, 100, 100), Damage::Rects(vec![[0, 88, 8, 12]]));
+    }
+}

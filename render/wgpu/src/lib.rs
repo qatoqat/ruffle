@@ -35,6 +35,7 @@ pub mod target;
 
 pub mod backend;
 mod blend;
+pub mod damage;
 mod buffer_builder;
 mod buffer_pool;
 #[cfg(feature = "clap")]
@@ -266,6 +267,21 @@ pub struct Texture {
     clamped_linear: OnceCell<BitmapBinds>,
     clamped_nearest: OnceCell<BitmapBinds>,
     copy_count: Cell<u8>,
+    /// Changes on every write to the texture (`next_stamp`), for partial redraw (`damage`).
+    pub(crate) stamp: Cell<u64>,
+}
+
+impl Texture {
+    /// Marks the texture's contents as changed.
+    pub(crate) fn touch(&self) {
+        self.stamp.set(next_stamp());
+    }
+}
+
+/// A process-wide unique number, identifying a texture's or mesh's contents (never reused).
+pub(crate) fn next_stamp() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 impl Texture {

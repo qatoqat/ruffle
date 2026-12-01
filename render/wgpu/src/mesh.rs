@@ -19,6 +19,10 @@ pub struct Mesh {
     pub draws: Vec<Draw>,
     pub vertex_buffer: wgpu::Buffer,
     pub index_buffer: wgpu::Buffer,
+    /// Unique to this mesh (`crate::next_stamp`), for partial redraw.
+    pub stamp: u64,
+    /// The vertices' bounds (x min, y min, x max, y max), if any.
+    pub bounds: Option<[f32; 4]>,
 }
 
 impl ShapeHandleImpl for Mesh {}

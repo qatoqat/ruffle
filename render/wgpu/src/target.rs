@@ -35,6 +35,14 @@ pub trait RenderTarget: Debug + 'static {
         command_buffers: I,
         frame: Self::Frame,
     ) -> wgpu::SubmissionIndex;
+
+    /// The texture `get_next_texture`'s frames draw into, if it keeps its pixels from frame to
+    /// frame and nothing else draws into it: then only what changed is redrawn (see `damage`).
+    /// The number must change whenever its pixels can't be relied on (a new texture, or one
+    /// changed elsewhere).
+    fn persistent_frame(&self) -> Option<(wgpu::Texture, u64)> {
+        None
+    }
 }
 
 #[derive(Debug)]
