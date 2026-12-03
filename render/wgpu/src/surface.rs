@@ -8,7 +8,6 @@ use crate::backend::RenderTargetMode;
 use crate::blend::ComplexBlend;
 use crate::buffer_pool::TexturePool;
 use crate::filters::FilterSource;
-use crate::mesh::Mesh;
 use crate::pixel_bender::{ShaderMode, run_pixelbender_shader_impl};
 use crate::surface::buffers::ChunkBuffers;
 pub use crate::surface::commands::LayerRef;
@@ -88,7 +87,6 @@ impl Surface {
         staging_belt: &'global mut wgpu::util::StagingBelt,
         chunk_buffers: &'global mut ChunkBuffers,
         draw_encoder: &'encoder mut Scope<'global, wgpu::CommandEncoder>,
-        meshes: &'global Vec<Mesh>,
         commands: CommandList,
         layer: LayerRef<'encoder>,
         texture_pool: &'global mut TexturePool,
@@ -96,7 +94,6 @@ impl Surface {
         let (_target, resolved) = self.draw_commands_into(
             render_target_mode,
             descriptors,
-            meshes,
             commands,
             staging_belt,
             chunk_buffers,
@@ -128,7 +125,6 @@ impl Surface {
         &self,
         render_target_mode: RenderTargetMode,
         descriptors: &'encoder Descriptors,
-        meshes: &'encoder Vec<Mesh>,
         commands: CommandList,
         staging_belt: &'encoder mut wgpu::util::StagingBelt,
         chunk_buffers: &'encoder mut ChunkBuffers,
@@ -139,7 +135,6 @@ impl Surface {
         self.draw_commands_into(
             render_target_mode,
             descriptors,
-            meshes,
             commands,
             staging_belt,
             chunk_buffers,
@@ -159,7 +154,6 @@ impl Surface {
         &self,
         render_target_mode: RenderTargetMode,
         descriptors: &'encoder Descriptors,
-        meshes: &'encoder Vec<Mesh>,
         commands: CommandList,
         staging_belt: &'encoder mut wgpu::util::StagingBelt,
         chunk_buffers: &'encoder mut ChunkBuffers,
@@ -170,7 +164,6 @@ impl Surface {
         self.draw_commands_into(
             render_target_mode,
             descriptors,
-            meshes,
             commands,
             staging_belt,
             chunk_buffers,
@@ -189,7 +182,6 @@ impl Surface {
         &self,
         render_target_mode: RenderTargetMode,
         descriptors: &'encoder Descriptors,
-        meshes: &'encoder Vec<Mesh>,
         commands: CommandList,
         staging_belt: &'encoder mut wgpu::util::StagingBelt,
         chunk_buffers: &'encoder mut ChunkBuffers,
@@ -222,7 +214,6 @@ impl Surface {
             staging_belt,
             chunk_buffers,
             draw_encoder,
-            meshes,
             self.quality,
             target.width(),
             target.height(),

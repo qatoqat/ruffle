@@ -75,7 +75,6 @@ pub struct WgpuRenderBackend<T: RenderTarget> {
     /// The stage quality asked for, and the cap on its samples (see `set_max_sample_count`).
     quality: StageQuality,
     max_sample_count: u32,
-    meshes: Vec<Mesh>,
     shape_tessellator: ShapeTessellator,
     /// Shared vertex and index buffers for shape meshes (see `mesh_arena`).
     mesh_vertices: crate::mesh_arena::Arena,
@@ -288,7 +287,6 @@ impl<T: RenderTarget> WgpuRenderBackend<T> {
             surface,
             quality: StageQuality::Low,
             max_sample_count: u32::MAX,
-            meshes: Vec::new(),
             shape_tessellator: ShapeTessellator::new(),
             mesh_vertices: crate::mesh_arena::Arena::new(
                 wgpu::BufferUsages::VERTEX,
@@ -652,7 +650,6 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
                         },
                     ),
                     &self.descriptors,
-                    &self.meshes,
                     entry.commands,
                     &mut self.active_frame.staging_belt,
                     &mut self.chunk_buffers,
@@ -681,7 +678,6 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
                         },
                     ),
                     &self.descriptors,
-                    &self.meshes,
                     entry.commands,
                     &mut self.active_frame.staging_belt,
                     &mut self.chunk_buffers,
@@ -753,7 +749,6 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
                         clear: Some(clear_color),
                     },
                     &self.descriptors,
-                    &self.meshes,
                     commands,
                     &mut self.active_frame.staging_belt,
                     &mut self.chunk_buffers,
@@ -782,7 +777,6 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
                             clear: None,
                         },
                         &self.descriptors,
-                        &self.meshes,
                         commands,
                         &mut self.active_frame.staging_belt,
                         &mut self.chunk_buffers,
@@ -804,7 +798,6 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
                     self.active_frame.recorded = true;
                     &mut self.active_frame.command_encoder
                 }),
-                &self.meshes,
                 commands,
                 LayerRef::None,
                 &mut self.texture_pool,
@@ -815,7 +808,6 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
             let full = self.surface.draw_commands(
                 RenderTargetMode::FreshWithColor(clear_color),
                 &self.descriptors,
-                &self.meshes,
                 commands,
                 &mut self.active_frame.staging_belt,
                 &mut self.chunk_buffers,
@@ -1064,7 +1056,6 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
             &mut self
                 .profiler
                 .scope("Offscreen commands", { self.active_frame.recorded = true; &mut self.active_frame.command_encoder }),
-            &self.meshes,
             commands,
             LayerRef::Current,
             &mut self.offscreen_texture_pool,
