@@ -247,7 +247,14 @@ impl<'gc> ScriptObjectWrapper<'gc> {
 
         // Unbelievably cursed special case in avmplus:
         // https://github.com/adobe/avmplus/blob/858d034a3bd3a54d9b70909386435cf4aec81d21/core/ScriptObject.cpp#L311-L315
-        let key = maybe_int_property(local_name);
+        let mut key = maybe_int_property(local_name);
+        // New keys get an owned interned copy so dependent substrings don't pin their source text.
+        if let DynamicKey::String(s) = key
+            && s.as_interned().is_none()
+            && !self.values().is_some_and(|v| v.contains_key(&key))
+        {
+            key = DynamicKey::String(activation.strings().intern(s).into());
+        }
 
         self.values_mut(activation.gc()).insert(key, value);
         Ok(())

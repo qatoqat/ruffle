@@ -223,6 +223,15 @@ impl<'gc> Object<'gc> {
         activation: &mut Activation<'_, 'gc>,
     ) -> Result<(), Error<'gc>> {
         // TODO: Call watchers.
+        let case_sensitive = activation.is_case_sensitive();
+        // New keys get an owned interned copy so dependent substrings don't pin their source text.
+        let name = if name.as_interned().is_none()
+            && !self.0.borrow().properties.contains_key(name, case_sensitive)
+        {
+            activation.strings().intern(name).into()
+        } else {
+            name
+        };
         match self
             .0
             .borrow_mut(activation.gc())
