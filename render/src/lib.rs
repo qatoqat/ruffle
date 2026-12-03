@@ -21,6 +21,7 @@ pub mod utils;
 
 pub mod commands;
 pub mod quality;
+pub mod recycle;
 #[cfg(feature = "tessellator")]
 pub mod tessellator;
 

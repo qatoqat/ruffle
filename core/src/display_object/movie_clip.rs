@@ -2473,11 +2473,14 @@ impl<'gc> MovieClip<'gc> {
     fn unqueue_filtered(
         self,
         mut filter: impl FnMut(&mut QueuedTagList) -> Option<QueuedTag>,
-    ) -> Vec<(Depth, QueuedTag)> {
+    ) -> smallvec::SmallVec<[(Depth, QueuedTag); 4]> {
         use std::collections::hash_map::Entry;
 
         let mut queued_tags = self.0.queued_tags.borrow_mut();
-        let mut unqueued: Vec<_> = queued_tags
+        if queued_tags.is_empty() {
+            return Default::default();
+        }
+        let mut unqueued: smallvec::SmallVec<[_; 4]> = queued_tags
             .iter_mut()
             .filter_map(|(d, q)| filter(q).map(|q| (*d, q)))
             .collect();

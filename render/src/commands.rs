@@ -39,13 +39,34 @@ pub enum RenderBlendMode {
     Shader(PixelBenderShaderHandle),
 }
 
-#[derive(Debug, Default, Clone)]
+thread_local! {
+    static COMMANDS: crate::recycle::VecPool<Command> = const { crate::recycle::VecPool::new() };
+}
+
+#[derive(Debug, Clone)]
 pub struct CommandList {
     pub commands: Vec<Command>,
 
     /// The number of mask regions in the process of being drawn.
     /// This is used to discard drawing commands of nested maskers, which Flash does not support.
     maskers_in_progress: u32,
+}
+
+impl Default for CommandList {
+    fn default() -> Self {
+        Self {
+            commands: COMMANDS.with(|pool| pool.take()),
+            maskers_in_progress: 0,
+        }
+    }
+}
+
+/// A list's storage goes back to the pool for the next frame's lists.
+impl Drop for CommandList {
+    fn drop(&mut self) {
+        let commands = std::mem::take(&mut self.commands);
+        let _ = COMMANDS.try_with(|pool| pool.give(commands));
+    }
 }
 
 impl CommandList {
@@ -59,8 +80,8 @@ impl CommandList {
         self.commands.is_empty()
     }
 
-    pub fn execute(self, handler: &mut impl CommandHandler) {
-        for command in self.commands {
+    pub fn execute(mut self, handler: &mut impl CommandHandler) {
+        for command in self.commands.drain(..) {
             match command {
                 Command::RenderBitmap {
                     bitmap,

@@ -128,9 +128,10 @@ pub struct RasterGlyph {
     pub height: u32,
 }
 
-/// A glyph's rasterizations.
+/// A glyph's rasterizations, and the keys it can't be rasterized at (empty, or too large),
+/// so those aren't parsed and tried again every frame.
 #[derive(Clone, Debug, Default)]
-pub struct RasterCache(Vec<RasterGlyph>);
+pub struct RasterCache(Vec<RasterGlyph>, Vec<[i32; 4]>);
 
 impl RasterCache {
     /// The glyph drawn with scale (`a`, `d`) (device pixels per twip times 20) with its origin
@@ -162,8 +163,17 @@ impl RasterCache {
         if let Some(i) = self.0.iter().position(|g| g.key == key) {
             return self.0.get(i);
         }
+        if self.1.contains(&key) {
+            return None;
+        }
         let (fx, fy) = (key[2] as f32 / STEPS, key[3] as f32 / STEPS);
-        let (left, top, width, height, coverage) = rasterize(&records(), a, d, fx, fy)?;
+        let Some((left, top, width, height, coverage)) = rasterize(&records(), a, d, fx, fy) else {
+            if self.1.len() >= KEPT {
+                self.1.remove(0);
+            }
+            self.1.push(key);
+            return None;
+        };
         let (handle, region, generation) =
             ATLAS.with(|a| a.borrow_mut().place(width, height, &coverage, renderer))?;
         if self.0.len() >= KEPT {

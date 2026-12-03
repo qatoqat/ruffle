@@ -23,17 +23,17 @@ impl MaskState {
     }
 
     pub fn apply_stencil_reference(self, render_pass: &mut wgpu::RenderPass) {
+        if let Some(reference) = self.stencil_reference() {
+            render_pass.set_stencil_reference(reference);
+        }
+    }
+
+    /// The stencil reference its draws use, if any.
+    pub fn stencil_reference(self) -> Option<u32> {
         match self.mode {
-            MaskMode::NoMask => {}
-            MaskMode::DrawMaskStencil => {
-                render_pass.set_stencil_reference(self.count - 1);
-            }
-            MaskMode::DrawMaskedContent => {
-                render_pass.set_stencil_reference(self.count);
-            }
-            MaskMode::ClearMaskStencil => {
-                render_pass.set_stencil_reference(self.count);
-            }
+            MaskMode::NoMask => None,
+            MaskMode::DrawMaskStencil => Some(self.count - 1),
+            MaskMode::DrawMaskedContent | MaskMode::ClearMaskStencil => Some(self.count),
         }
     }
 

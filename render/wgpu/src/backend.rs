@@ -737,7 +737,7 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
                     sample_count,
                 )
             });
-            let (damage, entries) =
+            let damage =
                 self.damage
                     .next(&commands, state, clear.a == 255, resolved.width(), resolved.height());
             let scope = &mut self.profiler.scope("Frame commands", {
@@ -762,7 +762,8 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
                     &[],
                 ),
                 crate::damage::Damage::Rects(rects) => {
-                    let mut commands = crate::damage::cull(commands_for_cull(commands, &mut verify, &resolved, &rects, self.damage.verifying()), &entries, &rects);
+                    let verifying = self.damage.verifying();
+                    let mut commands = crate::damage::cull(commands_for_cull(commands, &mut verify, &resolved, &rects, verifying), self.damage.entries(), &rects);
                     // The background, exactly as clearing gives it (the color is opaque).
                     commands.commands.insert(
                         0,

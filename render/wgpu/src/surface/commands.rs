@@ -21,6 +21,22 @@ use swf::{BlendMode, Color, ColorTransform, Twips};
 use wgpu::Backend;
 use wgpu_profiler::Scope;
 
+thread_local! {
+    /// Draw lists drawn, kept for the next frame's chunks.
+    static DRAWS: ruffle_render::recycle::VecPool<DrawCommand> =
+        const { ruffle_render::recycle::VecPool::new() };
+}
+
+/// A new draw list, with the storage of one drawn before.
+fn new_draws() -> Vec<DrawCommand> {
+    DRAWS.with(|pool| pool.take())
+}
+
+/// Keeps a drawn chunk's list for later chunks.
+pub fn recycle_draws(draws: Vec<DrawCommand>) {
+    DRAWS.with(|pool| pool.give(draws));
+}
+
 #[derive(Copy, Clone)]
 pub enum LayerRef<'a> {
     None,
@@ -114,7 +130,7 @@ impl<'encoder, 'global: 'encoder> WgpuCommandHandler<'encoder, 'global> {
             emulate_lines,
 
             result: vec![],
-            current: vec![],
+            current: new_draws(),
             chunk_buffer_builder,
             needs_stencil: false,
             mask_state: MaskState::empty(),
@@ -126,7 +142,7 @@ impl<'encoder, 'global: 'encoder> WgpuCommandHandler<'encoder, 'global> {
     fn chunk_blends(&mut self, commands: CommandList) -> Vec<Chunk> {
         commands.execute(self);
 
-        let current = mem::take(&mut self.current);
+        let current = mem::replace(&mut self.current, new_draws());
         let mut result = mem::take(&mut self.result);
         let needs_stencil = mem::take(&mut self.needs_stencil);
         let chunk_buffer_builder = mem::replace(
@@ -180,7 +196,7 @@ impl<'encoder, 'global: 'encoder> WgpuCommandHandler<'encoder, 'global> {
             }
             Err((_, vertices)) => {
                 self.result.push(Chunk::Draw {
-                    chunk: mem::take(&mut self.current),
+                    chunk: mem::replace(&mut self.current, new_draws()),
                     needs_stencil: self.needs_stencil,
                     chunk_buffer_builder: mem::replace(
                         &mut self.chunk_buffer_builder,
@@ -289,7 +305,7 @@ impl CommandHandler for WgpuCommandHandler<'_, '_> {
             blend_type => {
                 if !self.current.is_empty() {
                     self.result.push(Chunk::Draw {
-                        chunk: mem::take(&mut self.current),
+                        chunk: mem::replace(&mut self.current, new_draws()),
                         needs_stencil: self.needs_stencil,
                         chunk_buffer_builder: mem::replace(
                             &mut self.chunk_buffer_builder,

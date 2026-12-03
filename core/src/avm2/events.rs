@@ -377,7 +377,7 @@ fn dispatch_event_to_target<'gc>(
     let name = evtmut.event_type();
     let use_capture = evtmut.phase() == EventPhase::Capturing;
 
-    let handlers: Vec<FunctionObject<'gc>> = dispatch_list
+    let handlers: smallvec::SmallVec<[FunctionObject<'gc>; 4]> = dispatch_list
         .as_dispatch_mut(activation.gc())
         .expect("Internal dispatch list is missing during dispatch!")
         .iter_event_handlers(name, use_capture)
@@ -424,7 +424,7 @@ pub fn dispatch_event<'gc>(
 ) -> bool {
     let target = this.get_slot(slots::TARGET).as_object().unwrap_or(this);
 
-    let mut ancestor_list = Vec::new();
+    let mut ancestor_list: smallvec::SmallVec<[Object<'gc>; 8]> = smallvec::SmallVec::new();
     // Edge case - during button construction, we fire bubbling events for objects
     // that are in the hierarchy (and have `DisplayObject.stage` return the actual stage),
     // but do not yet have their *parent* object constructed. As a result, we walk through

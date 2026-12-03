@@ -151,6 +151,10 @@ pub struct CommandRenderer<'encoder> {
     chunk_buffers: &'encoder ChunkBuffers,
     current_pipeline: Option<&'encoder wgpu::RenderPipeline>,
     current_index_buffer: Option<&'encoder wgpu::Buffer>,
+    /// The vertex buffer and range set last, and the stencil reference: setting the same again
+    /// only adds work to the pass.
+    current_vertices: Option<(&'encoder wgpu::Buffer, std::ops::Range<u64>)>,
+    current_stencil: Option<u32>,
 }
 
 impl<'encoder> CommandRenderer<'encoder> {
@@ -167,6 +171,8 @@ impl<'encoder> CommandRenderer<'encoder> {
             chunk_buffers,
             current_pipeline: None,
             current_index_buffer: None,
+            current_vertices: None,
+            current_stencil: None,
         }
     }
 
@@ -175,8 +181,13 @@ impl<'encoder> CommandRenderer<'encoder> {
         render_pass: &mut wgpu::RenderPass<'encoder>,
         command: &'encoder DrawCommand,
     ) {
-        if self.needs_stencil {
-            self.mask_state.apply_stencil_reference(render_pass);
+        if self.needs_stencil
+            && !matches!(command, DrawCommand::SetMask(_))
+            && let Some(reference) = self.mask_state.stencil_reference()
+            && self.current_stencil != Some(reference)
+        {
+            render_pass.set_stencil_reference(reference);
+            self.current_stencil = Some(reference);
         }
 
         match command {
@@ -225,14 +236,18 @@ impl<'encoder> CommandRenderer<'encoder> {
         render_pass: &mut wgpu::RenderPass<'encoder>,
         draw_offsets: &'encoder DrawOffsets,
     ) {
-        render_pass.set_vertex_buffer(
-            0,
-            draw_offsets
-                .vertex_buffer
-                .as_ref()
-                .unwrap_or(&self.chunk_buffers.vertex_buffer)
-                .slice(draw_offsets.vertices.clone()),
-        );
+        let buffer = draw_offsets
+            .vertex_buffer
+            .as_ref()
+            .unwrap_or(&self.chunk_buffers.vertex_buffer);
+        if self
+            .current_vertices
+            .as_ref()
+            .is_none_or(|(b, r)| *b != buffer || *r != draw_offsets.vertices)
+        {
+            render_pass.set_vertex_buffer(0, buffer.slice(draw_offsets.vertices.clone()));
+            self.current_vertices = Some((buffer, draw_offsets.vertices.clone()));
+        }
 
         if self.current_index_buffer != Some(&draw_offsets.index_buffer) {
             render_pass.set_index_buffer(

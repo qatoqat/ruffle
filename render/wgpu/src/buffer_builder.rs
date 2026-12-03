@@ -3,6 +3,11 @@ use std::ops::Range;
 use wgpu::BufferAddress;
 use wgpu::util::DeviceExt;
 
+thread_local! {
+    /// Vertex and index data uploaded, kept for the next frame's builders.
+    static BYTES: ruffle_render::recycle::VecPool<u8> = const { ruffle_render::recycle::VecPool::new() };
+}
+
 pub struct BufferBuilder {
     inner: Vec<u8>,
     align_mask: usize,
@@ -15,7 +20,7 @@ pub struct BufferFull;
 impl BufferBuilder {
     pub fn new(limits: &wgpu::Limits, alignment: u32) -> Self {
         Self {
-            inner: Vec::new(),
+            inner: BYTES.with(|pool| pool.take()),
             align_mask: if alignment > 0 {
                 assert!(alignment.is_power_of_two());
                 (alignment - 1) as usize
@@ -92,5 +97,12 @@ impl BufferBuilder {
 
     pub fn len(&self) -> usize {
         self.inner.len()
+    }
+}
+
+impl Drop for BufferBuilder {
+    fn drop(&mut self) {
+        let inner = std::mem::take(&mut self.inner);
+        let _ = BYTES.try_with(|pool| pool.give(inner));
     }
 }

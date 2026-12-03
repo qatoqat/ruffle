@@ -309,6 +309,7 @@ impl Surface {
                     }
                     drop(render_pass);
                     mask_state = *states.last().expect("a rect at least");
+                    commands::recycle_draws(chunk);
                 }
                 Chunk::Blend {
                     texture,

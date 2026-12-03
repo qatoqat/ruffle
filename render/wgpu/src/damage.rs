@@ -43,6 +43,14 @@ pub enum Damage {
 }
 
 pub fn signature(commands: &CommandList) -> Vec<Entry> {
+    let mut out = Vec::new();
+    signature_into(commands, &mut out);
+    out
+}
+
+/// `signature`, into `out` (emptied first; its storage is kept between frames).
+fn signature_into(commands: &CommandList, out: &mut Vec<Entry>) {
+    out.clear();
     // Open masks: the context outside, whether being drawn (else what it masks is), and their
     // draws so far. A command's key includes its context (every open mask's draws), so one
     // whose mask changed is changed too.
@@ -61,10 +69,7 @@ pub fn signature(commands: &CommandList) -> Vec<Entry> {
         }
         h.finish()
     };
-    commands
-        .commands
-        .iter()
-        .map(|command| {
+    let entries = commands.commands.iter().map(|command| {
             let mut h = fnv::FnvHasher::default();
             let bounds = hash_command(command, &mut h);
             let own = h.finish();
@@ -107,15 +112,31 @@ pub fn signature(commands: &CommandList) -> Vec<Entry> {
                     | Command::PopMask
             ) || masks.last().is_some_and(|m| m.drawing);
             Entry { key, bounds, keep }
-        })
-        .collect()
+        });
+    out.extend(entries);
 }
 
 /// Which entries of `prev` and `cur` are the same command in the same order: keys found once in
 /// each, as many as keep their order (the longest increasing run, as in patience diff).
-fn matched(prev: &[Entry], cur: &[Entry]) -> (Vec<bool>, Vec<bool>) {
+/// What `diff` works in, kept between frames so each frame doesn't allocate it again.
+#[derive(Default)]
+pub struct Scratch {
+    seen: fnv::FnvHashMap<u64, (u32, usize, u32, usize)>,
+    pairs: Vec<(usize, usize)>,
+    tails: Vec<usize>,
+    back: Vec<usize>,
+    in_prev: Vec<bool>,
+    in_cur: Vec<bool>,
+    rects: Vec<[u32; 4]>,
+}
+
+/// Marks in `s.in_prev` and `s.in_cur` the entries of `prev` and `cur` that are the same command
+/// in the same order: keys found once in each, as many as keep their order (the longest
+/// increasing run, as in patience diff).
+fn matched(prev: &[Entry], cur: &[Entry], s: &mut Scratch) {
     // Per key: (count in prev, index in prev, count in cur, index in cur).
-    let mut seen: fnv::FnvHashMap<u64, (u32, usize, u32, usize)> = Default::default();
+    let seen = &mut s.seen;
+    seen.clear();
     seen.reserve(cur.len());
     for (i, e) in prev.iter().enumerate() {
         let s = seen.entry(e.key).or_default();
@@ -128,17 +149,17 @@ fn matched(prev: &[Entry], cur: &[Entry]) -> (Vec<bool>, Vec<bool>) {
         s.3 = i;
     }
     // Prev indices of keys unique in both, in cur's order.
-    let pairs: Vec<(usize, usize)> = cur
-        .iter()
-        .enumerate()
-        .filter_map(|(i, e)| {
-            let s = seen[&e.key];
-            (s.0 == 1 && s.2 == 1).then_some((i, s.1))
-        })
-        .collect();
+    let pairs = &mut s.pairs;
+    pairs.clear();
+    pairs.extend(cur.iter().enumerate().filter_map(|(i, e)| {
+        let s = seen[&e.key];
+        (s.0 == 1 && s.2 == 1).then_some((i, s.1))
+    }));
     // Longest increasing subsequence of the prev indices.
-    let mut tails: Vec<usize> = Vec::new(); // index into pairs
-    let mut back: Vec<usize> = vec![usize::MAX; pairs.len()];
+    let (tails, back) = (&mut s.tails, &mut s.back);
+    tails.clear(); // index into pairs
+    back.clear();
+    back.resize(pairs.len(), usize::MAX);
     for (k, &(_, p)) in pairs.iter().enumerate() {
         let at = tails.partition_point(|&t| pairs[t].1 < p);
         if at > 0 {
@@ -150,14 +171,17 @@ fn matched(prev: &[Entry], cur: &[Entry]) -> (Vec<bool>, Vec<bool>) {
             tails[at] = k;
         }
     }
-    let (mut in_prev, mut in_cur) = (vec![false; prev.len()], vec![false; cur.len()]);
+    let (in_prev, in_cur) = (&mut s.in_prev, &mut s.in_cur);
+    in_prev.clear();
+    in_prev.resize(prev.len(), false);
+    in_cur.clear();
+    in_cur.resize(cur.len(), false);
     let mut k = tails.last().copied().unwrap_or(usize::MAX);
     while k != usize::MAX {
         in_cur[pairs[k].0] = true;
         in_prev[pairs[k].1] = true;
         k = back[k];
     }
-    (in_prev, in_cur)
 }
 
 const EMPTY: Rect = [
@@ -333,16 +357,31 @@ fn overlap(a: &[u32; 4], b: &[u32; 4]) -> bool {
 /// What changed from `prev` to `cur` on a `width` x `height` target: up to `MAX_RECTS` disjoint
 /// rects. Full if they cover over `GLACIER_DAMAGE_MAX` percent (default 50).
 pub fn diff(prev: &[Entry], cur: &[Entry], width: u32, height: u32) -> Damage {
-    let (in_prev, in_cur) = matched(prev, cur);
+    diff_in(&mut Scratch::default(), prev, cur, width, height)
+}
+
+/// `diff`, working in `s`.
+fn diff_in(s: &mut Scratch, prev: &[Entry], cur: &[Entry], width: u32, height: u32) -> Damage {
+    // The same commands as last frame: nothing to draw (cheaper than matching them).
+    if prev.len() == cur.len() && prev.iter().zip(cur).all(|(a, b)| a.key == b.key) {
+        return Damage::None;
+    }
+    matched(prev, cur, s);
+    let Scratch {
+        in_prev,
+        in_cur,
+        rects,
+        ..
+    } = s;
     let changed = prev
         .iter()
-        .zip(in_prev)
-        .chain(cur.iter().zip(in_cur))
-        .filter(|(_, m)| !m)
+        .zip(in_prev.iter())
+        .chain(cur.iter().zip(in_cur.iter()))
+        .filter(|(_, m)| !**m)
         .map(|(e, _)| e);
     // Pixel rects (x min, y min, x max, y max), snapped and clamped.
     let clamp = |v: f32, max: u32| (v.max(0.0) as u32).min(max);
-    let mut rects: Vec<[u32; 4]> = Vec::new();
+    rects.clear();
     for e in changed {
         let Some(r) = e.bounds else {
             return Damage::Full;
@@ -403,31 +442,25 @@ pub fn diff(prev: &[Entry], cur: &[Entry], width: u32, height: u32) -> Damage {
 
 /// Keeps only the commands of entries whose bounds meet one of `rects` (x, y, width, height),
 /// and masks.
-pub fn cull(commands: CommandList, entries: &[Entry], rects: &[[u32; 4]]) -> CommandList {
-    let rects: Vec<Rect> = rects
-        .iter()
-        .map(|r| {
-            [
+pub fn cull(mut commands: CommandList, entries: &[Entry], rects: &[[u32; 4]]) -> CommandList {
+    let meets = |b: Rect| {
+        rects.iter().any(|r| {
+            let r = [
                 r[0] as f32,
                 r[1] as f32,
                 (r[0] + r[2]) as f32,
                 (r[1] + r[3]) as f32,
-            ]
+            ];
+            b[0] < r[2] && b[2] > r[0] && b[1] < r[3] && b[3] > r[1]
         })
-        .collect();
-    let mut out = CommandList::new();
-    for (c, e) in commands.commands.into_iter().zip(entries) {
-        if e.keep
-            || e.bounds.is_none_or(|b| {
-                rects
-                    .iter()
-                    .any(|r| b[0] < r[2] && b[2] > r[0] && b[1] < r[3] && b[3] > r[1])
-            })
-        {
-            out.commands.push(c);
-        }
-    }
-    out
+    };
+    let mut entries = entries.iter();
+    commands.commands.retain(|_| {
+        entries
+            .next()
+            .is_none_or(|e| e.keep || e.bounds.is_none_or(meets))
+    });
+    commands
 }
 
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -446,6 +479,9 @@ pub fn stats() -> [u64; 5] {
 #[derive(Default)]
 pub struct State {
     prev: Option<Vec<Entry>>,
+    /// The entries of the frame before `prev`'s, kept to be filled with the next frame's.
+    spare: Vec<Entry>,
+    scratch: Scratch,
     /// The target's identity, clear color and sample count when `prev` was drawn.
     key: Option<((u64, u32, u32), u32, u32)>,
     force: bool,
@@ -504,8 +540,8 @@ impl State {
         t
     }
 
-    /// What to redraw of `commands`, with their entries. `key` identifies the target, clear color
-    /// and sample count; `opaque`: the clear color is.
+    /// What to redraw of `commands` (its entries are then `entries`). `key` identifies the
+    /// target, clear color and sample count; `opaque`: the clear color is.
     pub fn next(
         &mut self,
         commands: &CommandList,
@@ -513,8 +549,9 @@ impl State {
         opaque: bool,
         width: u32,
         height: u32,
-    ) -> (Damage, Vec<Entry>) {
-        let cur = signature(commands);
+    ) -> Damage {
+        let mut cur = std::mem::take(&mut self.spare);
+        signature_into(commands, &mut cur);
         let key = (key, width, height);
         self.frames = self.frames.wrapping_add(1);
         let off = self.flags().0;
@@ -526,13 +563,13 @@ impl State {
                     && self.key == Some(key)
                     && !self.frames.is_multiple_of(FULL_EVERY) =>
             {
-                diff(prev, &cur, width, height)
+                diff_in(&mut self.scratch, prev, &cur, width, height)
             }
             _ => Damage::Full,
         };
         self.force = false;
         self.key = Some(key);
-        self.prev = Some(cur.clone());
+        self.spare = self.prev.replace(cur).unwrap_or_default();
         match damage {
             Damage::Full => STATS[0].fetch_add(1, Relaxed),
             Damage::Rects(ref rects) => {
@@ -548,7 +585,12 @@ impl State {
             }
             Damage::None => STATS[2].fetch_add(1, Relaxed),
         };
-        (damage, cur)
+        damage
+    }
+
+    /// The entries of the commands last given to `next`.
+    pub fn entries(&self) -> &[Entry] {
+        self.prev.as_deref().unwrap_or_default()
     }
 
     /// Compares a partly redrawn frame with the same drawn whole (`read_back` of each); a
