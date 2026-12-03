@@ -117,6 +117,7 @@ pub enum OpCode {
 }
 
 impl OpCode {
+    #[inline]
     pub fn from_u8(n: u8) -> Option<Self> {
         num_traits::FromPrimitive::from_u8(n)
     }

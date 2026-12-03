@@ -388,18 +388,14 @@ impl<'gc> Avm1<'gc> {
         self.registers = [Value::Undefined; 4];
     }
 
+    #[inline]
     pub fn push(&mut self, value: Value<'gc>) {
         self.stack.push(value);
     }
 
+    #[inline]
     pub fn pop(&mut self) -> Value<'gc> {
-        self.stack.pop().unwrap_or_else(|| {
-            // Flash's own compiler leaves stray Pops (class preambles pop after both branches
-            // of `_global.x || (_global.x = ...)`), and Flash quietly pops undefined: content
-            // does this thousands of times, so it is not worth a warning.
-            tracing::debug!("Avm1::pop: Stack underflow");
-            Value::Undefined
-        })
+        self.stack.pop().unwrap_or_else(stack_underflow)
     }
 
     #[inline(always)]
@@ -708,4 +704,14 @@ pub fn skip_actions(reader: &mut Reader<'_>, num_actions_to_skip: u8) {
             tracing::warn!("Couldn't skip action: {}", e);
         }
     }
+}
+
+// Flash's own compiler leaves stray Pops (class preambles pop after both branches
+// of `_global.x || (_global.x = ...)`), and Flash quietly pops undefined: content
+// does this thousands of times, so it is not worth a warning.
+#[cold]
+#[inline(never)]
+fn stack_underflow<'gc>() -> Value<'gc> {
+    tracing::debug!("Avm1::pop: Stack underflow");
+    Value::Undefined
 }

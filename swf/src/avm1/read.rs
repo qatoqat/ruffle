@@ -82,6 +82,7 @@ impl<'a> Reader<'a> {
         log::warn!("Length mismatch in AVM1 action: {}", OpCode::format(opcode));
     }
 
+    #[inline(always)]
     fn read_opcode_and_length(&mut self) -> Result<(u8, usize)> {
         let opcode = self.read_u8()?;
         let length = if opcode >= 0x80 {
@@ -458,6 +459,7 @@ impl<'a> PartialEq for PushValues<'a> {
 impl<'a> Iterator for PushValues<'a> {
     type Item = Result<Value<'a>, Avm1ParseError>;
 
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         let cur = self.inner.as_slice().as_ptr();
         if cur >= self.end {
