@@ -7,9 +7,9 @@ use crate::avm2::error::{
     Error, Error1014Type, make_error_1014, make_error_1027, make_error_1079, make_error_1107,
 };
 use crate::avm2::function::FunctionArgs;
-use crate::avm2::object::{ClassObject, FunctionObjectWeak};
+use crate::avm2::object::{ClassObject, FunctionObject, FunctionObjectWeak};
 use crate::avm2::script::TranslationUnit;
-use crate::avm2::value::{Value, abc_default_value};
+use crate::avm2::value::{Value, ValueKey, abc_default_value};
 use crate::avm2::verify::VerifiedMethodInfo;
 use crate::string::AvmString;
 use crate::tag_utils::SwfMovie;
@@ -128,9 +128,12 @@ struct MethodData<'gc> {
     /// The class that this method is bound to.
     association: OnceLock<MethodAssociation<'gc>>,
 
-    /// Bound methods keyed by receiver pointer; values are weak so entries don't keep room
-    /// objects alive when nobody else holds the closure.
+    /// Bound methods of object receivers, by receiver address: traced weakly, so a cached
+    /// closure doesn't keep its receiver (often a room object) alive.
     bound_methods: RefLock<HashMap<usize, FunctionObjectWeak<'gc>>>,
+
+    /// Bound methods of primitive receivers (strings, numbers), which hold no objects.
+    bound_primitives: RefLock<HashMap<ValueKey<'gc>, FunctionObject<'gc>>>,
 
     /// Whether or not this method was declared as a free-standing function.
     ///
@@ -153,8 +156,11 @@ unsafe impl<'gc> Collect<'gc> for MethodData<'gc> {
         self.return_type.trace(cc);
         self.resolved_info.trace(cc);
         self.association.trace(cc);
-        // `bound_methods` is intentionally not traced: weak semantics — entries don't keep
-        // receivers or closures alive; dead entries are pruned on next access.
+        // Weak pointers must still be traced (weakly), or their allocations are freed.
+        for weak in self.bound_methods.borrow().values() {
+            weak.trace(cc);
+        }
+        self.bound_primitives.trace(cc);
     }
 }
 
@@ -249,6 +255,7 @@ impl<'gc> Method<'gc> {
                 resolved_info: OnceLock::new(),
                 association: OnceLock::new(),
                 bound_methods: RefLock::new(HashMap::new()),
+                bound_primitives: RefLock::new(HashMap::new()),
                 is_function,
                 is_unchecked: is_function && all_params_unchecked,
             },
@@ -479,6 +486,13 @@ impl<'gc> Method<'gc> {
         mc: &Mutation<'gc>,
     ) -> RefMut<'_, HashMap<usize, FunctionObjectWeak<'gc>>> {
         unlock!(Gc::write(mc, self.0), MethodData, bound_methods).borrow_mut()
+    }
+
+    pub fn bound_primitives(
+        &self,
+        mc: &Mutation<'gc>,
+    ) -> RefMut<'_, HashMap<ValueKey<'gc>, FunctionObject<'gc>>> {
+        unlock!(Gc::write(mc, self.0), MethodData, bound_primitives).borrow_mut()
     }
 
     pub fn is_function(self) -> bool {

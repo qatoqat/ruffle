@@ -7,14 +7,14 @@ use crate::avm2::property::{Property, PropertyClass};
 use crate::avm2::property_map::PropertyMap;
 use crate::avm2::scope::ScopeChain;
 use crate::avm2::traits::{Trait, TraitKind};
-use crate::avm2::value::Value;
+use crate::avm2::value::{Value, ValueKey};
 use crate::avm2::{Class, Multiname, Namespace, QName};
 
 use crate::context::UpdateContext;
 use crate::string::{AvmString, StringContext};
 use gc_arena::barrier::{field, unlock};
 use gc_arena::lock::Lock;
-use gc_arena::{Collect, Gc, GcWeak, Mutation};
+use gc_arena::{Collect, Gc, Mutation};
 use std::collections::HashMap;
 
 #[derive(Collect, Clone, Copy)]
@@ -573,29 +573,36 @@ impl<'gc> VTable<'gc> {
     ) -> FunctionObject<'gc> {
         let full_method = self.get_full_method(disp_id).expect("Valid disp id passed");
 
-        // Key by raw receiver pointer; the map is weak (not GC-traced) so it doesn't keep
-        // room objects alive. Dead entries are pruned lazily on the next access to that key.
-        let key = match receiver {
-            Value::Object(obj) => obj.as_ptr() as usize,
-            _ => 0,
+        let new = |context: &mut UpdateContext<'gc>| {
+            FunctionObject::from_method(
+                context,
+                full_method.method,
+                full_method.scope(),
+                Some(receiver),
+                full_method.super_class_obj,
+            )
         };
-
-        let mut bound_methods = full_method.method.bound_methods(context.gc());
-        // Try to reuse an existing live closure.
-        if let Some(weak) = bound_methods.get(&key).copied() {
-            if let Some(fo) = GcWeak::upgrade(weak.0, context.gc()) {
-                return FunctionObject(fo);
+        let Value::Object(object) = receiver else {
+            if let Some(fo) = full_method.method.bound_primitives(context.gc()).get(&ValueKey(receiver)) {
+                return *fo;
             }
+            let fo = new(context);
+            full_method.method.bound_primitives(context.gc()).insert(ValueKey(receiver), fo);
+            return fo;
+        };
+        // A live closure holds its receiver, so a live entry's address is that receiver's.
+        let key = object.as_ptr() as usize;
+        let cached = full_method.method.bound_methods(context.gc()).get(&key).copied();
+        if let Some(fo) = cached.and_then(|weak| weak.0.upgrade(context.gc())) {
+            return FunctionObject(fo);
         }
-        // Create a new closure and cache a weak reference to it.
-        let fo = FunctionObject::from_method(
-            context,
-            full_method.method,
-            full_method.scope(),
-            Some(receiver),
-            full_method.super_class_obj,
-        );
-        bound_methods.insert(key, FunctionObjectWeak(Gc::downgrade(fo.0)));
+        let fo = new(context);
+        let mut bound = full_method.method.bound_methods(context.gc());
+        // Forget closures already collected, whenever the map doubles.
+        if bound.len() >= 16 && bound.len().is_power_of_two() {
+            bound.retain(|_, weak| !weak.0.is_dropped());
+        }
+        bound.insert(key, FunctionObjectWeak(Gc::downgrade(fo.0)));
         fo
     }
 
