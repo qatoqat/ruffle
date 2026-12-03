@@ -6,6 +6,7 @@ use crate::avm2::value::Value;
 use gc_arena::collect::Trace;
 use gc_arena::{Collect, Gc, Mutation};
 use std::cell::Cell;
+use std::mem::MaybeUninit;
 
 const PREALLOCATED_STACK_SIZE: usize = 200000;
 
@@ -21,8 +22,9 @@ const PREALLOCATED_STACK_SIZE: usize = 200000;
 pub struct Stack<'gc>(Gc<'gc, StackData<'gc>>);
 
 struct StackData<'gc> {
-    /// Stack data
-    stack: Box<[Cell<Value<'gc>>]>,
+    /// Stack data; uninitialized so untouched pages are never committed. get_frame
+    /// initializes every slot before handing it out.
+    stack: Box<[Cell<MaybeUninit<Value<'gc>>>]>,
 
     /// The number of values currently stored on the stack
     stack_pointer: Cell<usize>,
@@ -30,9 +32,11 @@ struct StackData<'gc> {
 
 impl<'gc> Stack<'gc> {
     pub fn new(mc: &Mutation<'gc>) -> Self {
-        let stack = (0..PREALLOCATED_STACK_SIZE)
-            .map(|_| Cell::new(Value::Undefined))
-            .collect::<Box<[_]>>();
+        let stack = Box::<[Cell<MaybeUninit<Value<'gc>>>]>::new_uninit_slice(
+            PREALLOCATED_STACK_SIZE,
+        );
+        // SAFETY: Cell<MaybeUninit<T>> is valid uninitialized (Cell is repr(transparent)).
+        let stack = unsafe { stack.assume_init() };
 
         Stack(Gc::new(
             mc,
@@ -68,10 +72,15 @@ impl<'gc> Stack<'gc> {
 
         // Ensure the StackFrame returned to the caller does not have any
         // old values on it, as these may contain Gc pointers that have already
-        // been collected.
+        // been collected (and initializes never-used slots).
         for value in subslice {
-            value.set(Value::Undefined);
+            value.set(MaybeUninit::new(Value::Undefined));
         }
+
+        // SAFETY: every slot was just initialized; MaybeUninit<T> and Cell<T> share T's layout.
+        let subslice = unsafe {
+            &*(subslice as *const [Cell<MaybeUninit<Value<'gc>>>] as *const [Cell<Value<'gc>>])
+        };
 
         StackFrame::for_data(subslice)
     }
