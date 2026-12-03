@@ -489,6 +489,11 @@ impl<'gc> DisplayObjectBase<'gc> {
             let moved = self.motion.borrow().moved(old, matrix, scripted);
             if let Some(motion) = moved {
                 *self.motion.borrow_mut() = motion;
+                if !scripted && motion.timeline_jump(old, matrix) {
+                    if let Some(parent) = self.parent.get() {
+                        parent.base().note_children_changed();
+                    }
+                }
             }
         }
         self.invalidate_bounds();
@@ -1152,9 +1157,11 @@ pub fn render_base<'gc>(
                 let view = det(context.stage.view_matrix());
                 det(context.transform_stack.transform().matrix) / view.max(f32::EPSILON)
             };
-            let parent_changed = this
-                .parent()
-                .is_some_and(|parent| parent.base().motion.borrow().children_changed_now());
+            // Changed under it within a few levels: the parts of one drawing (a penguin's
+            // waving flipper and its body shading sit in different clips) jump together.
+            let parent_changed = std::iter::successors(this.parent(), |p| p.parent())
+                .take(3)
+                .any(|parent| parent.base().motion.borrow().children_changed_now());
             transform.matrix = this.base().drawn_matrix(scale, parent_changed);
             #[cfg(feature = "inspect")]
             crate::inspect::trace_draw(this, &transform.matrix, &this.base().matrix());

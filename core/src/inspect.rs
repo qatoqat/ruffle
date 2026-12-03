@@ -148,13 +148,15 @@ pub(crate) fn trace_draw(
         };
         if lines.len() < 100_000 {
             lines.push(format!(
-                "{:.1} {name} drawn={:.1},{:.1} own={:.1},{:.1} scale={:.3}",
+                "{:.1} {name} drawn={:.1},{:.1} own={:.1},{:.1} scale={:.3} m={:.2},{:.2},{:.2},{:.2} om={:.2},{:.2},{:.2},{:.2}",
                 start.elapsed().as_secs_f64() * 1000.0,
                 drawn.tx.to_pixels(),
                 drawn.ty.to_pixels(),
                 own.tx.to_pixels(),
                 own.ty.to_pixels(),
-                drawn.a
+                drawn.a,
+                drawn.a, drawn.b, drawn.c, drawn.d,
+                own.a, own.b, own.c, own.d
             ));
         }
     });

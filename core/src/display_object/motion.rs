@@ -311,6 +311,14 @@ impl Motion {
             .is_some_and(|(epoch, _)| self.children_changed == epoch)
     }
 
+    /// Whether a timeline move from `old` to `new`, just noted, is drawn as a jump: its siblings
+    /// (other layers of the same drawing, such as a penguin's belly shading) must jump with it.
+    pub fn timeline_jump(&self, old: Matrix, new: Matrix) -> bool {
+        SMOOTH_FRAMES.with(|s| s.get())
+            && self.drawn
+            && (self.max_step < 0 || snaps(old, new, self.max_step, self.scale))
+    }
+
     /// Notes a move away from `old`; returns the updated motion, if it changed. The new glide
     /// starts where the object is drawn now (part-way through its last glide, if any).
     pub fn moved(&self, old: Matrix, new: Matrix, scripted: bool) -> Option<Self> {
