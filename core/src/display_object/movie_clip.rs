@@ -3715,9 +3715,7 @@ impl<'gc, 'a> MovieClipShared<'gc> {
         } else {
             Rc::new(ShapeData::new(None, swf_shape))
         };
-        let graphic = GraphicShared::from_swf_tag(context.gc(), id, data, self.movie());
-        self.library_mut(context)
-            .register_character(id, Character::Graphic(graphic));
+        self.library_mut(context).register_shape(id, data);
         Ok(())
     }
 
@@ -4206,6 +4204,7 @@ impl<'gc, 'a> MovieClipShared<'gc> {
     ) {
         let mc = context.gc();
         let library = context.library.library_for_movie_mut(movie);
+        library.materialize(id, mc);
         library.register_export(id, name);
 
         // TODO: do other types of Character need to know their exported name?
@@ -4515,6 +4514,7 @@ impl<'gc, 'a> MovieClip<'gc> {
                             .set_class_symbol(class_object.inner_class_definition(), movie, id);
 
                         let library = activation.context.library.library_for_movie_mut(movie);
+                        library.materialize(id, activation.context.gc_context);
 
                         match library.character_by_id(id) {
                             Some(Character::EditText(edit_text)) => {

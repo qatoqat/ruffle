@@ -241,10 +241,11 @@ impl<'gc> TDisplayObject<'gc> for Graphic<'gc> {
     fn replace_with(self, context: &mut UpdateContext<'gc>, id: CharacterId) {
         // Static assets like Graphics can replace themselves via a PlaceObject tag with PlaceObjectAction::Replace.
         // This does not create a new instance, but instead swaps out the underlying static data to point to the new art.
+        let mc = context.gc();
         if let Some(new_graphic) = context
             .library
             .library_for_movie_mut(self.movie())
-            .get_graphic(id)
+            .get_graphic(id, mc)
         {
             self.set_shared(context.gc(), new_graphic);
             self.prefetch();

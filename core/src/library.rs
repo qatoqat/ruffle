@@ -112,6 +112,9 @@ impl<'gc> Avm2ClassRegistry<'gc> {
 pub struct MovieLibrary<'gc> {
     swf: SwfMovie<'gc>,
     characters: HashMap<CharacterId, Character<'gc>>,
+    /// Shapes not yet placed: most never are, so their `GraphicShared` is made on first use.
+    #[collect(require_static)]
+    shapes: HashMap<CharacterId, Rc<ShapeData>>,
     export_characters: Avm1PropertyMap<'gc, CharacterId>,
     imported_assets: HashMap<AvmString<'gc>, CharacterId>,
     jpeg_tables: Option<SwfSlice>,
@@ -124,6 +127,7 @@ impl<'gc> MovieLibrary<'gc> {
         Self {
             swf,
             characters: HashMap::new(),
+            shapes: HashMap::new(),
             imported_assets: HashMap::new(),
             export_characters: Avm1PropertyMap::new(),
             jpeg_tables: None,
@@ -137,17 +141,33 @@ impl<'gc> MovieLibrary<'gc> {
     pub fn register_character(&mut self, id: CharacterId, character: Character<'gc>) -> bool {
         use std::collections::hash_map::Entry;
         match self.characters.entry(id) {
-            Entry::Vacant(e) => {
+            Entry::Vacant(e) if !self.shapes.contains_key(&id) => {
                 if let Character::Font(font) = character {
                     self.fonts.register(font);
                 }
                 e.insert(character);
                 true
             }
-            Entry::Occupied(_) => {
+            _ => {
                 tracing::error!("Character ID collision: Tried to register ID {} twice", id);
                 false
             }
+        }
+    }
+
+    pub fn register_shape(&mut self, id: CharacterId, data: Rc<ShapeData>) {
+        if self.contains_character(id) {
+            tracing::error!("Character ID collision: Tried to register ID {} twice", id);
+        } else {
+            self.shapes.insert(id, data);
+        }
+    }
+
+    /// Creates the `GraphicShared` of a shape registered by `register_shape`.
+    pub fn materialize(&mut self, id: CharacterId, mc: &Mutation<'gc>) {
+        if let Some(data) = self.shapes.remove(&id) {
+            let graphic = GraphicShared::from_swf_tag(mc, id, data, self.swf);
+            self.characters.insert(id, Character::Graphic(graphic));
         }
     }
 
@@ -188,7 +208,7 @@ impl<'gc> MovieLibrary<'gc> {
     }
 
     pub fn contains_character(&self, id: CharacterId) -> bool {
-        self.characters.contains_key(&id)
+        self.characters.contains_key(&id) || self.shapes.contains_key(&id)
     }
 
     pub fn character_by_id(&self, id: CharacterId) -> Option<Character<'gc>> {
@@ -215,10 +235,11 @@ impl<'gc> MovieLibrary<'gc> {
     /// Instantiates the library item with the given character ID into a display object.
     /// The object must then be post-instantiated before being used.
     pub fn instantiate_by_id(
-        &self,
+        &mut self,
         id: CharacterId,
         mc: &Mutation<'gc>,
     ) -> Option<DisplayObject<'gc>> {
+        self.materialize(id, mc);
         if let Some(&character) = self.characters.get(&id) {
             self.instantiate_display_object(id, character, mc)
         } else {
@@ -291,7 +312,12 @@ impl<'gc> MovieLibrary<'gc> {
 
     /// Returns the `Graphic` with the given character ID.
     /// Returns `None` if the ID does not exist or is not a `Graphic`.
-    pub fn get_graphic(&self, id: CharacterId) -> Option<Gc<'gc, GraphicShared<'gc>>> {
+    pub fn get_graphic(
+        &mut self,
+        id: CharacterId,
+        mc: &Mutation<'gc>,
+    ) -> Option<Gc<'gc, GraphicShared<'gc>>> {
+        self.materialize(id, mc);
         if let Some(&Character::Graphic(graphic)) = self.characters.get(&id) {
             Some(graphic)
         } else {
