@@ -50,6 +50,8 @@ pub const LAZY_HOVER_PICK: u32 = 1 << 9;
 pub const TEXT_NO_MASK: u32 = 1 << 10;
 /// Lay out autosized, unwrapped, left-aligned text once instead of twice.
 pub const TEXT_ONE_LAYOUT: u32 = 1 << 11;
+/// Resolve each distinct font style once per text layout instead of once per span.
+pub const FONT_SET_MEMO: u32 = 1 << 12;
 
 /// Every optional optimization (empty without the `inexact` feature).
 #[cfg(feature = "inexact")]
@@ -133,6 +135,13 @@ pub const ALL: &[Optimization] = &[Optimization {
         label: "Lay out text once",
         gives_up: "Auto-sized, unwrapped, left-aligned text fields skip a second layout pass that \
             should give the same result. Text could land slightly differently if it doesn't.",
+    },
+    Optimization {
+        bit: FONT_SET_MEMO,
+        key: "font_set_memo",
+        label: "Look up each text font once per layout",
+        gives_up: "Spans with the same font, bold and italic share one font lookup within a text \
+            layout. Should look the same; a missing-font warning is logged once, not per span.",
     },
 ];
 #[cfg(not(feature = "inexact"))]

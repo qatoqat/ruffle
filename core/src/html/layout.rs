@@ -7,7 +7,7 @@ use crate::html::dimensions::{BoxBounds, Position, Size};
 use crate::html::layout::context::LayoutContext;
 use crate::html::text_format::{FormatSpans, TextFormat, TextSpan};
 use crate::html::wrap_line;
-use crate::string::WStr;
+use crate::string::{WStr, WString};
 use crate::tag_utils::SwfMovie;
 use gc_arena::Collect;
 use std::cmp::{Ordering, max, min};
@@ -109,6 +109,9 @@ pub struct LayoutBuilder<'a, 'gc> {
 
     /// The total width of the text field being laid out.
     max_bounds: Twips,
+
+    /// Fonts already resolved in this layout, by (face, bold, italic).
+    font_memo: Vec<(WString, bool, bool, FontSet<'gc>)>,
 }
 
 impl<'a, 'gc> LayoutBuilder<'a, 'gc> {
@@ -140,6 +143,7 @@ impl<'a, 'gc> LayoutBuilder<'a, 'gc> {
             is_input: params.is_input,
             is_word_wrap: params.is_word_wrap,
             font_type: params.font_type,
+            font_memo: Vec::new(),
         }
     }
 
@@ -509,6 +513,24 @@ impl<'a, 'gc> LayoutBuilder<'a, 'gc> {
     }
 
     fn resolve_font(&mut self, span: &TextSpan) -> FontSet<'gc> {
+        if !crate::inexact::on(crate::inexact::FONT_SET_MEMO) {
+            return self.resolve_font_uncached(span);
+        }
+        let (bold, italic) = (span.style.bold, span.style.italic);
+        if let Some((.., set)) = self
+            .font_memo
+            .iter()
+            .find(|(f, b, i, _)| *b == bold && *i == italic && *f == span.font.face)
+        {
+            return *set;
+        }
+        let set = self.resolve_font_uncached(span);
+        self.font_memo
+            .push((span.font.face.clone(), bold, italic, set));
+        set
+    }
+
+    fn resolve_font_uncached(&mut self, span: &TextSpan) -> FontSet<'gc> {
         fn new_empty_font<'gc>(
             context: &mut dyn LayoutContext<'gc>,
             span: &TextSpan,
