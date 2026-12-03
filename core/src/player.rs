@@ -1638,7 +1638,14 @@ impl Player {
                 && changed_mouse_buttons.is_empty()
                 && context.mouse_data.hovered.is_some();
 
-            let new_over_object = if mouse_in_stage {
+            // The pick only matters when hover is re-evaluated or a removed hover is re-resolved.
+            let pick_needed = !skip_mouse_hover
+                || !crate::inexact::on(crate::inexact::LAZY_HOVER_PICK)
+                || context.mouse_data.hovered.is_some_and(|h| {
+                    let h = h.as_displayobject();
+                    !h.visible() || (!h.movie().is_action_script_3() && h.avm1_removed())
+                });
+            let new_over_object = if mouse_in_stage && pick_needed {
                 run_mouse_pick(context, true)
             } else {
                 None

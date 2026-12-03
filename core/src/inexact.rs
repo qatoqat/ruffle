@@ -43,6 +43,9 @@ pub const NO_MSAA_SUPERSAMPLED: u32 = 1 << 7;
 /// Masks whose masked content drew nothing are dropped from the frame's commands.
 pub const EMPTY_MASKS: u32 = 1 << 8;
 
+/// Skip the per-frame mouse pick when the mouse is idle and the hover can't change.
+pub const LAZY_HOVER_PICK: u32 = 1 << 9;
+
 /// Every optional optimization (empty without the `inexact` feature).
 #[cfg(feature = "inexact")]
 pub const ALL: &[Optimization] = &[Optimization {
@@ -104,6 +107,13 @@ pub const ALL: &[Optimization] = &[Optimization {
         label: "Skip masks over nothing",
         gives_up: "A mask whose masked content draws nothing is left out instead of being drawn \
             and cleared. Should look the same; costs less graphics work.",
+    },
+    Optimization {
+        bit: LAZY_HOVER_PICK,
+        key: "lazy_hover_pick",
+        label: "Only hit-test the mouse when it moves",
+        gives_up: "While the mouse is still and nothing hovered vanished, the objects under it are \
+            not searched each frame. The result was unused then, so it should behave the same.",
     },
 ];
 #[cfg(not(feature = "inexact"))]
