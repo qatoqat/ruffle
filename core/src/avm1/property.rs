@@ -49,19 +49,24 @@ static NEXT_PROPERTY_ID: AtomicU32 = AtomicU32::new(1);
 #[collect(no_drop)]
 pub struct Property<'gc> {
     id: u32,
-    data: Value<'gc>,
-    /// A virtual property's getter and setter (rare: kept apart so stored properties stay small).
-    accessors: Option<Box<(Object<'gc>, Option<Object<'gc>>)>>,
+    slot: Slot<'gc>,
     #[collect(require_static)]
     attributes: Attribute,
+}
+
+/// Virtual properties (rare) are boxed, still carrying their stored data, so stored ones stay small.
+#[derive(Clone, Collect)]
+#[collect(no_drop)]
+enum Slot<'gc> {
+    Data(Value<'gc>),
+    Virtual(Box<(Object<'gc>, Option<Object<'gc>>, Value<'gc>)>),
 }
 
 impl<'gc> Property<'gc> {
     pub fn new_stored(data: Value<'gc>, attributes: Attribute) -> Self {
         Self {
             id: NEXT_PROPERTY_ID.fetch_add(1, Ordering::Relaxed),
-            data,
-            accessors: None,
+            slot: Slot::Data(data),
             attributes,
         }
     }
@@ -73,8 +78,7 @@ impl<'gc> Property<'gc> {
     ) -> Self {
         Self {
             id: NEXT_PROPERTY_ID.fetch_add(1, Ordering::Relaxed),
-            data: Value::Undefined,
-            accessors: Some(Box::new((getter, setter))),
+            slot: Slot::Virtual(Box::new((getter, setter, Value::Undefined))),
             attributes,
         }
     }
@@ -85,15 +89,24 @@ impl<'gc> Property<'gc> {
     }
 
     pub fn data(&self) -> Value<'gc> {
-        self.data
+        match &self.slot {
+            Slot::Data(v) => *v,
+            Slot::Virtual(a) => a.2,
+        }
     }
 
     pub fn getter(&self) -> Option<Object<'gc>> {
-        self.accessors.as_ref().map(|a| a.0)
+        match &self.slot {
+            Slot::Data(_) => None,
+            Slot::Virtual(a) => Some(a.0),
+        }
     }
 
     pub fn setter(&self) -> Option<Object<'gc>> {
-        self.accessors.as_ref().and_then(|a| a.1)
+        match &self.slot {
+            Slot::Data(_) => None,
+            Slot::Virtual(a) => a.1,
+        }
     }
 
     /// Store data on this property, ignoring virtual setters.
@@ -101,7 +114,10 @@ impl<'gc> Property<'gc> {
     /// Read-only properties are not affected.
     pub fn set_data(&mut self, data: Value<'gc>) {
         if self.is_overwritable() {
-            self.data = data;
+            match &mut self.slot {
+                Slot::Data(v) => *v = data,
+                Slot::Virtual(a) => a.2 = data,
+            }
             // Overwriting a property also clears SWF version requirements.
             self.attributes.remove(Attribute::VERSION_MASK);
         }
@@ -109,7 +125,8 @@ impl<'gc> Property<'gc> {
 
     /// Make this property virtual by attaching a getter/setter to it.
     pub fn set_virtual(&mut self, getter: Object<'gc>, setter: Option<Object<'gc>>) {
-        self.accessors = Some(Box::new((getter, setter)));
+        let data = self.data();
+        self.slot = Slot::Virtual(Box::new((getter, setter, data)));
     }
 
     /// List this property's attributes.
@@ -135,7 +152,7 @@ impl<'gc> Property<'gc> {
     }
 
     pub fn is_virtual(&self) -> bool {
-        self.accessors.is_some()
+        matches!(self.slot, Slot::Virtual(_))
     }
 
     /// Checks if this property is accessible in the given SWF version.
@@ -152,7 +169,7 @@ impl<'gc> Property<'gc> {
 impl fmt::Debug for Property<'_> {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.debug_struct("Property")
-            .field("data", &self.data)
+            .field("data", &self.data())
             .field("getter", &self.getter())
             .field("setter", &self.setter())
             .field("attributes", &self.attributes)
