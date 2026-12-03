@@ -1,47 +1,69 @@
+use gc_arena::collect::Trace;
 use gc_arena::{Collect, Gc};
 use ruffle_wstr::{WStr, WString, panic_on_invalid_length, ptr as wptr, wstr_impl_traits};
 use std::cell::Cell;
+use std::mem::ManuallyDrop;
 use std::ops::Deref;
 
 /// Internal representation of `AvmAtom`s and (owned) `AvmString`s.
 ///
 /// Using this type directly is dangerous, as it can be used to violate
 /// the interning invariants.
-#[derive(Collect)]
-#[collect(unsafe_drop)]
 pub struct AvmStringRepr<'gc> {
-    #[collect(require_static)]
     ptr: *mut (),
 
     // Length and is_wide bit.
-    #[collect(require_static)]
     meta: wptr::WStrMetadata,
 
-    // We abuse WStrMetadata to store capacity and is_interned bit.
-    // If a string is Static or Dependent, the capacity should always be 0.
-    capacity: Cell<wptr::WStrMetadata>,
+    interned: Cell<bool>,
 
-    // If a string is Static or Dependent, this should always be 0.
+    // If true, `extra.owner` is active, otherwise `extra.owned`.
+    dependent: bool,
+
+    extra: Extra<'gc>,
+}
+
+union Extra<'gc> {
+    owned: ManuallyDrop<Owned>,
+    // The owner is assumed to be non-dynamic.
+    owner: Gc<'gc, AvmStringRepr<'gc>>,
+}
+
+struct Owned {
+    // If a string is Static, the capacity should always be 0.
+    capacity: u32,
+
+    // If a string is Static, this should always be 0.
     // If a string is Owned, this indicates used chars, including dependents.
     // Example: assume a string a="abc" has 10 bytes of capacity (chars_used=3).
     // Then, with a+"d", we produce a dependent string and owner's chars_used becomes 4.
     // len <= chars_used <= capacity.
     chars_used: Cell<u32>,
+}
 
-    // If Some, the string is Dependent. The owner is assumed to be non-dynamic.
-    owner: Option<Gc<'gc, Self>>,
+// SAFETY: the only Gc pointer is `extra.owner`, traced exactly when it is the active variant.
+unsafe impl<'gc> Collect<'gc> for AvmStringRepr<'gc> {
+    fn trace<C: Trace<'gc>>(&self, cc: &mut C) {
+        if let Some(owner) = self.owner() {
+            cc.trace_gc(Gc::erase(owner));
+        }
+    }
 }
 
 impl<'gc> AvmStringRepr<'gc> {
     pub fn from_raw(s: WString, interned: bool) -> Self {
         let (ptr, meta, cap) = s.into_raw_parts();
-        let capacity = Cell::new(wptr::WStrMetadata::new32(cap, interned));
         Self {
             ptr,
             meta,
-            capacity,
-            chars_used: Cell::new(meta.len32()),
-            owner: None,
+            interned: Cell::new(interned),
+            dependent: false,
+            extra: Extra {
+                owned: ManuallyDrop::new(Owned {
+                    capacity: cap,
+                    chars_used: Cell::new(meta.len32()),
+                }),
+            },
         }
     }
 
@@ -64,13 +86,22 @@ impl<'gc> AvmStringRepr<'gc> {
         wstr: &'gc WStr,
         interned: bool,
     ) -> Self {
+        let extra = match owner {
+            Some(owner) => Extra { owner },
+            None => Extra {
+                owned: ManuallyDrop::new(Owned {
+                    capacity: 0,
+                    chars_used: Cell::new(0),
+                }),
+            },
+        };
         Self {
-            owner,
             ptr: wstr as *const WStr as *mut (),
             // SAFETY: `&WStr` references always have valid metadata
             meta: unsafe { wptr::WStrMetadata::of(wstr) },
-            chars_used: Cell::new(0),
-            capacity: Cell::new(wptr::WStrMetadata::new32(0, interned)),
+            interned: Cell::new(interned),
+            dependent: owner.is_some(),
+            extra,
         }
     }
 
@@ -82,6 +113,7 @@ impl<'gc> AvmStringRepr<'gc> {
         }
 
         let left_origin = left.owner().unwrap_or(left);
+        let origin = left_origin.owned().expect("owner is never dependent");
         let char_size = if left.is_wide() { 2 } else { 1 };
         /*
             assumptions:
@@ -109,13 +141,13 @@ impl<'gc> AvmStringRepr<'gc> {
             */
 
             let first_available =
-                left_origin_ptr.add(char_size * left_origin.chars_used.get() as usize);
+                left_origin_ptr.add(char_size * origin.chars_used.get() as usize);
             let first_requested = left_ptr.add(char_size * left.len());
 
             let mut chars_available = 0;
             if std::ptr::eq(first_available, first_requested) {
                 let left_capacity_end =
-                    left_origin_ptr.add(char_size * left_origin.capacity.get().len());
+                    left_origin_ptr.add(char_size * origin.capacity as usize);
                 chars_available =
                     ((left_capacity_end as usize) - (first_available as usize)) / char_size;
             }
@@ -124,13 +156,13 @@ impl<'gc> AvmStringRepr<'gc> {
                 let right_ptr = right as *const WStr as *const () as *const u8;
                 std::ptr::copy_nonoverlapping(right_ptr, first_available, char_size * right.len());
 
-                let new_chars_used: usize = left_origin.chars_used.get() as usize + right.len();
+                let new_chars_used: usize = origin.chars_used.get() as usize + right.len();
                 if new_chars_used >= u32::MAX as usize {
                     // This isn't really about the string length,
                     // but it's close enough?
                     panic_on_invalid_length(new_chars_used);
                 }
-                left_origin.chars_used.set(new_chars_used as u32);
+                origin.chars_used.set(new_chars_used as u32);
 
                 let new_len = left.len() + right.len();
                 if new_len > WStr::MAX_LEN {
@@ -152,12 +184,19 @@ impl<'gc> AvmStringRepr<'gc> {
 
     #[inline]
     pub fn is_dependent(&self) -> bool {
-        self.owner.is_some()
+        self.dependent
     }
 
     #[inline]
     pub fn owner(&self) -> Option<Gc<'gc, Self>> {
-        self.owner
+        // SAFETY: `dependent` tells which variant is active.
+        self.dependent.then(|| unsafe { self.extra.owner })
+    }
+
+    #[inline]
+    fn owned(&self) -> Option<&Owned> {
+        // SAFETY: `dependent` tells which variant is active.
+        (!self.dependent).then(|| unsafe { &*self.extra.owned })
     }
 
     #[inline]
@@ -167,25 +206,22 @@ impl<'gc> AvmStringRepr<'gc> {
     }
 
     pub fn is_interned(&self) -> bool {
-        self.capacity.get().is_wide()
+        self.interned.get()
     }
 
     pub(crate) fn mark_interned(&self) {
         if self.is_dependent() {
             panic!("bug: we interned a dependent string");
         }
-        let cap = self.capacity.get();
-        let new_cap = wptr::WStrMetadata::new32(cap.len32(), true);
-        self.capacity.set(new_cap);
+        self.interned.set(true);
     }
 }
 
 impl Drop for AvmStringRepr<'_> {
     fn drop(&mut self) {
-        let cap = self.capacity.get().len32();
+        let cap = self.owned().map_or(0, |o| o.capacity);
         if cap > 0 {
             // SAFETY: we drop the `WString` we logically own.
-            debug_assert!(self.owner.is_none());
             let _ = unsafe { WString::from_raw_parts(self.ptr, self.meta, cap) };
         } else {
             // Nothing to do, this is a Static or a Dependant string.
@@ -211,3 +247,5 @@ impl Default for AvmStringRepr<'_> {
 }
 
 wstr_impl_traits!(impl['gc] for AvmStringRepr<'gc>);
+
+const _: () = assert!(std::mem::size_of::<AvmStringRepr<'static>>() == 24);
