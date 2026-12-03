@@ -267,6 +267,16 @@ impl<'gc> Avm2<'gc> {
         self.system_class_defs.as_ref().unwrap()
     }
 
+    /// Like `classes` but None before AVM2 initialization.
+    pub fn try_classes(&self) -> Option<&SystemClasses<'gc>> {
+        self.system_classes.as_ref()
+    }
+
+    /// Like `class_defs` but returns None before AVM2 initialization.
+    pub fn try_class_defs(&self) -> Option<&SystemClassDefs<'gc>> {
+        self.system_class_defs.as_ref()
+    }
+
     pub fn toplevel_global_object(&self) -> Option<Object<'gc>> {
         self.toplevel_global_object
     }

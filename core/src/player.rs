@@ -2637,6 +2637,12 @@ impl Player {
                     return true;
                 }
                 data.borrow_mut(fc).library.drop_dead_movies(fc);
+                if let Some(defs) = data.borrow().avm2.try_class_defs() {
+                    defs.generic_vector.drop_dead_applications(fc);
+                }
+                if let Some(classes) = data.borrow().avm2.try_classes() {
+                    classes.generic_vector.drop_dead_applications(fc);
+                }
                 false
             });
             let marked = arena.finish_marking().expect("marking can always finish");

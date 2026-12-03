@@ -74,7 +74,7 @@ pub struct ClassObjectData<'gc> {
     /// as `None` here. AVM2 considers both applications to be separate
     /// classes, though we consider the parameter to be the class `Object` when
     /// we get a param of `null`.
-    applications: RefLock<FnvHashMap<Option<Class<'gc>>, ClassObject<'gc>>>,
+    applications: RefLock<Applications<'gc>>,
 
     /// VTable used for instances of this class.
     ///
@@ -82,6 +82,34 @@ pub struct ClassObjectData<'gc> {
     /// `init_instance_vtable` method should be called to replace it with the
     /// real vtable.
     instance_vtable: Lock<VTable<'gc>>,
+}
+
+/// A generic class's applications, traced weakly: a `Vector.<RoomClass>` no longer used keeps
+/// neither itself nor the room's class alive (see `ClassObject::drop_dead_applications`).
+#[derive(Clone, Default)]
+struct Applications<'gc>(FnvHashMap<Option<Class<'gc>>, ClassObject<'gc>>);
+
+unsafe impl<'gc> Collect<'gc> for Applications<'gc> {
+    fn trace<C: gc_arena::collect::Trace<'gc>>(&self, cc: &mut C) {
+        for (param, class) in &self.0 {
+            if let Some(param) = param {
+                param.trace_weak(cc);
+            }
+            cc.trace(&Gc::downgrade(class.0));
+        }
+    }
+}
+
+impl<'gc> ClassObject<'gc> {
+    /// Forgets applications whose class or parameter nothing else reaches (GC finalization).
+    pub fn drop_dead_applications(self, fc: &gc_arena::Finalization<'gc>) {
+        unlock!(Gc::write(fc, self.0), ClassObjectData, applications)
+            .borrow_mut()
+            .0
+            .retain(|param, class| {
+                !param.is_some_and(|p| p.is_dead(fc)) && !Gc::is_dead(fc, class.0)
+            });
+    }
 }
 
 impl<'gc> ClassObject<'gc> {
@@ -659,6 +687,7 @@ impl<'gc> ClassObject<'gc> {
     ) {
         unlock!(Gc::write(mc, self.0), ClassObjectData, applications)
             .borrow_mut()
+            .0
             .insert(param, cls);
     }
 
@@ -670,7 +699,7 @@ impl<'gc> ClassObject<'gc> {
     ) -> ClassObject<'gc> {
         let self_class = self.inner_class_definition();
 
-        if let Some(application) = self.0.applications.borrow().get(&class_param) {
+        if let Some(application) = self.0.applications.borrow().0.get(&class_param) {
             return *application;
         }
 
@@ -694,6 +723,7 @@ impl<'gc> ClassObject<'gc> {
             applications
         )
         .borrow_mut()
+        .0
         .insert(class_param, class_object);
 
         class_object

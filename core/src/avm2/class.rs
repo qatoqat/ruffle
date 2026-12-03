@@ -21,8 +21,9 @@ use crate::string::{AvmString, WString};
 use bitflags::bitflags;
 use fnv::FnvHashMap;
 use gc_arena::barrier::unlock;
+use gc_arena::collect::Trace;
 use gc_arena::lock::{OnceLock, RefLock};
-use gc_arena::{Collect, Gc, Lock, Mutation};
+use gc_arena::{Collect, Finalization, Gc, Lock, Mutation};
 use swf::avm2::types::Trait as AbcTrait;
 
 use std::cell::{Cell, Ref};
@@ -179,12 +180,11 @@ pub struct ClassData<'gc> {
     cell: RefLock<ClassDataMut<'gc>>,
 }
 
-#[derive(Collect)]
-#[collect(no_drop)]
 struct ClassDataMut<'gc> {
     /// Maps a type parameter to the application of this class with that parameter.
     ///
-    /// Only applicable if this class is generic.
+    /// Only applicable if this class is generic. Traced weakly so a dead room class does not
+    /// keep its Vector.<RoomClass> entry (and that class's library) alive.
     applications: FnvHashMap<Option<Class<'gc>>, Class<'gc>>,
 
     /// The ClassObjects for this class.
@@ -192,6 +192,18 @@ struct ClassDataMut<'gc> {
     /// However, a swf can run `newclass` multiple times on the same class
     /// to create multiple `ClassObjects`.
     class_objects: Vec<ClassObject<'gc>>,
+}
+
+unsafe impl<'gc> Collect<'gc> for ClassDataMut<'gc> {
+    fn trace<C: Trace<'gc>>(&self, cc: &mut C) {
+        for (key, val) in &self.applications {
+            if let Some(k) = key {
+                k.trace_weak(cc);
+            }
+            val.trace_weak(cc);
+        }
+        self.class_objects.trace(cc);
+    }
 }
 
 impl PartialEq for Class<'_> {
@@ -254,6 +266,16 @@ impl<'gc> Class<'gc> {
 
     pub fn as_ptr(self) -> *const () {
         Gc::as_ptr(self.0).cast()
+    }
+
+    /// Prunes dead `applications` entries (call during GC finalization).
+    pub fn drop_dead_applications(self, fc: &Finalization<'gc>) {
+        unlock!(Gc::write(fc, self.0), ClassData, cell)
+            .borrow_mut()
+            .applications
+            .retain(|key, val| {
+                key.as_ref().map_or(true, |k| !k.is_dead(fc)) && !val.is_dead(fc)
+            });
     }
 
     /// Create an unlinked class from its name, superclass, and traits.
