@@ -369,6 +369,16 @@ impl<'gc> Avm2<'gc> {
         Self::dispatch_event_internal(context, event, target, false)
     }
 
+    /// Whether an event of `event_type` dispatched at `target` could reach any listener.
+    pub fn may_have_listeners(
+        context: &mut UpdateContext<'gc>,
+        target: Object<'gc>,
+        event_type: &str,
+    ) -> bool {
+        let event_type = AvmString::new_utf8(context.gc(), event_type);
+        events::may_have_listeners(context.gc(), target, event_type)
+    }
+
     /// Simulate dispatching an event.
     ///
     /// This method is similar to [`Self::dispatch_event`],

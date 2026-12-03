@@ -183,17 +183,6 @@ impl<'gc> DispatchList<'gc> {
         self.0.get(&event)
     }
 
-    /// Get all of the event handlers for a given event type, for mutation.
-    ///
-    /// If the event type does not exist, it will be added to the dispatch
-    /// list.
-    fn get_event_mut(
-        &mut self,
-        event: AvmString<'gc>,
-    ) -> &mut BTreeMap<i32, Vec<EventHandler<'gc>>> {
-        self.0.entry(event).or_default()
-    }
-
     /// Get a single priority level of event handlers for a given event type,
     /// for mutation.
     fn get_event_priority_mut(
@@ -247,7 +236,10 @@ impl<'gc> DispatchList<'gc> {
     ) {
         let old_handler = EventHandler::new(handler, use_capture);
 
-        for set in self.get_event_mut(event).values_mut() {
+        let Some(event_sheaf) = self.0.get_mut(&event) else {
+            return;
+        };
+        for set in event_sheaf.values_mut() {
             if let Some(pos) = set.iter().position(|h| *h == old_handler) {
                 set.remove(pos);
             }
@@ -280,8 +272,9 @@ impl<'gc> DispatchList<'gc> {
         event: AvmString<'gc>,
         use_capture: bool,
     ) -> impl 'a + Iterator<Item = FunctionObject<'gc>> {
-        self.get_event_mut(event)
-            .iter()
+        self.get_event(event)
+            .into_iter()
+            .flatten()
             .rev()
             .flat_map(|(_p, v)| v.iter())
             .filter(move |eh| eh.use_capture == use_capture)
@@ -348,6 +341,37 @@ pub fn parent_of(target: Object<'_>) -> Option<Object<'_>> {
     }
 
     None
+}
+
+/// Whether dispatching `event_type` at `target` could reach any listener,
+/// considering the same ancestor chain `dispatch_event` walks.
+pub fn may_have_listeners<'gc>(
+    mc: &gc_arena::Mutation<'gc>,
+    target: Object<'gc>,
+    event_type: AvmString<'gc>,
+) -> bool {
+    if target.get_slot(slots::TARGET).as_object().is_some() {
+        return true;
+    }
+    let has = |obj: Object<'gc>| {
+        obj.get_slot(slots::DISPATCH_LIST)
+            .as_object()
+            .and_then(|l| l.as_dispatch_mut(mc).map(|d| d.has_event_listener(event_type)))
+            .unwrap_or(false)
+    };
+    if has(target) {
+        return true;
+    }
+    let mut parent = target.as_display_object().and_then(|dobj| dobj.parent());
+    while let Some(parent_dobj) = parent {
+        if let Some(parent_obj) = parent_dobj.object2()
+            && has(parent_obj.into())
+        {
+            return true;
+        }
+        parent = parent_dobj.parent();
+    }
+    false
 }
 
 /// Call all of the event handlers on a given target.
