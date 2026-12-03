@@ -2658,7 +2658,8 @@ impl Player {
             if let Some(mut avm1_activation) =
                 Activation::try_from_stub(context, ActivationIdentifier::root("[Flush]"))
             {
-                for so in avm1_activation.context.avm1_shared_objects.clone().values() {
+                let objects: Vec<_> = avm1_activation.context.avm1_shared_objects.values().copied().collect();
+                for so in &objects {
                     if let Err(e) =
                         crate::avm1::globals::shared_object::flush(&mut avm1_activation, *so, &[])
                     {
@@ -2668,7 +2669,8 @@ impl Player {
             }
 
             let mut avm2_activation = Avm2Activation::from_nothing(context);
-            for so in avm2_activation.context.avm2_shared_objects.clone().values() {
+            let objects: Vec<_> = avm2_activation.context.avm2_shared_objects.values().copied().collect();
+            for so in &objects {
                 if crate::avm2::globals::flash::net::shared_object::flush_impl(
                     &mut avm2_activation,
                     *so,

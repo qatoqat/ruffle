@@ -255,7 +255,6 @@ pub(crate) fn flush<'gc>(
         .get(istr!("data"), activation)?
         .coerce_to_object_or_bare(activation)?;
     let mut lso = new_lso(activation, &name, data);
-    flash_lso::write::write_to_bytes(&mut lso).unwrap_or_default();
     // Flash does not write empty LSOs to disk
     if lso.body.is_empty() {
         Ok(true.into())
