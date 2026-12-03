@@ -14,40 +14,49 @@ use swf::{Point, Twips};
 /// built again where needed (registering it, hit tests, sharp text at a new size), which is
 /// rare, instead of holding every glyph's records for good.
 struct SwfGlyph {
-    glyph: swf::Glyph,
-    /// The glyph's shape in its movie's data, when the tag was read with
-    /// `read_define_font_2_ranges` (`glyph` then holds no shape of its own).
-    bytes: Option<crate::tag_utils::SwfSlice>,
+    source: SwfGlyphSource,
     /// Its shape's bounds, once worked out.
     bounds: Option<swf::Rectangle<Twips>>,
     // Handle to registered shape, loaded lazily on first render of this glyph.
     handle: Option<ShapeHandle>,
-    // Its sharp-text bitmaps (see `raster`).
-    raster: RasterCache,
+    // Its sharp-text bitmaps (see `raster`), made on first sharp draw.
+    raster: Option<Box<RasterCache>>,
 }
 
-impl SwfGlyph {
+#[derive(Debug, Clone)]
+enum SwfGlyphSource {
+    Glyph(swf::Glyph),
+    /// The glyph's shape in its movie's data, when the tag was read with
+    /// `read_define_font_2_ranges`, with the font's bounds for it.
+    Bytes(crate::tag_utils::SwfSlice, Option<swf::Rectangle<Twips>>),
+}
+
+impl SwfGlyphSource {
     /// The glyph's outline.
     fn records(&self) -> std::borrow::Cow<'_, [swf::ShapeRecord]> {
-        match &self.bytes {
-            Some(bytes) => swf::read::Reader::new(bytes.data(), bytes.swf_version())
+        match self {
+            Self::Bytes(bytes, _) => swf::read::Reader::new(bytes.data(), bytes.swf_version())
                 .read_glyph_shape()
                 .unwrap_or_default()
                 .into(),
-            None => self.glyph.records(),
+            Self::Glyph(glyph) => glyph.records(),
         }
     }
+}
 
+impl SwfGlyph {
     fn shape(&self) -> swf::Shape {
-        if self.bytes.is_some() {
-            let glyph = swf::Glyph {
-                shape_records: self.records().into_owned(),
+        let glyph = match &self.source {
+            SwfGlyphSource::Glyph(glyph) => glyph.clone(),
+            SwfGlyphSource::Bytes(_, bounds) => swf::Glyph {
+                shape_records: self.source.records().into_owned(),
                 raw_shape: None,
-                ..self.glyph.clone()
-            };
-            return ruffle_render::shape_utils::swf_glyph_to_shape(glyph);
-        }
-        ruffle_render::shape_utils::swf_glyph_to_shape(self.glyph.clone())
+                code: 0,
+                advance: 0,
+                bounds: *bounds,
+            },
+        };
+        ruffle_render::shape_utils::swf_glyph_to_shape(glyph)
     }
 
     fn bounds(&mut self) -> swf::Rectangle<Twips> {
@@ -182,11 +191,13 @@ impl Glyph {
         Self {
             advance: Twips::new(swf_glyph.advance.into()),
             shape: GlyphShape::Swf(Box::new(RefCell::new(SwfGlyph {
-                bytes,
-                glyph: swf_glyph,
+                source: match bytes {
+                    Some(bytes) => SwfGlyphSource::Bytes(bytes, swf_glyph.bounds),
+                    None => SwfGlyphSource::Glyph(swf_glyph),
+                },
                 bounds: None,
                 handle: None,
-                raster: RasterCache::default(),
+                raster: None,
             }))),
             character,
         }
@@ -304,14 +315,9 @@ impl Glyph {
         let (ox, oy) = (m.tx.get() as f32 / 20.0, m.ty.get() as f32 / 20.0);
         let (ix, iy) = (ox.floor(), oy.round());
         let mut glyph = glyph.borrow_mut();
-        let SwfGlyph { glyph, bytes, raster: cache, .. } = &mut *glyph;
-        let records = || match bytes {
-            Some(bytes) => swf::read::Reader::new(bytes.data(), bytes.swf_version())
-                .read_glyph_shape()
-                .unwrap_or_default()
-                .into(),
-            None => glyph.records(),
-        };
+        let SwfGlyph { source, raster: cache, .. } = &mut *glyph;
+        let cache = cache.get_or_insert_default();
+        let records = || source.records();
         let Some(raster) = cache.get(records, m.a, m.d, ox - ix, oy - iy, context.renderer)
         else {
             return false;
