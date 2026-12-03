@@ -583,6 +583,10 @@ impl<'gc> VTable<'gc> {
             )
         };
         let Value::Object(object) = receiver else {
+            // Strings are keyed by pointer, so caching them would grow the map forever.
+            if matches!(receiver, Value::String(_)) {
+                return new(context);
+            }
             if let Some(fo) = full_method.method.bound_primitives(context.gc()).get(&ValueKey(receiver)) {
                 return *fo;
             }
