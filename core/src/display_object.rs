@@ -15,13 +15,14 @@ use crate::vminterface::Instantiator;
 use bitflags::bitflags;
 use gc_arena::barrier::{Write, unlock};
 use gc_arena::lock::Lock;
+use gc_arena::collect::Trace;
 use gc_arena::{Collect, Gc, Mutation};
 use ruffle_macros::{enum_trait_object, istr};
 use ruffle_render::matrix::Matrix;
 use ruffle_render::perspective_projection::PerspectiveProjection;
 use ruffle_render::pixel_bender::PixelBenderShaderHandle;
 use ruffle_render::transform::{Transform, TransformStack};
-use std::cell::{Cell, Ref, RefCell, RefMut};
+use std::cell::{Cell, OnceCell, Ref, RefCell, RefMut};
 use std::fmt::Debug;
 use std::hash::Hash;
 use std::num::NonZero;
@@ -307,8 +308,6 @@ pub struct DisplayObjectBase<'gc> {
     #[collect(require_static)]
     motion: RefCell<motion::Motion>,
     color_transform: Cell<ColorTransform>,
-    perspective_projection: Cell<Option<PerspectiveProjection>>,
-    tz: Cell<f64>,
 
     // Cached transform properties `_xscale`, `_yscale`, `_rotation`.
     // These are expensive to calculate, so they will be calculated and cached
@@ -318,35 +317,18 @@ pub struct DisplayObjectBase<'gc> {
     scale_y: Cell<Percent>,
     skew: Cell<f64>,
 
-    /// The sound transform of sounds playing via this display object.
-    sound_transform: Cell<SoundTransform>,
-
     /// The display object that we are being masked by.
     masker: Lock<Option<DisplayObject<'gc>>>,
 
     /// The display object we are currently masking.
     maskee: Lock<Option<DisplayObject<'gc>>>,
 
-    meta_data: Lock<Option<Avm2Object<'gc>>>,
-
     /// The blend mode used when rendering this display object.
     /// Values other than the default `BlendMode::Normal` implicitly cause cache-as-bitmap behavior.
     blend_mode: Cell<ExtendedBlendMode>,
 
-    #[collect(require_static)]
-
-    /// The opaque background color of this display object.
-    /// The bounding box of the display object will be filled with the given color. This also
-    /// triggers cache-as-bitmap behavior. Only solid backgrounds are supported; the alpha channel
-    /// is ignored.
-    opaque_background: Cell<Option<Color>>,
-
     /// Bit flags for various display object properties.
     flags: Cell<DisplayObjectFlags>,
-
-    /// The 'internal' scroll rect used for rendering and methods like 'localToGlobal'.
-    /// This is updated from 'pre_render'
-    scroll_rect: Cell<Option<Rectangle<Twips>>>,
 
     /// A container's bounds in its own space, by `BoundsMode` (see `cached_local_bounds`); cleared,
     /// with its ancestors', whenever anything below it changes.
@@ -357,6 +339,42 @@ pub struct DisplayObjectBase<'gc> {
     /// made at.
     #[collect(require_static)]
     global: Cell<Option<(u32, Matrix)>>,
+
+    /// Rarely set fields, allocated by the first setter that stores a non-default value.
+    cold: ColdSlot<'gc>,
+}
+
+#[derive(Clone, Default)]
+struct ColdSlot<'gc>(OnceCell<Box<ColdFields<'gc>>>);
+
+unsafe impl<'gc> Collect<'gc> for ColdSlot<'gc> {
+    fn trace<T: Trace<'gc>>(&self, cc: &mut T) {
+        if let Some(meta_data) = self.0.get().and_then(|cold| cold.meta_data.get()) {
+            cc.trace(&meta_data);
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+struct ColdFields<'gc> {
+    perspective_projection: Cell<Option<PerspectiveProjection>>,
+    tz: Cell<f64>,
+
+    /// The sound transform of sounds playing via this display object.
+    sound_transform: Cell<SoundTransform>,
+
+    /// Only written through `&Write<DisplayObjectBase>`, which provides the write barrier.
+    meta_data: Cell<Option<Avm2Object<'gc>>>,
+
+    /// The opaque background color of this display object.
+    /// The bounding box of the display object will be filled with the given color. This also
+    /// triggers cache-as-bitmap behavior. Only solid backgrounds are supported; the alpha channel
+    /// is ignored.
+    opaque_background: Cell<Option<Color>>,
+
+    /// The 'internal' scroll rect used for rendering and methods like 'localToGlobal'.
+    /// This is updated from 'pre_render'
+    scroll_rect: Cell<Option<Rectangle<Twips>>>,
 
     /// The 'next' scroll rect, which we will copy to 'scroll_rect' from 'pre_render'.
     /// This is used by the ActionScript 'DisplayObject.scrollRect' getter, which sees
@@ -395,24 +413,17 @@ impl Default for DisplayObjectBase<'_> {
             matrix: Default::default(),
             motion: Default::default(),
             color_transform: Default::default(),
-            perspective_projection: Default::default(),
-            tz: Cell::new(0.0),
             rotation: Cell::new(Degrees::from_radians(0.0)),
             scale_x: Cell::new(Percent::from_unit(1.0)),
             scale_y: Cell::new(Percent::from_unit(1.0)),
             skew: Cell::new(0.0),
             masker: Lock::new(None),
             maskee: Lock::new(None),
-            meta_data: Lock::new(None),
-            sound_transform: Default::default(),
             blend_mode: Default::default(),
-            opaque_background: Default::default(),
             flags: Cell::new(DisplayObjectFlags::VISIBLE),
-            scroll_rect: Cell::new(None),
             bounds: Cell::new([None; 3]),
             global: Cell::new(None),
-            next_scroll_rect: Default::default(),
-            scaling_grid: Default::default(),
+            cold: Default::default(),
         }
     }
 }
@@ -479,6 +490,18 @@ impl<'gc> DisplayObjectBase<'gc> {
         self.place_frame.set(frame);
     }
 
+    fn cold<R: Default>(&self, f: impl FnOnce(&ColdFields<'gc>) -> R) -> R {
+        self.cold.0.get().map_or_else(R::default, |cold| f(cold))
+    }
+
+    /// Stores into the cold fields, skipping the allocation when `value` is the default.
+    fn set_cold<V: Default + PartialEq>(&self, value: V, f: impl FnOnce(&ColdFields<'gc>, V)) {
+        if self.cold.0.get().is_none() && value == V::default() {
+            return;
+        }
+        f(self.cold.0.get_or_init(Default::default), value)
+    }
+
     fn transform(&self, apply_matrix: bool) -> Transform {
         Transform {
             matrix: if apply_matrix {
@@ -487,8 +510,8 @@ impl<'gc> DisplayObjectBase<'gc> {
                 Matrix::IDENTITY
             },
             color_transform: self.color_transform.get(),
-            perspective_projection: self.perspective_projection.get(),
-            tz: self.tz.get(),
+            perspective_projection: self.perspective_projection(),
+            tz: self.z(),
         }
     }
 
@@ -576,14 +599,15 @@ impl<'gc> DisplayObjectBase<'gc> {
     }
 
     pub fn perspective_projection(&self) -> Option<PerspectiveProjection> {
-        self.perspective_projection.get()
+        self.cold(|c| c.perspective_projection.get())
     }
 
     pub fn set_perspective_projection(
         &self,
         perspective_projection: Option<PerspectiveProjection>,
     ) -> bool {
-        let old = self.perspective_projection.replace(perspective_projection);
+        let old = self.perspective_projection();
+        self.set_cold(perspective_projection, |c, v| c.perspective_projection.set(v));
         perspective_projection != old
     }
 
@@ -614,13 +638,13 @@ impl<'gc> DisplayObjectBase<'gc> {
     }
 
     fn z(&self) -> f64 {
-        self.tz.get()
+        self.cold(|c| c.tz.get())
     }
 
     fn set_z(&self, tz: f64) -> bool {
-        let changed = self.tz.get() != tz;
+        let changed = self.z() != tz;
         self.set_transformed_by_script(true);
-        self.tz.set(tz);
+        self.set_cold(tz.to_bits(), |c, v| c.tz.set(f64::from_bits(v))); // bits: keep -0.0
         changed
     }
 
@@ -865,11 +889,11 @@ impl<'gc> DisplayObjectBase<'gc> {
     }
 
     pub fn sound_transform(&self) -> SoundTransform {
-        self.sound_transform.get()
+        self.cold(|c| c.sound_transform.get())
     }
 
     pub fn set_sound_transform(&self, sound_transform: SoundTransform) {
-        self.sound_transform.set(sound_transform);
+        self.set_cold(sound_transform, |c, v| c.sound_transform.set(v));
     }
 
     fn visible(&self) -> bool {
@@ -901,7 +925,7 @@ impl<'gc> DisplayObjectBase<'gc> {
     /// The opaque background color of this display object.
     /// The bounding box of the display object will be filled with this color.
     fn opaque_background(&self) -> Option<Color> {
-        self.opaque_background.get()
+        self.cold(|c| c.opaque_background.get())
     }
 
     /// The opaque background color of this display object.
@@ -913,8 +937,8 @@ impl<'gc> DisplayObjectBase<'gc> {
             color.a = 255;
             color
         });
-        let changed = self.opaque_background.get() != value;
-        self.opaque_background.set(value);
+        let changed = self.opaque_background() != value;
+        self.set_cold(value, |c, v| c.opaque_background.set(v));
         changed
     }
 
@@ -1058,11 +1082,11 @@ impl<'gc> DisplayObjectBase<'gc> {
     }
 
     fn meta_data(&self) -> Option<Avm2Object<'gc>> {
-        self.meta_data.get()
+        self.cold(|c| c.meta_data.get())
     }
 
     fn set_meta_data(this: &Write<Self>, value: Avm2Object<'gc>) {
-        unlock!(this, Self, meta_data).set(Some(value));
+        this.set_cold(Some(value), |c, v| c.meta_data.set(v));
     }
 
     pub fn has_matrix3d_stub(&self) -> bool {
@@ -2419,17 +2443,17 @@ pub trait TDisplayObject<'gc>:
 
     #[no_dynamic]
     fn scroll_rect(self) -> Option<Rectangle<Twips>> {
-        self.base().scroll_rect.get()
+        self.base().cold(|c| c.scroll_rect.get())
     }
 
     #[no_dynamic]
     fn next_scroll_rect(self) -> Rectangle<Twips> {
-        self.base().next_scroll_rect.get()
+        self.base().cold(|c| c.next_scroll_rect.get())
     }
 
     #[no_dynamic]
     fn set_next_scroll_rect(self, rectangle: Rectangle<Twips>) {
-        self.base().next_scroll_rect.set(rectangle);
+        self.base().set_cold(rectangle, |c, v| c.next_scroll_rect.set(v));
 
         // Scroll rect is natively handled by cacheAsBitmap - don't invalidate self, only parents
         if let Some(parent) = self.parent() {
@@ -2439,12 +2463,12 @@ pub trait TDisplayObject<'gc>:
 
     #[no_dynamic]
     fn scaling_grid(self) -> Rectangle<Twips> {
-        self.base().scaling_grid.get()
+        self.base().cold(|c| c.scaling_grid.get())
     }
 
     #[no_dynamic]
     fn set_scaling_grid(self, rect: Rectangle<Twips>) {
-        self.base().scaling_grid.set(rect);
+        self.base().set_cold(rect, |c, v| c.scaling_grid.set(v));
     }
 
     #[no_dynamic]
@@ -2856,8 +2880,11 @@ pub trait TDisplayObject<'gc>:
     fn pre_render(self, _context: &mut RenderContext<'_, 'gc>) {
         let this = self.base();
         this.clear_invalidate_flag();
-        let scroll_rect = this.has_scroll_rect().then(|| this.next_scroll_rect.get());
-        if this.scroll_rect.replace(scroll_rect) != scroll_rect {
+        let scroll_rect = this
+            .has_scroll_rect()
+            .then(|| this.cold(|c| c.next_scroll_rect.get()));
+        if this.cold(|c| c.scroll_rect.get()) != scroll_rect {
+            this.set_cold(scroll_rect, |c, v| c.scroll_rect.set(v));
             changed_geometry();
             this.invalidate_bounds();
         }
