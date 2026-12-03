@@ -25,6 +25,7 @@ use crate::tag_utils::SwfMovie;
 use crate::{PlayerMode, PlayerRuntime};
 
 use fnv::FnvHashMap;
+use std::rc::Rc;
 use gc_arena::lock::GcRefLock;
 use gc_arena::{Collect, Gc, Mutation};
 use ruffle_wstr::WStr;
@@ -192,6 +193,10 @@ pub struct Avm2<'gc> {
 
     #[collect(require_static)]
     pub optimizer_settings: OptimizerSettings,
+
+    /// Parsed ABC shared between loads of byte-identical `DoAbc` data, keyed by content hash.
+    #[collect(require_static)]
+    abc_cache: FnvHashMap<u64, Vec<(Box<[u8]>, std::rc::Weak<swf::avm2::types::AbcFile>)>>,
 }
 
 impl<'gc> Avm2<'gc> {
@@ -233,6 +238,8 @@ impl<'gc> Avm2<'gc> {
 
             alias_to_class_map: Default::default(),
             class_to_alias_map: Default::default(),
+
+            abc_cache: Default::default(),
 
             xml_settings: XmlSettings::new_default(),
             default_bytearray_encoding: ObjectEncoding::Amf3,
@@ -561,8 +568,18 @@ impl<'gc> Avm2<'gc> {
         domain: Domain<'gc>,
         movie: SwfMovie<'gc>,
     ) -> Result<Option<Script<'gc>>, Error<'gc>> {
-        let mut reader = Reader::new(data);
-        let abc = match reader.read() {
+        let key = {
+            use std::hash::{Hash, Hasher};
+            let mut h = fnv::FnvHasher::default();
+            data.hash(&mut h);
+            h.finish()
+        };
+        let cached = context.avm2.abc_cache.get(&key).and_then(|v| {
+            v.iter()
+                .find(|(bytes, _)| &bytes[..] == data)
+                .and_then(|(_, weak)| weak.upgrade())
+        });
+        let abc = match cached.map(Ok).unwrap_or_else(|| Reader::new(data).read().map(Rc::new)) {
             Ok(abc) => abc,
             Err(AbcParseError::MethodInfoOutOfBounds {
                 method_count,
@@ -585,6 +602,10 @@ impl<'gc> Avm2<'gc> {
         if abc.scripts.is_empty() {
             return Err(make_error_1047(&mut activation));
         }
+
+        let entries = activation.avm2().abc_cache.entry(key).or_default();
+        entries.retain(|(bytes, weak)| weak.strong_count() > 0 && &bytes[..] != data);
+        entries.push((data.into(), Rc::downgrade(&abc)));
 
         let num_scripts = abc.scripts.len();
         let tunit = TranslationUnit::from_abc(abc, domain, name, movie, activation.gc());
@@ -621,7 +642,7 @@ impl<'gc> Avm2<'gc> {
         // domain using `activation.domain()`
         activation.set_outer(ScopeChain::new(domain));
 
-        let tunit = TranslationUnit::from_abc(abc, domain, None, movie, activation.gc());
+        let tunit = TranslationUnit::from_abc(Rc::new(abc), domain, None, movie, activation.gc());
 
         globals::init_early_classes(&mut activation, tunit).expect("Early classes should load");
 
