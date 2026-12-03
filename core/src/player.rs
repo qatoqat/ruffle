@@ -1013,6 +1013,18 @@ impl Player {
         crate::display_object::motion::set_smooth_frames(on);
     }
 
+    /// With smooth motion, whether a dancing character's parts are drawn where they are
+    /// rather than gliding (see `motion::set_still_dancers`).
+    pub fn set_still_dancers(&mut self, on: bool) {
+        crate::display_object::motion::set_still_dancers(on);
+    }
+
+    /// A character dances while its child clip named `name` shows frame `frame` (see
+    /// `motion::set_dance_frame`).
+    pub fn set_dance_frame(&mut self, name: String, frame: u16) {
+        crate::display_object::motion::set_dance_frame(name, frame);
+    }
+
     /// With smooth motion, how things just made (snowballs) move: 0 in steps, 1 gliding a frame
     /// behind, 2 on time (see `display_object::motion::set_young_glides`).
     pub fn set_young_glides(&mut self, mode: u8) {

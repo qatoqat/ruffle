@@ -571,6 +571,10 @@ impl<'gc> DisplayObjectBase<'gc> {
         scale: impl FnOnce() -> f32,
         parent_changed: impl FnOnce() -> bool,
     ) -> Matrix {
+        if motion::in_dance() {
+            // Part of a dancing character: where it is, as without smooth motion.
+            return self.matrix.get();
+        }
         let eased = || {
             self.name
                 .get()
@@ -1192,6 +1196,29 @@ pub fn render_base<'gc>(
             return;
         }
     }
+
+    // With dancers drawn still, a character whose art clip shows its dance frame has all its
+    // parts (shadow, body, clothing layers) drawn where they are from here down.
+    let _dance = (!context.is_offscreen && motion::still_dancers())
+        .then(|| {
+            if let Some(clip) = this.as_movie_clip() {
+                let frame = clip.current_frame();
+                let (dancing, motion) = this
+                    .base()
+                    .motion
+                    .borrow()
+                    .dancing(frame, || this.name().map(|n| n.to_string()));
+                if let Some(motion) = motion {
+                    *this.base().motion.borrow_mut() = motion;
+                }
+                if dancing && let Some(parent) = this.parent() {
+                    parent.base().motion.borrow_mut().note_danced();
+                }
+            }
+            this.base().motion.borrow().danced_lately()
+        })
+        .filter(|&dancing| dancing && !motion::in_dance())
+        .map(|_| motion::DanceScope::enter());
 
     if options.apply_transform {
         let mut transform = this.base().transform(options.apply_matrix);

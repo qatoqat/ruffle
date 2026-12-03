@@ -41,6 +41,62 @@ thread_local! {
     static HIDE_NEW: Cell<u32> = const { Cell::new(0) };
     /// Path texts of objects never hidden as new (see `set_hide_new_except`).
     static HIDE_EXCEPT: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    /// Whether dancing characters are drawn where they are (see `set_still_dancers`).
+    static STILL_DANCERS: Cell<bool> = const { Cell::new(true) };
+    /// The name of a character's art clip and its dance frame (see `set_dance_frame`).
+    static DANCE_FRAME: RefCell<(String, u16)> = const { RefCell::new((String::new(), 0)) };
+    /// Bumped by `set_dance_frame`, so objects look at their names again.
+    static DANCE_GENERATION: Cell<u8> = const { Cell::new(1) };
+    /// Nesting of dancing characters being drawn now (see `DanceScope`).
+    static IN_DANCE: Cell<u32> = const { Cell::new(0) };
+}
+
+/// With smooth motion, the parts of a dancing character (a penguin's body, clothing layers and
+/// shadow) are drawn where they are, not gliding: some of a dance's layers glide toward
+/// places they never reach and trail behind the rest.
+pub fn set_still_dancers(on: bool) {
+    STILL_DANCERS.with(|s| s.set(on));
+}
+
+/// A character dances while its child clip named `name` (a CP penguin's `art_mc`) shows
+/// frame `frame` (26); 0 for none.
+pub fn set_dance_frame(name: String, frame: u16) {
+    DANCE_FRAME.with(|d| *d.borrow_mut() = (name, frame));
+    DANCE_GENERATION.with(|g| g.set(g.get().wrapping_add(1).max(1)));
+}
+
+/// Whether dancing characters are drawn still now: smoothing, with `set_still_dancers` on.
+pub fn still_dancers() -> bool {
+    STILL_DANCERS.with(|s| s.get()) && DRAW.with(|d| d.get()).is_some()
+}
+
+/// The dance frame (see `set_dance_frame`), if an object named `name` is a dance's art clip.
+fn dance_frame_of(name: &str) -> Option<u16> {
+    DANCE_FRAME.with(|d| {
+        let d = d.borrow();
+        (d.1 > 0 && d.0 == name).then_some(d.1)
+    })
+}
+
+/// Whether what is drawn now is inside a dancing character drawn still.
+pub fn in_dance() -> bool {
+    IN_DANCE.with(|d| d.get()) > 0
+}
+
+/// While alive, what is drawn is inside a dancing character (see `in_dance`).
+pub struct DanceScope(());
+
+impl DanceScope {
+    pub fn enter() -> Self {
+        IN_DANCE.with(|d| d.set(d.get() + 1));
+        Self(())
+    }
+}
+
+impl Drop for DanceScope {
+    fn drop(&mut self) {
+        IN_DANCE.with(|d| d.set(d.get().saturating_sub(1)));
+    }
 }
 
 /// Whether moves made by timeline frames glide, not only moves made by scripts. A character is
@@ -195,6 +251,11 @@ pub struct Motion {
     /// Whether it is eased (see `set_eased`), and the EASED_GENERATION that was found in (0:
     /// not looked at yet).
     eased: (u8, bool),
+    /// The dance frame if it is a character's art clip (see `set_dance_frame`; 0 if not), and
+    /// the DANCE_GENERATION that was found in (0: not looked at yet).
+    dance_art: (u8, u16),
+    /// The epoch a child art clip was last seen dancing in (see `set_dance_frame`).
+    danced: u32,
     /// Its easing state (see `set_eased`).
     spring: Option<Box<Spring>>,
     /// Drawn at least once while smoothing: only then is a move worth tweening.
@@ -223,6 +284,33 @@ const SETTLED: u32 = 24;
 const YOUNG_STEP: f32 = 12.0 * Twips::TWIPS_PER_PIXEL as f32;
 
 impl Motion {
+    /// Called as a clip showing `frame` is drawn smoothly: whether it is a character's art clip
+    /// at its dance frame (`name` is looked at once per change of `set_dance_frame`), and its
+    /// updated state if that was looked at.
+    pub fn dancing(&self, frame: u16, name: impl FnOnce() -> Option<String>) -> (bool, Option<Self>) {
+        let generation = DANCE_GENERATION.with(|g| g.get());
+        if self.dance_art.0 == generation {
+            return (self.dance_art.1 != 0 && self.dance_art.1 == frame, None);
+        }
+        let art = name().and_then(|n| dance_frame_of(&n)).unwrap_or(0);
+        let known = Self {
+            dance_art: (generation, art),
+            ..self.clone()
+        };
+        (art != 0 && art == frame, Some(known))
+    }
+
+    /// A child art clip is dancing in this frame (see `dancing`).
+    pub fn note_danced(&mut self) {
+        self.danced = epoch();
+    }
+
+    /// Whether a child art clip was seen dancing this frame or the one before.
+    pub fn danced_lately(&self) -> bool {
+        let now = epoch();
+        self.danced != 0 && (self.danced == now || self.danced == now.wrapping_sub(1))
+    }
+
     /// Its state for tools (the `inspect` feature).
     #[cfg(feature = "inspect")]
     pub fn describe(&self) -> String {
