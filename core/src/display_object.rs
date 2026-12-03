@@ -417,6 +417,22 @@ impl Default for DisplayObjectBase<'_> {
     }
 }
 
+/// The ancestors that belong to the same drawing as a child of `first`, nearest first: up
+/// through clips its timeline placed, to the first one a script attached (a penguin's avatar)
+/// or loaded content's root (a room), which ends it and is left out.
+fn drawing_chain<'gc>(first: Option<DisplayObject<'gc>>) -> impl Iterator<Item = DisplayObject<'gc>> {
+    let mut next = first;
+    std::iter::from_fn(move || {
+        let ancestor = next.filter(|a| !a.is_root() && !matches!(a, DisplayObject::Stage(_)))?;
+        next = ancestor
+            .instantiated_by_timeline()
+            .then(|| ancestor.parent())
+            .flatten();
+        Some(ancestor)
+    })
+    .take(16)
+}
+
 impl<'gc> DisplayObjectBase<'gc> {
     /// Something that decides this object's bounds changed: drops the cached bounds of it and
     /// of every container it is in.
@@ -490,17 +506,8 @@ impl<'gc> DisplayObjectBase<'gc> {
             if let Some(motion) = moved {
                 *self.motion.borrow_mut() = motion;
                 if !scripted && motion.timeline_jump(old, matrix) {
-                    // Mark children_changed up 3 ancestor levels (matching the render check
-                    // depth), so cousins that share a grandparent or great-grandparent also
-                    // snap instead of gliding out of sync.
-                    let mut p = self.parent.get();
-                    for _ in 0..3 {
-                        if let Some(parent) = p {
-                            parent.base().note_children_changed();
-                            p = parent.parent();
-                        } else {
-                            break;
-                        }
+                    for ancestor in drawing_chain(self.parent.get()) {
+                        ancestor.base().note_children_changed();
                     }
                 }
             }
@@ -1166,10 +1173,9 @@ pub fn render_base<'gc>(
                 let view = det(context.stage.view_matrix());
                 det(context.transform_stack.transform().matrix) / view.max(f32::EPSILON)
             };
-            // Changed under it within a few levels: the parts of one drawing (a penguin's
+            // Changed under it within its drawing: the parts of one drawing (a penguin's
             // waving flipper and its body shading sit in different clips) jump together.
-            let parent_changed = std::iter::successors(this.parent(), |p| p.parent())
-                .take(3)
+            let parent_changed = drawing_chain(this.parent())
                 .any(|parent| parent.base().motion.borrow().children_changed_now());
             transform.matrix = this.base().drawn_matrix(scale, parent_changed);
             #[cfg(feature = "inspect")]

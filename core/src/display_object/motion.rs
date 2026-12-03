@@ -456,7 +456,11 @@ impl Motion {
         let Some(at) = progress(self.start) else {
             return (to, None);
         };
-        if at >= 1.0 || self.max_step < 0 || parent_changed || !self.glides() {
+        if parent_changed && at < 1.0 && self.max_step >= 0 {
+            // Snapped with its drawing: the glide ends here rather than resuming next frame.
+            return (to, Some(Self { max_step: -1, ..*self }));
+        }
+        if at >= 1.0 || self.max_step < 0 || !self.glides() {
             return (to, None);
         }
         if self.held {
