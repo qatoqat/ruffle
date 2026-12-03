@@ -4,12 +4,14 @@ use crate::{Descriptors, GradientUniforms, PosColorVertex, PosUvVertex, as_textu
 use std::any::Any;
 use std::ops::Range;
 use wgpu::util::DeviceExt;
+use fnv::FnvHashMap;
+use std::sync::{Arc, Weak};
 
 use crate::buffer_builder::BufferBuilder;
 use ruffle_render::backend::{ShapeHandle, ShapeHandleImpl};
 use ruffle_render::bitmap::BitmapSource;
 use ruffle_render::tessellator::{Bitmap, Draw as LyonDraw, DrawType as TessDrawType, Gradient};
-use swf::{CharacterId, GradientInterpolation};
+use swf::{CharacterId, GradientInterpolation, GradientRecord};
 
 /// How big to make gradient textures. Larger will keep more detail, but be slower and use more memory.
 const GRADIENT_SIZE: usize = 256;
@@ -251,9 +253,12 @@ pub enum DrawType {
     Bitmap { binds: BitmapBinds },
 }
 
+/// Ramp textures shared by identical gradients (keyed by interpolation + stops).
+pub type GradientTextureCache = FnvHashMap<(bool, Vec<GradientRecord>), Weak<wgpu::TextureView>>;
+
 #[derive(Debug)]
 pub struct CommonGradient {
-    texture_view: wgpu::TextureView,
+    texture_view: Arc<wgpu::TextureView>,
     buffer_offset: wgpu::BufferAddress,
 }
 
@@ -262,32 +267,48 @@ impl CommonGradient {
         descriptors: &Descriptors,
         gradient: Gradient,
         uniform_buffers: &mut BufferBuilder,
+        cache: &mut GradientTextureCache,
     ) -> Self {
-        let colors = if gradient.records.is_empty() {
+        let buffer_offset = uniform_buffers
+            .add(&[GradientUniforms::from(gradient.clone())])
+            .expect("Mesh uniform buffer was too large!")
+            .start;
+        let key = (
+            gradient.interpolation == GradientInterpolation::LinearRgb,
+            gradient.records,
+        );
+        if let Some(view) = cache.get(&key).and_then(Weak::upgrade) {
+            return Self {
+                texture_view: view,
+                buffer_offset,
+            };
+        }
+        let gradient = (key.0, &key.1);
+        let colors = if gradient.1.is_empty() {
             [0; GRADIENT_SIZE * 4]
         } else {
             let mut colors = [0; GRADIENT_SIZE * 4];
             let mut last = 0;
             let mut next;
 
-            let convert = if gradient.interpolation == GradientInterpolation::LinearRgb {
+            let convert = if gradient.0 {
                 |c| srgb_to_linear(c / 255.0) * 255.0
             } else {
                 |c| c
             };
 
             for t in 0..GRADIENT_SIZE {
-                if last + 1 < gradient.records.len()
-                    && t > gradient.records[last + 1].ratio as usize
+                if last + 1 < gradient.1.len()
+                    && t > gradient.1[last + 1].ratio as usize
                 {
                     last += 1;
                 }
-                next = (last + 1).min(gradient.records.len() - 1);
+                next = (last + 1).min(gradient.1.len() - 1);
 
                 assert!(last == next || last + 1 == next);
 
-                let last_record = &gradient.records[last];
-                let next_record = &gradient.records[next];
+                let last_record = &gradient.1[last];
+                let next_record = &gradient.1[next];
 
                 let a = if t <= last_record.ratio as usize || last_record.ratio == next_record.ratio
                 {
@@ -343,12 +364,9 @@ impl CommonGradient {
             wgpu::util::TextureDataOrder::LayerMajor,
             &colors[..],
         );
-        let view = texture.create_view(&Default::default());
-
-        let buffer_offset = uniform_buffers
-            .add(&[GradientUniforms::from(gradient)])
-            .expect("Mesh uniform buffer was too large!")
-            .start;
+        let view = Arc::new(texture.create_view(&Default::default()));
+        cache.retain(|_, v| v.strong_count() > 0);
+        cache.insert(key, Arc::downgrade(&view));
 
         Self {
             texture_view: view,

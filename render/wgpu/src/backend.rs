@@ -2,7 +2,7 @@ use crate::buffer_builder::BufferBuilder;
 use crate::buffer_pool::{BufferPool, TexturePool};
 use crate::context3d::WgpuContext3D;
 use crate::filters::FilterSource;
-use crate::mesh::{CommonGradient, Mesh, PendingDraw};
+use crate::mesh::{CommonGradient, GradientTextureCache, Mesh, PendingDraw};
 use crate::pixel_bender::{ShaderMode, run_pixelbender_shader_impl};
 use crate::surface::buffers::ChunkBuffers;
 use crate::surface::{LayerRef, Surface};
@@ -81,6 +81,7 @@ pub struct WgpuRenderBackend<T: RenderTarget> {
     mesh_indices: crate::mesh_arena::Arena,
     /// The uniform buffer of shapes without gradients.
     empty_uniforms: wgpu::Buffer,
+    gradient_textures: GradientTextureCache,
     // This is currently unused - we just store it to report in
     // `get_viewport_dimensions`
     viewport_scale_factor: f64,
@@ -294,6 +295,7 @@ impl<T: RenderTarget> WgpuRenderBackend<T> {
             ),
             mesh_indices: crate::mesh_arena::Arena::new(wgpu::BufferUsages::INDEX, "Shape indices"),
             empty_uniforms,
+            gradient_textures: Default::default(),
             viewport_scale_factor: 1.0,
             texture_pool: TexturePool::new(),
             offscreen_texture_pool: TexturePool::new(),
@@ -340,6 +342,7 @@ impl<T: RenderTarget> WgpuRenderBackend<T> {
                 &self.descriptors,
                 gradient,
                 &mut uniform_buffer,
+                &mut self.gradient_textures,
             ));
         }
 
