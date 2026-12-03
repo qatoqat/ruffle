@@ -39,7 +39,6 @@ impl fmt::Debug for Graphic<'_> {
 pub struct GraphicData<'gc> {
     base: DisplayObjectBase<'gc>,
     shared: Lock<Gc<'gc, GraphicShared<'gc>>>,
-    class: Lock<Option<Avm2ClassObject<'gc>>>,
     avm2_object: Lock<Option<Avm2StageObject<'gc>>>,
     /// This is lazily allocated on demand, to make `GraphicData` smaller in the common case.
     #[collect(require_static)]
@@ -54,7 +53,6 @@ impl<'gc> Graphic<'gc> {
             GraphicData {
                 base: Default::default(),
                 shared: Lock::new(shared),
-                class: Lock::new(shared.class.get()),
                 avm2_object: Lock::new(None),
                 drawing: OnceCell::new(),
             },
@@ -77,10 +75,6 @@ impl<'gc> Graphic<'gc> {
     pub fn drawing_mut(&self) -> RefMut<'_, Drawing> {
         self.base().invalidate_bounds();
         self.0.drawing.get_or_init(Default::default).borrow_mut()
-    }
-
-    pub fn set_avm2_class(self, mc: &Mutation<'gc>, class: Avm2ClassObject<'gc>) {
-        unlock!(Gc::write(mc, self.0), GraphicData, class).set(Some(class));
     }
 
     fn set_shared(self, mc: &Mutation<'gc>, shared: Gc<'gc, GraphicShared<'gc>>) {
@@ -218,6 +212,8 @@ impl<'gc> TDisplayObject<'gc> for Graphic<'gc> {
         if self.movie().is_action_script_3() && self.object2().is_none() {
             let class_object = self
                 .0
+                .shared
+                .get()
                 .class
                 .get()
                 .unwrap_or_else(|| context.avm2.classes().shape);
