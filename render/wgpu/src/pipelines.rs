@@ -1,10 +1,10 @@
 use crate::blend::{ComplexBlend, TrivialBlend};
 use crate::layouts::BindLayouts;
-use crate::shaders::Shaders;
+use crate::shaders::{LazyShader, Shaders};
 use crate::surface::mask::MaskMode;
 use crate::{PosColorVertex, PosUvVertex, PosVertex};
 use enum_map::{EnumMap, enum_map};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::sync::atomic::{AtomicBool, Ordering};
 use wgpu::{BlendState, PrimitiveTopology, vertex_attr_array};
 
@@ -54,7 +54,7 @@ struct ShapeRecipe {
     name: String,
     device: wgpu::Device,
     format: wgpu::TextureFormat,
-    shader: wgpu::ShaderModule,
+    shader: Arc<LazyShader>,
     layout: wgpu::PipelineLayout,
     vertex_buffers_layout: &'static [Option<wgpu::VertexBufferLayout<'static>>],
     msaa_sample_count: u32,
@@ -196,8 +196,8 @@ impl Pipelines {
 
         let bitmap_opaque = device.create_render_pipeline(&create_pipeline_descriptor(
             create_debug_label!("Bitmap opaque copy").as_deref(),
-            &shaders.bitmap_shader,
-            &shaders.bitmap_shader,
+            shaders.bitmap_shader.get(),
+            shaders.bitmap_shader.get(),
             &bitmap_opaque_pipeline_layout,
             None,
             &[Some(wgpu::ColorTargetState {
@@ -213,8 +213,8 @@ impl Pipelines {
 
         let bitmap_opaque_dummy_depth = device.create_render_pipeline(&create_pipeline_descriptor(
             create_debug_label!("Bitmap opaque copy").as_deref(),
-            &shaders.bitmap_shader,
-            &shaders.bitmap_shader,
+            shaders.bitmap_shader.get(),
+            shaders.bitmap_shader.get(),
             &bitmap_opaque_pipeline_layout,
             Some(wgpu::DepthStencilState {
                 format: wgpu::TextureFormat::Stencil8,
@@ -341,7 +341,7 @@ fn create_shape_pipeline(
     name: &str,
     device: &wgpu::Device,
     format: wgpu::TextureFormat,
-    shader: &wgpu::ShaderModule,
+    shader: &Arc<LazyShader>,
     msaa_sample_count: u32,
     vertex_buffers_layout: &'static [Option<wgpu::VertexBufferLayout<'static>>],
     bind_group_layouts: &[Option<&wgpu::BindGroupLayout>],
@@ -388,8 +388,8 @@ impl ShapeRecipe {
     fn build_stencilless(&self) -> wgpu::RenderPipeline {
         self.device.create_render_pipeline(&create_pipeline_descriptor(
             create_debug_label!("{} stencilless pipeline", self.name).as_deref(),
-            &self.shader,
-            &self.shader,
+            self.shader.get(),
+            self.shader.get(),
             &self.layout,
             None,
             &[Some(wgpu::ColorTargetState {
@@ -439,8 +439,8 @@ impl ShapeRecipe {
         };
         self.device.create_render_pipeline(&create_pipeline_descriptor(
             create_debug_label!("{} pipeline {}", self.name, mask_name).as_deref(),
-            &self.shader,
-            &self.shader,
+            self.shader.get(),
+            self.shader.get(),
             &self.layout,
             Some(wgpu::DepthStencilState {
                 format: wgpu::TextureFormat::Stencil8,

@@ -119,7 +119,7 @@ impl BevelFilter {
                     label: label.as_deref(),
                     layout: Some(&self.pipeline_layout),
                     vertex: wgpu::VertexState {
-                        module: &descriptors.shaders.bevel_filter,
+                        module: descriptors.shaders.bevel_filter.get(),
                         entry_point: Some("main_vertex"),
                         buffers: &VERTEX_BUFFERS_DESCRIPTION_FILTERS_WITH_DOUBLE_BLUR,
                         compilation_options: Default::default(),
@@ -140,7 +140,7 @@ impl BevelFilter {
                         alpha_to_coverage_enabled: false,
                     },
                     fragment: Some(wgpu::FragmentState {
-                        module: &descriptors.shaders.bevel_filter,
+                        module: descriptors.shaders.bevel_filter.get(),
                         entry_point: Some("main_fragment"),
                         targets: &[Some(wgpu::TextureFormat::Rgba8Unorm.into())],
                         compilation_options: Default::default(),

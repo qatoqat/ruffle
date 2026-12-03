@@ -89,13 +89,13 @@ impl Descriptors {
                         label: create_debug_label!("Copy pipeline").as_deref(),
                         layout: Some(copy_texture_pipeline_layout),
                         vertex: wgpu::VertexState {
-                            module: &self.shaders.copy_shader,
+                            module: self.shaders.copy_shader.get(),
                             entry_point: Some("main_vertex"),
                             buffers: &[],
                             compilation_options: Default::default(),
                         },
                         fragment: Some(wgpu::FragmentState {
-                            module: &self.shaders.copy_shader,
+                            module: self.shaders.copy_shader.get(),
                             entry_point: Some("main_fragment"),
                             targets: &[Some(wgpu::ColorTargetState {
                                 format,

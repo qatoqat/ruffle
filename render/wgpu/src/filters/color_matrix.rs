@@ -95,7 +95,7 @@ impl ColorMatrixFilter {
                     label: label.as_deref(),
                     layout: Some(&self.pipeline_layout),
                     vertex: wgpu::VertexState {
-                        module: &descriptors.shaders.color_matrix_filter,
+                        module: descriptors.shaders.color_matrix_filter.get(),
                         entry_point: Some("main_vertex"),
                         buffers: &VERTEX_BUFFERS_DESCRIPTION_FILTERS,
                         compilation_options: Default::default(),
@@ -116,7 +116,7 @@ impl ColorMatrixFilter {
                         alpha_to_coverage_enabled: false,
                     },
                     fragment: Some(wgpu::FragmentState {
-                        module: &descriptors.shaders.color_matrix_filter,
+                        module: descriptors.shaders.color_matrix_filter.get(),
                         entry_point: Some("main_fragment"),
                         targets: &[Some(wgpu::TextureFormat::Rgba8Unorm.into())],
                         compilation_options: Default::default(),
