@@ -490,8 +490,17 @@ impl<'gc> DisplayObjectBase<'gc> {
             if let Some(motion) = moved {
                 *self.motion.borrow_mut() = motion;
                 if !scripted && motion.timeline_jump(old, matrix) {
-                    if let Some(parent) = self.parent.get() {
-                        parent.base().note_children_changed();
+                    // Mark children_changed up 3 ancestor levels (matching the render check
+                    // depth), so cousins that share a grandparent or great-grandparent also
+                    // snap instead of gliding out of sync.
+                    let mut p = self.parent.get();
+                    for _ in 0..3 {
+                        if let Some(parent) = p {
+                            parent.base().note_children_changed();
+                            p = parent.parent();
+                        } else {
+                            break;
+                        }
                     }
                 }
             }
