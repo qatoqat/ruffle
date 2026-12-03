@@ -1474,6 +1474,7 @@ pub fn apply_standard_mask_and_scroll<'gc, F>(
         }
         mask_transform.matrix *= m.local_to_global_matrix();
     }
+    let mask_mark = context.commands.len();
     if let RenderMask::Stencil(m) = mask {
         context.commands.push_mask();
         context.transform_stack.push(&mask_transform);
@@ -1500,6 +1501,7 @@ pub fn apply_standard_mask_and_scroll<'gc, F>(
         context.commands.activate_mask();
     }
 
+    let content_mark = context.commands.len();
     if let RenderMask::Alpha(m) = mask {
         let original_commands = std::mem::take(&mut context.commands);
 
@@ -1525,7 +1527,16 @@ pub fn apply_standard_mask_and_scroll<'gc, F>(
         draw(context);
     }
 
-    if let Some(rect_mat) = scroll_rect_matrix {
+    let masked = matches!(mask, RenderMask::Stencil(_)) || scroll_rect_matrix.is_some();
+    // Nothing added after the masks' activation: drop them (deactivate/pop together are balanced).
+    let skip_masks = masked
+        && crate::inexact::on(crate::inexact::EMPTY_MASKS)
+        && context.commands.len() == content_mark;
+    if skip_masks {
+        context.commands.truncate(mask_mark);
+    }
+
+    if let (Some(rect_mat), false) = (scroll_rect_matrix, skip_masks) {
         // Draw the rectangle again after deactivating the mask,
         // to reset the stencil buffer.
         context.commands.deactivate_mask();
@@ -1533,7 +1544,7 @@ pub fn apply_standard_mask_and_scroll<'gc, F>(
         context.commands.pop_mask();
     }
 
-    if let RenderMask::Stencil(m) = mask {
+    if let (RenderMask::Stencil(m), false) = (mask, skip_masks) {
         context.commands.deactivate_mask();
         context.transform_stack.push(&mask_transform);
         m.render_self(context);

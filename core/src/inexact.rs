@@ -40,6 +40,9 @@ pub const PARTIAL_REDRAW: u32 = 1 << 6;
 /// flag; see `RenderBackend::set_max_sample_count`).
 pub const NO_MSAA_SUPERSAMPLED: u32 = 1 << 7;
 
+/// Masks whose masked content drew nothing are dropped from the frame's commands.
+pub const EMPTY_MASKS: u32 = 1 << 8;
+
 /// Every optional optimization (empty without the `inexact` feature).
 #[cfg(feature = "inexact")]
 pub const ALL: &[Optimization] = &[Optimization {
@@ -94,6 +97,13 @@ pub const ALL: &[Optimization] = &[Optimization {
         label: "No anti-aliasing while supersampled",
         gives_up: "With supersampling on, edges are smoothed by supersampling alone instead of \
             both: a little rougher on thin diagonal lines, much less work for the graphics card.",
+    },
+    Optimization {
+        bit: EMPTY_MASKS,
+        key: "empty_masks",
+        label: "Skip masks over nothing",
+        gives_up: "A mask whose masked content draws nothing is left out instead of being drawn \
+            and cleared. Should look the same; costs less graphics work.",
     },
 ];
 #[cfg(not(feature = "inexact"))]

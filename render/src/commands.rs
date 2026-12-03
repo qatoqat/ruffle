@@ -110,6 +110,16 @@ impl CommandList {
         }
     }
 
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.commands.len()
+    }
+
+    #[inline]
+    pub fn truncate(&mut self, len: usize) {
+        self.commands.truncate(len);
+    }
+
     pub fn drawing_mask(&self) -> bool {
         self.maskers_in_progress > 0
     }

@@ -534,7 +534,9 @@ pub trait TDisplayObjectContainer<'gc>:
     #[no_dynamic]
     fn render_children(self, context: &mut RenderContext<'_, 'gc>) {
         let mut clip_depth = 0;
-        let mut clip_depth_stack: Vec<(Depth, DisplayObject<'_>)> = vec![];
+        // Also holds the command count before each mask's push and after its activation.
+        let mut clip_depth_stack: Vec<(Depth, DisplayObject<'_>, usize, usize)> = vec![];
+        let empty_masks = crate::inexact::on(crate::inexact::EMPTY_MASKS);
         for child in self.iter_render_list() {
             let depth = child.depth();
 
@@ -545,19 +547,24 @@ pub trait TDisplayObjectContainer<'gc>:
             // at the same depth.
             while clip_depth > 0 && depth > clip_depth {
                 // Clear the mask stencil and pop the mask.
-                let (prev_clip_depth, clip_child) = clip_depth_stack.pop().unwrap();
+                let (prev_clip_depth, clip_child, mark, content) = clip_depth_stack.pop().unwrap();
                 clip_depth = prev_clip_depth;
+                if empty_masks && context.commands.len() == content {
+                    context.commands.truncate(mark);
+                    continue;
+                }
                 context.commands.deactivate_mask();
                 clip_child.render(context);
                 context.commands.pop_mask();
             }
             if child.clip_depth() > 0 && child.allow_as_mask() {
                 // Push and render the mask.
-                clip_depth_stack.push((clip_depth, child));
+                let (prev_clip_depth, mark) = (clip_depth, context.commands.len());
                 clip_depth = child.clip_depth();
                 context.commands.push_mask();
                 child.render(context);
                 context.commands.activate_mask();
+                clip_depth_stack.push((prev_clip_depth, child, mark, context.commands.len()));
             } else if child.visible() || context.commands.drawing_mask() {
                 // Either a normal visible child, or a descendant of a mask object
                 // that we're drawing. The 'visible' flag is ignored for all descendants
@@ -567,7 +574,11 @@ pub trait TDisplayObjectContainer<'gc>:
         }
 
         // Pop any remaining masks.
-        for (_, clip_child) in clip_depth_stack.into_iter().rev() {
+        for (_, clip_child, mark, content) in clip_depth_stack.into_iter().rev() {
+            if empty_masks && context.commands.len() == content {
+                context.commands.truncate(mark);
+                continue;
+            }
             context.commands.deactivate_mask();
             clip_child.render(context);
             context.commands.pop_mask();
