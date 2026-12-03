@@ -89,83 +89,131 @@ fn bump_events() {
 
 type FastIndexMap<K, V> = IndexMap<K, V, FixedState>;
 
+/// Up to this many properties are kept in a plain `Vec`, scanned in order; more go to a hash map.
+const SMALL_MAX: usize = 8;
+
 /// A map from property names to values.
-#[derive(Default, Clone, Debug, Collect)]
+#[derive(Clone, Debug, Collect)]
 #[collect(no_drop)]
-pub struct PropertyMap<'gc, V>(FastIndexMap<PropertyName<'gc>, V>);
+pub struct PropertyMap<'gc, V>(Repr<'gc, V>);
+
+#[derive(Clone, Debug, Collect)]
+#[collect(no_drop)]
+enum Repr<'gc, V> {
+    Small(Vec<SmallEntry<'gc, V>>),
+    Large(FastIndexMap<PropertyName<'gc>, V>),
+}
+
+#[derive(Clone, Debug, Collect)]
+#[collect(no_drop)]
+struct SmallEntry<'gc, V> {
+    #[collect(require_static)]
+    hash: u64,
+    key: PropertyName<'gc>,
+    value: V,
+}
+
+impl<'gc, V> Default for PropertyMap<'gc, V> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl<'gc, V> PropertyMap<'gc, V> {
     pub fn new() -> Self {
-        Self(FastIndexMap::default())
+        Self(Repr::Small(Vec::new()))
     }
 
     /// Returns the number of stored properties.
     pub fn len(&self) -> usize {
-        self.0.len()
+        match &self.0 {
+            Repr::Small(v) => v.len(),
+            Repr::Large(m) => m.len(),
+        }
+    }
+
+    fn index_of(&self, key: &WStr, hash: u64, case_sensitive: bool) -> Option<usize> {
+        let q = Prehashed {
+            name: key,
+            hash: NameHash(hash),
+            case_sensitive,
+        };
+        match &self.0 {
+            Repr::Small(v) => v
+                .iter()
+                .position(|e| e.hash == hash && q.equivalent(&e.key)),
+            Repr::Large(m) => m.get_index_of(&q),
+        }
+    }
+
+    fn find(&self, key: &WStr, case_sensitive: bool) -> Option<usize> {
+        self.index_of(key, swf_name_word(key), case_sensitive)
+    }
+
+    fn value_at(&self, index: usize) -> Option<&V> {
+        match &self.0 {
+            Repr::Small(v) => v.get(index).map(|e| &e.value),
+            Repr::Large(m) => m.get_index(index).map(|(_, v)| v),
+        }
+    }
+
+    fn value_at_mut(&mut self, index: usize) -> Option<&mut V> {
+        match &mut self.0 {
+            Repr::Small(v) => v.get_mut(index).map(|e| &mut e.value),
+            Repr::Large(m) => m.get_index_mut(index).map(|(_, v)| v),
+        }
+    }
+
+    fn to_large(&mut self, extra: usize) {
+        if let Repr::Small(v) = &mut self.0 {
+            let mut m = FastIndexMap::with_capacity_and_hasher(v.len() + extra, Default::default());
+            m.extend(std::mem::take(v).into_iter().map(|e| (e.key, e.value)));
+            self.0 = Repr::Large(m);
+        }
     }
 
     pub fn contains_key<T: AsRef<WStr>>(&self, key: T, case_sensitive: bool) -> bool {
-        if case_sensitive {
-            self.0.contains_key(&CaseSensitive(key.as_ref()))
-        } else {
-            self.0.contains_key(&CaseInsensitive(key.as_ref()))
-        }
+        self.find(key.as_ref(), case_sensitive).is_some()
     }
 
     pub fn entry<'a>(&'a mut self, key: AvmString<'gc>, case_sensitive: bool) -> Entry<'gc, 'a, V> {
         touched(&key, || self.contains_key(key, case_sensitive));
-        if case_sensitive {
-            match self.0.get_index_of(&CaseSensitive(key.as_ref())) {
-                Some(index) => Entry::Occupied(OccupiedEntry {
-                    map: &mut self.0,
-                    index,
-                }),
-                None => Entry::Vacant(VacantEntry {
-                    map: &mut self.0,
-                    key,
-                }),
-            }
-        } else {
-            match self.0.get_index_of(&CaseInsensitive(key.as_ref())) {
-                Some(index) => Entry::Occupied(OccupiedEntry {
-                    map: &mut self.0,
-                    index,
-                }),
-                None => Entry::Vacant(VacantEntry {
-                    map: &mut self.0,
-                    key,
-                }),
-            }
+        let hash = swf_name_word(&key);
+        match self.index_of(&key, hash, case_sensitive) {
+            Some(index) => Entry::Occupied(OccupiedEntry { map: self, index }),
+            None => Entry::Vacant(VacantEntry {
+                map: self,
+                key,
+                hash,
+            }),
         }
     }
 
     /// Gets the value for the specified property.
     pub fn get<T: AsRef<WStr>>(&self, key: T, case_sensitive: bool) -> Option<&V> {
-        if case_sensitive {
-            self.0.get(&CaseSensitive(key.as_ref()))
-        } else {
-            self.0.get(&CaseInsensitive(key.as_ref()))
-        }
+        self.find(key.as_ref(), case_sensitive)
+            .and_then(|i| self.value_at(i))
     }
 
     /// Gets a mutable reference to the value for the specified property.
     pub fn get_mut<T: AsRef<WStr>>(&mut self, key: T, case_sensitive: bool) -> Option<&mut V> {
         touched(key.as_ref(), || true);
-        if case_sensitive {
-            self.0.get_mut(&CaseSensitive(key.as_ref()))
-        } else {
-            self.0.get_mut(&CaseInsensitive(key.as_ref()))
-        }
+        let index = self.find(key.as_ref(), case_sensitive)?;
+        self.value_at_mut(index)
     }
 
     /// Gets a value by index, based on insertion order.
     pub fn get_index(&self, index: usize) -> Option<&V> {
-        self.0.get_index(index).map(|(_, v)| v)
+        self.value_at(index)
     }
 
     /// Makes room for `additional` more properties at once.
     pub fn reserve(&mut self, additional: usize) {
-        self.0.reserve_exact(additional);
+        match &mut self.0 {
+            Repr::Small(v) if v.len() + additional <= SMALL_MAX => v.reserve_exact(additional),
+            Repr::Small(_) => self.to_large(additional),
+            Repr::Large(m) => m.reserve_exact(additional),
+        }
     }
 
     pub fn insert(&mut self, key: AvmString<'gc>, value: V, case_sensitive: bool) -> Option<V> {
@@ -180,21 +228,42 @@ impl<'gc, V> PropertyMap<'gc, V> {
 
     /// Returns the value tuples in Flash's iteration order (most recently added first).
     pub fn iter(&self) -> impl Iterator<Item = (AvmString<'gc>, &V)> {
-        self.0.iter().rev().map(|(k, v)| (k.0, v))
+        let (small, large) = match &self.0 {
+            Repr::Small(v) => (Some(v.iter().rev().map(|e| (e.key.0, &e.value))), None),
+            Repr::Large(m) => (None, Some(m.iter().rev().map(|(k, v)| (k.0, v)))),
+        };
+        small.into_iter().flatten().chain(large.into_iter().flatten())
     }
 
     /// Returns the key-value tuples in Flash's iteration order (most recently added first).
     pub fn iter_mut(&mut self) -> impl Iterator<Item = (AvmString<'gc>, &mut V)> {
-        self.0.iter_mut().rev().map(|(k, v)| (k.0, v))
+        let (small, large) = match &mut self.0 {
+            Repr::Small(v) => (
+                Some(v.iter_mut().rev().map(|e| (e.key.0, &mut e.value))),
+                None,
+            ),
+            Repr::Large(m) => (None, Some(m.iter_mut().rev().map(|(k, v)| (k.0, v)))),
+        };
+        small.into_iter().flatten().chain(large.into_iter().flatten())
     }
 
     pub fn remove<T: AsRef<WStr>>(&mut self, key: T, case_sensitive: bool) -> Option<V> {
         touched(key.as_ref(), || true);
-        // Note that we must use shift_remove to maintain order in case this object is enumerated.
-        if case_sensitive {
-            self.0.shift_remove(&CaseSensitive(key.as_ref()))
-        } else {
-            self.0.shift_remove(&CaseInsensitive(key.as_ref()))
+        let index = self.find(key.as_ref(), case_sensitive)?;
+        Some(self.remove_index(index).1)
+    }
+
+    /// Removes keeping order, in case this object is enumerated.
+    fn remove_index(&mut self, index: usize) -> (AvmString<'gc>, V) {
+        match &mut self.0 {
+            Repr::Small(v) => {
+                let e = v.remove(index);
+                (e.key.0, e.value)
+            }
+            Repr::Large(m) => {
+                let (k, v) = m.shift_remove_index(index).unwrap();
+                (k.0, v)
+            }
         }
     }
 }
@@ -205,68 +274,51 @@ pub enum Entry<'gc, 'a, V> {
 }
 
 pub struct OccupiedEntry<'gc, 'a, V> {
-    map: &'a mut FastIndexMap<PropertyName<'gc>, V>,
+    map: &'a mut PropertyMap<'gc, V>,
     index: usize,
 }
 
 impl<'gc, V> OccupiedEntry<'gc, '_, V> {
     pub fn remove_entry(&mut self) -> (AvmString<'gc>, V) {
-        let (k, v) = self.map.shift_remove_index(self.index).unwrap();
-        (k.0, v)
+        self.map.remove_index(self.index)
     }
 
     pub fn get(&self) -> &V {
-        self.map.get_index(self.index).unwrap().1
+        self.map.value_at(self.index).unwrap()
     }
 
     pub fn get_mut(&mut self) -> &mut V {
-        self.map.get_index_mut(self.index).unwrap().1
+        self.map.value_at_mut(self.index).unwrap()
     }
 
     pub fn insert(self, value: V) -> V {
-        std::mem::replace(self.map.get_index_mut(self.index).unwrap().1, value)
+        std::mem::replace(self.map.value_at_mut(self.index).unwrap(), value)
     }
 }
 
 pub struct VacantEntry<'gc, 'a, V> {
-    map: &'a mut FastIndexMap<PropertyName<'gc>, V>,
+    map: &'a mut PropertyMap<'gc, V>,
     key: AvmString<'gc>,
+    hash: u64,
 }
 
 impl<V> VacantEntry<'_, '_, V> {
     pub fn insert(self, value: V) {
-        self.map.insert(PropertyName(self.key), value);
-    }
-}
-
-/// Wraps a str-like type, causing the hash map to use a case insensitive hash and equality.
-struct CaseInsensitive<T>(T);
-
-impl Hash for CaseInsensitive<&WStr> {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        swf_hash_string_ignore_case(self.0, state);
-    }
-}
-
-impl<'gc> Equivalent<PropertyName<'gc>> for CaseInsensitive<&WStr> {
-    fn equivalent(&self, key: &PropertyName<'gc>) -> bool {
-        key.0.eq_ignore_case(self.0)
-    }
-}
-
-/// Wraps an str-like type, causing the property map to use a case insensitive hash lookup,
-/// but case sensitive equality.
-struct CaseSensitive<T>(T);
-
-impl Hash for CaseSensitive<&WStr> {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        swf_hash_string_ignore_case(self.0, state);
-    }
-}
-
-impl<'gc> Equivalent<PropertyName<'gc>> for CaseSensitive<&WStr> {
-    fn equivalent(&self, key: &PropertyName<'gc>) -> bool {
-        key.0 == self.0
+        if let Repr::Small(v) = &self.map.0
+            && v.len() >= SMALL_MAX
+        {
+            self.map.to_large(1);
+        }
+        match &mut self.map.0 {
+            Repr::Small(v) => v.push(SmallEntry {
+                hash: self.hash,
+                key: PropertyName(self.key),
+                value,
+            }),
+            Repr::Large(m) => {
+                m.insert(PropertyName(self.key), value);
+            }
+        }
     }
 }
 
@@ -358,11 +410,8 @@ impl<'gc> Equivalent<PropertyName<'gc>> for Prehashed<'_> {
 impl<'gc, V> PropertyMap<'gc, V> {
     /// Like `get`, with the name's hash already worked out (`name_hash`).
     pub fn get_hashed(&self, key: &WStr, hash: NameHash, case_sensitive: bool) -> Option<&V> {
-        self.0.get(&Prehashed {
-            name: key,
-            hash,
-            case_sensitive,
-        })
+        self.index_of(key, hash.0, case_sensitive)
+            .and_then(|i| self.value_at(i))
     }
 }
 
