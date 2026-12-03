@@ -174,7 +174,7 @@ const FRESH_STEP: i32 = MAX_STEP - 1;
 const SAME_MOVE: f64 = 0.004;
 
 /// An object's motion within the current frame.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 pub struct Motion {
     /// Where the object was before it first moved in `epoch`.
     from: Matrix,
@@ -196,7 +196,7 @@ pub struct Motion {
     /// not looked at yet).
     eased: (u8, bool),
     /// Its easing state (see `set_eased`).
-    spring: Option<Spring>,
+    spring: Option<Box<Spring>>,
     /// Drawn at least once while smoothing: only then is a move worth tweening.
     drawn: bool,
     /// The epoch it was first drawn in.
@@ -241,14 +241,14 @@ impl Motion {
     pub fn note_children_changed(&self) -> Self {
         Self {
             children_changed: EPOCH.with(|e| e.get()),
-            ..*self
+            ..self.clone()
         }
     }
 
     pub fn note_loaded(&self) -> Self {
         Self {
             loaded: EPOCH.with(|e| e.get()),
-            ..*self
+            ..self.clone()
         }
     }
 
@@ -288,7 +288,7 @@ impl Motion {
             let updated = Self {
                 drawn: true,
                 born,
-                ..*self
+                ..self.clone()
             };
             return (epoch.wrapping_sub(born) < frames, Some(updated));
         }
@@ -398,7 +398,7 @@ impl Motion {
             moving_on,
             held: hold,
             doubled: after_hold,
-            ..*self
+            ..self.clone()
         })
     }
 
@@ -422,7 +422,7 @@ impl Motion {
             // Its name is looked at again (once per change of what is eased).
             let known = Self {
                 eased: (generation, eased()),
-                ..*self
+                ..self.clone()
             };
             let (matrix, updated) = if known.eased.1 {
                 known.spring(to, epoch, at)
@@ -449,7 +449,7 @@ impl Motion {
             let drawn = Self {
                 drawn: true,
                 born: epoch,
-                ..*self
+                ..self.clone()
             };
             return (to, Some(drawn));
         }
@@ -458,7 +458,7 @@ impl Motion {
         };
         if at < 1.0 && self.max_step >= 0 && parent_changed() {
             // Snapped with its drawing: the glide ends here rather than resuming next frame.
-            return (to, Some(Self { max_step: -1, ..*self }));
+            return (to, Some(Self { max_step: -1, ..self.clone() }));
         }
         if at >= 1.0 || self.max_step < 0 || !self.glides() {
             return (to, None);
@@ -468,7 +468,7 @@ impl Motion {
             return (self.from, None);
         }
         let scale = scale();
-        let updated = (self.scale != scale).then_some(Self { scale, ..*self });
+        let updated = (self.scale != scale).then_some(Self { scale, ..self.clone() });
         // Only something new that keeps moving frame after frame (a thrown ball and its animated
         // arc, both from their second step), not an animation part placed once.
         if self.young && self.moving_on && YOUNG.with(|y| y.get()) == 2 {
@@ -493,7 +493,7 @@ impl Motion {
         let omega = 2.0 / seconds;
         let near = |s: &Spring| (s.x - tx).abs().max((s.y - ty).abs()) <= MAX_STEP as f32;
         // Far off (a teleport, a room change) or new: put it there.
-        let s = match self.spring.filter(near) {
+        let s = match self.spring.as_deref().copied().filter(near) {
             Some(s) => {
                 let dt = ((at - s.at) as f32).clamp(0.0, 0.1);
                 // The game's pace: how fast where it has it changes, smoothed over ~0.1 s (it
@@ -581,8 +581,8 @@ impl Motion {
         };
         let updated = Self {
             drawn: true,
-            spring: Some(s),
-            ..*self
+            spring: Some(Box::new(s)),
+            ..self.clone()
         };
         (matrix, Some(updated))
     }

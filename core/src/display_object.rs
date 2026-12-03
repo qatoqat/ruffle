@@ -528,8 +528,9 @@ impl<'gc> DisplayObjectBase<'gc> {
             self.invalidate_bounds();
             let moved = self.motion.borrow().moved(old, matrix, scripted);
             if let Some(motion) = moved {
+                let jump = !scripted && motion.timeline_jump(old, matrix);
                 *self.motion.borrow_mut() = motion;
-                if !scripted && motion.timeline_jump(old, matrix) {
+                if jump {
                     for ancestor in drawing_chain(self.parent.get()) {
                         ancestor.base().note_children_changed();
                     }
