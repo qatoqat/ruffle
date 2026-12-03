@@ -122,7 +122,7 @@ pub(crate) enum GlyphSource {
 
         /// A map from a Unicode code point to glyph in the `glyphs` array.
         /// Used by `DefineEditText` tags.
-        code_point_to_glyph: fnv::FnvHashMap<u16, usize>,
+        code_point_to_glyph: Box<[(u16, u16)]>,
 
         /// Kerning information.
         /// Maps from a pair of unicode code points to horizontal offset value.
@@ -157,8 +157,8 @@ impl GlyphSource {
             } => {
                 // TODO: Properly handle UTF-16/out-of-bounds code points.
                 let code_point = code_point as u16;
-                if let Some(index) = code_point_to_glyph.get(&code_point) {
-                    glyphs.get(*index).map(GlyphRef::Direct)
+                if let Ok(i) = code_point_to_glyph.binary_search_by_key(&code_point, |e| e.0) {
+                    glyphs.get(code_point_to_glyph[i].1 as usize).map(GlyphRef::Direct)
                 } else {
                     None
                 }
@@ -363,7 +363,7 @@ impl<'gc> Font<'gc> {
         font_type: FontType,
         tag_bytes: Option<&crate::tag_utils::SwfSlice>,
     ) -> Font<'gc> {
-        let mut code_point_to_glyph = fnv::FnvHashMap::default();
+        let mut code_point_to_glyph = Vec::new();
 
         let descriptor = FontDescriptor::from_swf_tag(&tag, encoding);
         let (ascent, descent, leading) = if let Some(layout) = &tag.layout {
@@ -381,7 +381,7 @@ impl<'gc> Font<'gc> {
                 // TODO: Flash doesn't care whether it's a surrogate code point or not.
                 //   We should probably rethink using Rust's char for Flash characters.
                 let character = char::from_u32(code as u32).unwrap_or(char::REPLACEMENT_CHARACTER);
-                code_point_to_glyph.insert(code, index);
+                code_point_to_glyph.push((code, index as u16));
 
                 let glyph = Glyph::from_swf_in(character, swf_glyph, tag_bytes);
 
@@ -394,6 +394,11 @@ impl<'gc> Font<'gc> {
             })
             .collect();
 
+        // Reverse + stable sort + dedup keeps the last glyph per code point, as map insertion did.
+        code_point_to_glyph.reverse();
+        code_point_to_glyph.sort_by_key(|e| e.0);
+        code_point_to_glyph.dedup_by_key(|e| e.0);
+        let code_point_to_glyph = code_point_to_glyph.into_boxed_slice();
         let kerning_pairs: fnv::FnvHashMap<(u16, u16), Twips> = if let Some(layout) = &tag.layout {
             layout
                 .kerning
