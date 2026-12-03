@@ -27,13 +27,21 @@ use std::rc::{Rc, Weak};
 struct MovieSymbol<'gc>(SwfMovie<'gc>, CharacterId);
 
 /// The mappings between class objects and library characters defined by
-/// `SymbolClass`.
-#[derive(Collect)]
-#[collect(no_drop)]
+/// `SymbolClass`. Traced weakly: an entry would otherwise keep every room ever loaded alive
+/// (its class, and its movie with the whole library); dead entries go in `drop_dead`.
 pub struct Avm2ClassRegistry<'gc> {
     /// A list of AVM2 class objects and the character IDs they are expected to
     /// instantiate.
     class_map: HashMap<Avm2Class<'gc>, MovieSymbol<'gc>>,
+}
+
+unsafe impl<'gc> Collect<'gc> for Avm2ClassRegistry<'gc> {
+    fn trace<C: Trace<'gc>>(&self, cc: &mut C) {
+        for (class, MovieSymbol(movie, _)) in &self.class_map {
+            class.trace_weak(cc);
+            cc.trace(&movie.downgrade());
+        }
+    }
 }
 
 impl Default for Avm2ClassRegistry<'_> {
@@ -58,6 +66,12 @@ impl<'gc> Avm2ClassRegistry<'gc> {
             Some(MovieSymbol(movie, symbol)) => Some((*movie, *symbol)),
             None => None,
         }
+    }
+
+    /// Forgets the entries of classes or movies that nothing reaches any more.
+    fn drop_dead(&mut self, fc: &Finalization<'gc>) {
+        self.class_map
+            .retain(|class, MovieSymbol(movie, _)| !class.is_dead(fc) && !movie.is_dead(fc));
     }
 
     /// Associate an AVM2 class definition with a given library symbol.
@@ -691,7 +705,8 @@ impl<'gc> Library<'gc> {
 
     /// Forgets the libraries of movies that nothing reaches any more.
     pub fn drop_dead_movies(&mut self, fc: &Finalization<'gc>) {
-        self.movie_libraries.drop_dead(fc)
+        self.movie_libraries.drop_dead(fc);
+        self.avm2_class_registry.drop_dead(fc);
     }
 
     /// Returns the default Font implementations behind the built in names (ie `_sans`)
