@@ -6,6 +6,7 @@ use crate::bitmaps::BitmapSamplers;
 use crate::buffer_pool::{BufferPool, PoolEntry};
 use crate::mesh::BitmapBinds;
 use crate::pipelines::Pipelines;
+pub use crate::pipelines::LAZY_PIPELINES;
 use crate::target::{RenderTarget, SwapChainTarget};
 use crate::utils::{BufferDimensions, capture_image, format_list, get_backend_names};
 use bytemuck::{Pod, Zeroable};

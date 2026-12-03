@@ -4,6 +4,8 @@ use crate::shaders::Shaders;
 use crate::surface::mask::MaskMode;
 use crate::{PosColorVertex, PosUvVertex, PosVertex};
 use enum_map::{EnumMap, enum_map};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 use wgpu::{BlendState, PrimitiveTopology, vertex_attr_array};
 
 pub const VERTEX_BUFFERS_DESCRIPTION_POS: [Option<wgpu::VertexBufferLayout>; 1] =
@@ -35,10 +37,29 @@ pub const VERTEX_BUFFERS_DESCRIPTION_COLOR: [Option<wgpu::VertexBufferLayout>; 1
         ],
     })];
 
+/// Pipeline sets made from now on build each shape pipeline variant on first use, prewarming
+/// only the common ones (set by the frontend for its `lazy_pipelines` optimization).
+pub static LAZY_PIPELINES: AtomicBool = AtomicBool::new(false);
+
 #[derive(Debug)]
 pub struct ShapePipeline {
-    pub pipelines: EnumMap<MaskMode, wgpu::RenderPipeline>,
-    stencilless: wgpu::RenderPipeline,
+    pipelines: EnumMap<MaskMode, OnceLock<wgpu::RenderPipeline>>,
+    stencilless: OnceLock<wgpu::RenderPipeline>,
+    recipe: ShapeRecipe,
+}
+
+/// Everything needed to build one of a `ShapePipeline`'s variants.
+#[derive(Debug)]
+struct ShapeRecipe {
+    name: String,
+    device: wgpu::Device,
+    format: wgpu::TextureFormat,
+    shader: wgpu::ShaderModule,
+    layout: wgpu::PipelineLayout,
+    vertex_buffers_layout: &'static [Option<wgpu::VertexBufferLayout<'static>>],
+    msaa_sample_count: u32,
+    blend: BlendState,
+    primitive_topology: PrimitiveTopology,
 }
 
 #[derive(Debug)]
@@ -62,24 +83,11 @@ pub struct Pipelines {
 
 impl ShapePipeline {
     pub fn pipeline_for(&self, mask_mode: MaskMode) -> &wgpu::RenderPipeline {
-        &self.pipelines[mask_mode]
+        self.pipelines[mask_mode].get_or_init(|| self.recipe.build_masked(mask_mode))
     }
 
     pub fn stencilless_pipeline(&self) -> &wgpu::RenderPipeline {
-        &self.stencilless
-    }
-
-    /// Builds of a nested `EnumMap` that maps a `MaskState` to
-    /// a `RenderPipeline`. The provided callback is used to construct the `RenderPipeline`
-    /// for each possible `MaskState`.
-    fn build(
-        stencilless: wgpu::RenderPipeline,
-        f: impl FnMut(MaskMode) -> wgpu::RenderPipeline,
-    ) -> Self {
-        ShapePipeline {
-            pipelines: EnumMap::from_fn(f),
-            stencilless,
-        }
+        self.stencilless.get_or_init(|| self.recipe.build_stencilless())
     }
 }
 
@@ -250,7 +258,7 @@ impl Pipelines {
             PrimitiveTopology::TriangleList,
         );
 
-        Self {
+        let pipelines = Self {
             color: color_pipelines,
             lines: lines_pipelines,
             bitmap: bitmap_pipelines,
@@ -259,7 +267,15 @@ impl Pipelines {
             gradients: gradient_pipeline,
             complex_blends: complex_blend_pipelines,
             alpha_mask: alpha_mask_pipeline,
+        };
+        if LAZY_PIPELINES.load(Ordering::Relaxed) {
+            let normal = &pipelines.bitmap[TrivialBlend::Normal];
+            for shape in [&pipelines.color, normal, &pipelines.gradients] {
+                shape.stencilless_pipeline();
+                shape.pipeline_for(MaskMode::NoMask);
+            }
         }
+        pipelines
     }
 }
 
@@ -327,25 +343,105 @@ fn create_shape_pipeline(
     format: wgpu::TextureFormat,
     shader: &wgpu::ShaderModule,
     msaa_sample_count: u32,
-    vertex_buffers_layout: &[Option<wgpu::VertexBufferLayout<'_>>],
+    vertex_buffers_layout: &'static [Option<wgpu::VertexBufferLayout<'static>>],
     bind_group_layouts: &[Option<&wgpu::BindGroupLayout>],
     blend: BlendState,
     immediate_size: u32,
     primitive_topology: PrimitiveTopology,
 ) -> ShapePipeline {
     let pipeline_layout_label = create_debug_label!("{} shape pipeline layout", name);
-    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: pipeline_layout_label.as_deref(),
         bind_group_layouts,
         immediate_size,
     });
+    let shape = ShapePipeline {
+        pipelines: Default::default(),
+        stencilless: OnceLock::new(),
+        recipe: ShapeRecipe {
+            name: name.to_owned(),
+            device: device.clone(),
+            format,
+            shader: shader.clone(),
+            layout,
+            vertex_buffers_layout,
+            msaa_sample_count,
+            blend,
+            primitive_topology,
+        },
+    };
+    if !LAZY_PIPELINES.load(Ordering::Relaxed) {
+        shape.stencilless_pipeline();
+        for mask_mode in [
+            MaskMode::NoMask,
+            MaskMode::DrawMaskStencil,
+            MaskMode::DrawMaskedContent,
+            MaskMode::ClearMaskStencil,
+        ] {
+            shape.pipeline_for(mask_mode);
+        }
+    }
+    shape
+}
 
-    let mask_render_state = |mask_name, stencil_state, write_mask| {
-        device.create_render_pipeline(&create_pipeline_descriptor(
-            create_debug_label!("{} pipeline {}", name, mask_name).as_deref(),
-            shader,
-            shader,
-            &pipeline_layout,
+impl ShapeRecipe {
+    fn build_stencilless(&self) -> wgpu::RenderPipeline {
+        self.device.create_render_pipeline(&create_pipeline_descriptor(
+            create_debug_label!("{} stencilless pipeline", self.name).as_deref(),
+            &self.shader,
+            &self.shader,
+            &self.layout,
+            None,
+            &[Some(wgpu::ColorTargetState {
+                format: self.format,
+                blend: Some(self.blend),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            self.vertex_buffers_layout,
+            self.msaa_sample_count,
+            &[],
+            self.primitive_topology,
+        ))
+    }
+
+    fn build_masked(&self, mask_mode: MaskMode) -> wgpu::RenderPipeline {
+        let (mask_name, compare, pass_op, write_mask) = match mask_mode {
+            MaskMode::NoMask => (
+                "no mask",
+                wgpu::CompareFunction::Always,
+                wgpu::StencilOperation::Keep,
+                wgpu::ColorWrites::ALL,
+            ),
+            MaskMode::DrawMaskStencil => (
+                "draw mask stencil",
+                wgpu::CompareFunction::Equal,
+                wgpu::StencilOperation::IncrementClamp,
+                wgpu::ColorWrites::empty(),
+            ),
+            MaskMode::DrawMaskedContent => (
+                "draw masked content",
+                wgpu::CompareFunction::Equal,
+                wgpu::StencilOperation::Keep,
+                wgpu::ColorWrites::ALL,
+            ),
+            MaskMode::ClearMaskStencil => (
+                "clear mask stencil",
+                wgpu::CompareFunction::Equal,
+                wgpu::StencilOperation::DecrementClamp,
+                wgpu::ColorWrites::empty(),
+            ),
+        };
+        let stencil_state = wgpu::StencilFaceState {
+            compare,
+            fail_op: wgpu::StencilOperation::Keep,
+            depth_fail_op: wgpu::StencilOperation::Keep,
+            pass_op,
+        };
+        self.device.create_render_pipeline(&create_pipeline_descriptor(
+            create_debug_label!("{} pipeline {}", self.name, mask_name).as_deref(),
+            &self.shader,
+            &self.shader,
+            &self.layout,
             Some(wgpu::DepthStencilState {
                 format: wgpu::TextureFormat::Stencil8,
                 depth_write_enabled: Some(false),
@@ -359,75 +455,14 @@ fn create_shape_pipeline(
                 bias: Default::default(),
             }),
             &[Some(wgpu::ColorTargetState {
-                format,
-                blend: Some(blend),
+                format: self.format,
+                blend: Some(self.blend),
                 write_mask,
             })],
-            vertex_buffers_layout,
-            msaa_sample_count,
+            self.vertex_buffers_layout,
+            self.msaa_sample_count,
             &[],
-            primitive_topology,
+            self.primitive_topology,
         ))
-    };
-
-    ShapePipeline::build(
-        device.create_render_pipeline(&create_pipeline_descriptor(
-            create_debug_label!("{} stencilless pipeline", name).as_deref(),
-            shader,
-            shader,
-            &pipeline_layout,
-            None,
-            &[Some(wgpu::ColorTargetState {
-                format,
-                blend: Some(blend),
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
-            vertex_buffers_layout,
-            msaa_sample_count,
-            &[],
-            primitive_topology,
-        )),
-        |mask_mode| match mask_mode {
-            MaskMode::NoMask => mask_render_state(
-                "no mask",
-                wgpu::StencilFaceState {
-                    compare: wgpu::CompareFunction::Always,
-                    fail_op: wgpu::StencilOperation::Keep,
-                    depth_fail_op: wgpu::StencilOperation::Keep,
-                    pass_op: wgpu::StencilOperation::Keep,
-                },
-                wgpu::ColorWrites::ALL,
-            ),
-            MaskMode::DrawMaskStencil => mask_render_state(
-                "draw mask stencil",
-                wgpu::StencilFaceState {
-                    compare: wgpu::CompareFunction::Equal,
-                    fail_op: wgpu::StencilOperation::Keep,
-                    depth_fail_op: wgpu::StencilOperation::Keep,
-                    pass_op: wgpu::StencilOperation::IncrementClamp,
-                },
-                wgpu::ColorWrites::empty(),
-            ),
-            MaskMode::DrawMaskedContent => mask_render_state(
-                "draw masked content",
-                wgpu::StencilFaceState {
-                    compare: wgpu::CompareFunction::Equal,
-                    fail_op: wgpu::StencilOperation::Keep,
-                    depth_fail_op: wgpu::StencilOperation::Keep,
-                    pass_op: wgpu::StencilOperation::Keep,
-                },
-                wgpu::ColorWrites::ALL,
-            ),
-            MaskMode::ClearMaskStencil => mask_render_state(
-                "clear mask stencil",
-                wgpu::StencilFaceState {
-                    compare: wgpu::CompareFunction::Equal,
-                    fail_op: wgpu::StencilOperation::Keep,
-                    depth_fail_op: wgpu::StencilOperation::Keep,
-                    pass_op: wgpu::StencilOperation::DecrementClamp,
-                },
-                wgpu::ColorWrites::empty(),
-            ),
-        },
-    )
+    }
 }

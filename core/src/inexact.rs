@@ -54,6 +54,9 @@ pub const TEXT_ONE_LAYOUT: u32 = 1 << 11;
 pub const FONT_SET_MEMO: u32 = 1 << 12;
 /// Queued place/remove tags during a goto read their depth straight from the tag bytes.
 pub const FAST_TAG_DEPTH: u32 = 1 << 13;
+/// The renderer builds rarely used drawing pipelines on first use (`ruffle_core` only defines the
+/// flag; see `ruffle_render_wgpu::LAZY_PIPELINES`).
+pub const LAZY_PIPELINES: u32 = 1 << 14;
 
 /// Every optional optimization (empty without the `inexact` feature).
 #[cfg(feature = "inexact")]
@@ -151,6 +154,13 @@ pub const ALL: &[Optimization] = &[Optimization {
         label: "Read timeline layers faster",
         gives_up: "When jumping between frames, place and remove tags are sorted by depth without \
             checking the rest of the tag. A broken tag that Flash would skip there may be kept.",
+    },
+    Optimization {
+        bit: LAZY_PIPELINES,
+        key: "lazy_pipelines",
+        label: "Prepare drawing modes when used",
+        gives_up: "Only the common drawing modes are prepared at start; a rarer one (masks, blend \
+            modes) is prepared the first time it's drawn, which can hitch that frame slightly.",
     },
 ];
 #[cfg(not(feature = "inexact"))]
