@@ -475,17 +475,17 @@ impl<'gc> ClassObject<'gc> {
         let property = self.instance_vtable().get_trait(multiname);
         match property {
             Some(Property::Slot { slot_id } | Property::ConstSlot { slot_id }) => {
-                let func = receiver.get_slot(slot_id);
+                let func = receiver.get_slot(slot_id as usize);
 
                 func.call(activation, receiver.into(), arguments)
             }
             Some(Property::Method { disp_id }) => {
-                self.call_method_super(activation, receiver, disp_id, arguments)
+                self.call_method_super(activation, receiver, disp_id as usize, arguments)
             }
             Some(Property::Virtual { get: Some(get), .. }) => {
                 // Call the getter, then `Value::call` the result
                 let obj =
-                    self.call_method_super(activation, receiver, get, FunctionArgs::empty())?;
+                    self.call_method_super(activation, receiver, get as usize, FunctionArgs::empty())?;
 
                 obj.call(activation, receiver.into(), arguments)
             }
@@ -537,10 +537,10 @@ impl<'gc> ClassObject<'gc> {
 
         match property {
             Some(Property::Slot { slot_id } | Property::ConstSlot { slot_id }) => {
-                Ok(receiver.get_slot(slot_id))
+                Ok(receiver.get_slot(slot_id as usize))
             }
             Some(Property::Method { disp_id }) => {
-                let full_method = self.instance_vtable().get_full_method(disp_id).unwrap();
+                let full_method = self.instance_vtable().get_full_method(disp_id as usize).unwrap();
                 let callee = FunctionObject::from_method(
                     activation.context,
                     full_method.method,
@@ -553,7 +553,7 @@ impl<'gc> ClassObject<'gc> {
             }
             Some(Property::Virtual {
                 get: Some(disp_id), ..
-            }) => self.call_method_super(activation, receiver, disp_id, FunctionArgs::empty()),
+            }) => self.call_method_super(activation, receiver, disp_id as usize, FunctionArgs::empty()),
             Some(Property::Virtual { get: None, .. }) => Err(error::make_reference_error(
                 activation,
                 error::ReferenceErrorCode::ReadFromWriteOnly,
@@ -604,7 +604,7 @@ impl<'gc> ClassObject<'gc> {
         match property {
             Some(Property::Slot { slot_id }) => {
                 // Comment placed for formatting reasons
-                receiver.set_slot(slot_id, value, activation)
+                receiver.set_slot(slot_id as usize, value, activation)
             }
             Some(Property::Method { .. }) => Err(error::make_reference_error(
                 activation,
@@ -618,7 +618,7 @@ impl<'gc> ClassObject<'gc> {
                 let args = &[value];
                 let args = FunctionArgs::from_slice(args);
 
-                self.call_method_super(activation, receiver, disp_id, args)?;
+                self.call_method_super(activation, receiver, disp_id as usize, args)?;
 
                 Ok(())
             }

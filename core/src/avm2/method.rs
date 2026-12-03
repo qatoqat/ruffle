@@ -104,9 +104,6 @@ struct MethodData<'gc> {
     /// The translation unit this function was defined in.
     txunit: TranslationUnit<'gc>,
 
-    /// The underlying ABC file of the above translation unit.
-    abc: Rc<AbcFile>,
-
     /// The ABC method this function uses.
     abc_method: u32,
 
@@ -257,7 +254,6 @@ impl<'gc> Method<'gc> {
             activation.gc(),
             MethodData {
                 txunit,
-                abc: txunit.abc(),
                 abc_method: abc_method.0,
                 abc_method_body,
                 method_kind,
@@ -288,7 +284,7 @@ impl<'gc> Method<'gc> {
 
     /// Get a reference to the ABC method entry this refers to.
     pub fn method(&self) -> &AbcMethod {
-        &self.0.abc.methods[self.0.abc_method as usize]
+        &self.0.txunit.abc_ref().methods[self.0.abc_method as usize]
     }
 
     /// Get a reference to the SwfMovie this method came from.
@@ -301,7 +297,7 @@ impl<'gc> Method<'gc> {
     /// Some methods do not have bodies; this returns `None` in that case.
     pub fn body(&self) -> Option<&AbcMethodBody> {
         if let Some(abc_method_body) = self.0.abc_method_body {
-            self.0.abc.method_bodies.get(abc_method_body as usize)
+            self.0.txunit.abc_ref().method_bodies.get(abc_method_body as usize)
         } else {
             None
         }
@@ -381,7 +377,8 @@ impl<'gc> Method<'gc> {
 
         Some(
             self.0
-                .abc
+                .txunit
+                .abc_ref()
                 .constant_pool
                 .strings
                 .get(name_index - 1)

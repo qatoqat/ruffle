@@ -968,7 +968,7 @@ impl<'gc> Value<'gc> {
                 // Only objects can have slots
                 let object = self.as_object().unwrap();
 
-                Ok(object.get_slot(slot_id))
+                Ok(object.get_slot(slot_id as usize))
             }
             Some(Property::Method { disp_id }) => {
                 if let Some(object) = self.as_object() {
@@ -982,12 +982,12 @@ impl<'gc> Value<'gc> {
                 }
 
                 let bound_method =
-                    vtable.get_or_init_bound_method(activation.context, *self, disp_id);
+                    vtable.get_or_init_bound_method(activation.context, *self, disp_id as usize);
 
                 Ok(bound_method.into())
             }
             Some(Property::Virtual { get: Some(get), .. }) => {
-                self.call_method_with_args(get, FunctionArgs::empty(), activation)
+                self.call_method_with_args(get as usize, FunctionArgs::empty(), activation)
             }
             Some(Property::Virtual { get: None, .. }) => {
                 let instance_class = self.instance_class(activation);
@@ -1062,7 +1062,7 @@ impl<'gc> Value<'gc> {
                 // Only objects can have slots
                 let object = self.as_object().unwrap();
 
-                object.set_slot(slot_id, value, activation)
+                object.set_slot(slot_id as usize, value, activation)
             }
             Some(Property::Method { .. }) => {
                 if let Some(object) = self.as_object() {
@@ -1084,7 +1084,7 @@ impl<'gc> Value<'gc> {
                 ))
             }
             Some(Property::Virtual { set: Some(set), .. }) => {
-                self.call_method(set, &[value], activation).map(|_| ())
+                self.call_method(set as usize, &[value], activation).map(|_| ())
             }
             Some(Property::ConstSlot { .. } | Property::Virtual { set: None, .. }) => {
                 let instance_class = self.instance_class(activation);
@@ -1143,7 +1143,7 @@ impl<'gc> Value<'gc> {
                 // Only objects can have slots
                 let object = self.as_object().unwrap();
 
-                object.set_slot(slot_id, value, activation)
+                object.set_slot(slot_id as usize, value, activation)
             }
             Some(Property::Method { .. }) => {
                 let instance_class = self.instance_class(activation);
@@ -1156,7 +1156,7 @@ impl<'gc> Value<'gc> {
                 ))
             }
             Some(Property::Virtual { set: Some(set), .. }) => {
-                self.call_method(set, &[value], activation).map(|_| ())
+                self.call_method(set as usize, &[value], activation).map(|_| ())
             }
             Some(Property::Virtual { set: None, .. }) => {
                 let instance_class = self.instance_class(activation);
@@ -1204,14 +1204,14 @@ impl<'gc> Value<'gc> {
                 // Only objects can have slots
                 let object = self.as_object().unwrap();
 
-                let func = object.get_slot(slot_id);
+                let func = object.get_slot(slot_id as usize);
                 func.call(activation, *self, arguments)
             }
             Some(Property::Method { disp_id }) => {
-                self.call_method_with_args(disp_id, arguments, activation)
+                self.call_method_with_args(disp_id as usize, arguments, activation)
             }
             Some(Property::Virtual { get: Some(get), .. }) => {
-                let obj = self.call_method_with_args(get, FunctionArgs::empty(), activation)?;
+                let obj = self.call_method_with_args(get as usize, FunctionArgs::empty(), activation)?;
 
                 obj.call(activation, *self, arguments)
             }
@@ -1369,7 +1369,7 @@ impl<'gc> Value<'gc> {
                 // Only objects can have slots
                 let object = self.as_object().unwrap();
 
-                let value = object.get_slot(slot_id);
+                let value = object.get_slot(slot_id as usize);
 
                 // If the value is a `Function` or `Class`, it's constructible
                 let is_constructible = value.as_object().is_some_and(|o| {
@@ -1398,11 +1398,11 @@ impl<'gc> Value<'gc> {
             Some(Property::Method { disp_id }) => {
                 // Attempting to `construct_prop` a method always throws error 1064
 
-                let method = vtable.get_method(disp_id).expect("Method should exist");
+                let method = vtable.get_method(disp_id as usize).expect("Method should exist");
                 Err(make_error_1064(activation, method))
             }
             Some(Property::Virtual { get: Some(get), .. }) => {
-                let value = self.call_method_with_args(get, FunctionArgs::empty(), activation)?;
+                let value = self.call_method_with_args(get as usize, FunctionArgs::empty(), activation)?;
 
                 value.construct(activation, arguments)
             }

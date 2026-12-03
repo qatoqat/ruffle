@@ -663,7 +663,7 @@ pub trait TObject<'gc>: 'gc + Collect<'gc> + Debug + Into<Object<'gc>> + Clone +
         // First slots...
         for (name, prop) in vtable.public_properties() {
             if let Property::Slot { slot_id } | Property::ConstSlot { slot_id } = prop {
-                let value = self.base().get_slot(slot_id);
+                let value = self.base().get_slot(slot_id as usize);
                 values.push((name, value));
             }
         }
@@ -671,7 +671,7 @@ pub trait TObject<'gc>: 'gc + Collect<'gc> + Debug + Into<Object<'gc>> + Clone +
         // ...then getters.
         for (name, prop) in vtable.public_properties() {
             if let Property::Virtual { get: Some(get), .. } = prop {
-                let value = Value::from(*self).call_method(get, &[], activation)?;
+                let value = Value::from(*self).call_method(get as usize, &[], activation)?;
                 values.push((name, value));
             }
         }

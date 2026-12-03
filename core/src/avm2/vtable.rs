@@ -355,10 +355,10 @@ impl<'gc> VTable<'gc> {
                     match resolved_traits.get(trait_data.name()) {
                         Some(Property::Method { disp_id, .. }) => {
                             if let Some(metadata) = trait_data.metadata() {
-                                disp_metadata_table.insert(*disp_id, metadata);
+                                disp_metadata_table.insert(*disp_id as usize, metadata);
                             }
 
-                            method_table[*disp_id] = entry;
+                            method_table[*disp_id as usize] = entry;
                         }
                         // note: ideally overwriting other property types
                         // should be a VerifyError
@@ -388,14 +388,14 @@ impl<'gc> VTable<'gc> {
                             get: Some(disp_id), ..
                         }) => {
                             if let Some(metadata) = trait_data.metadata() {
-                                disp_metadata_table.insert(*disp_id, metadata);
+                                disp_metadata_table.insert(*disp_id as usize, metadata);
                             }
 
-                            method_table[*disp_id] = entry;
+                            method_table[*disp_id as usize] = entry;
                         }
                         Some(Property::Virtual { get, .. }) => {
                             let disp_id = method_table.len();
-                            *get = Some(disp_id);
+                            *get = Some(disp_id as u32);
                             method_table.push(entry);
 
                             if let Some(metadata) = trait_data.metadata() {
@@ -428,15 +428,15 @@ impl<'gc> VTable<'gc> {
                             set: Some(disp_id), ..
                         }) => {
                             if let Some(metadata) = trait_data.metadata() {
-                                disp_metadata_table.insert(*disp_id, metadata);
+                                disp_metadata_table.insert(*disp_id as usize, metadata);
                             }
 
-                            method_table[*disp_id] = entry;
+                            method_table[*disp_id as usize] = entry;
                         }
                         Some(Property::Virtual { set, .. }) => {
                             let disp_id = method_table.len();
                             method_table.push(entry);
-                            *set = Some(disp_id);
+                            *set = Some(disp_id as u32);
 
                             if let Some(metadata) = trait_data.metadata() {
                                 disp_metadata_table.insert(disp_id, metadata);

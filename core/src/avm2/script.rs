@@ -164,6 +164,10 @@ impl<'gc> TranslationUnit<'gc> {
         self.0.abc.clone()
     }
 
+    pub fn abc_ref(&self) -> &AbcFile {
+        &self.0.abc
+    }
+
     /// Determines whether this `TranslationUnit` and the provided
     /// `TranslationUnit` come from the same ABC load (the `AbcFile` itself may be shared).
     pub fn same_abc(self, other: TranslationUnit<'gc>) -> bool {

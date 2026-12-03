@@ -1621,28 +1621,28 @@ fn abstract_interpret_ops<'gc>(
                             // If the set value's type is the same as the type of the slot,
                             // a SetSlotNoCoerce can be emitted. Otherwise, emit a SetSlot.
                             let mut value_class =
-                                vtable.slot_class(slot_id).expect("Slot should exist");
+                                vtable.slot_class(slot_id as usize).expect("Slot should exist");
                             let resolved_value_class = value_class.get_class(activation)?;
 
-                            vtable.set_slot_class(activation.gc(), slot_id, value_class);
+                            vtable.set_slot_class(activation.gc(), slot_id as usize, value_class);
 
                             if set_value.matches_type(resolved_value_class) {
-                                optimize_op_to!(Op::SetSlotNoCoerce { index: slot_id });
+                                optimize_op_to!(Op::SetSlotNoCoerce { index: (slot_id as usize) });
                             } else if resolved_value_class.is_some_and(|c| c.is_builtin_int()) {
                                 // Special case for integer coercion, for performance
-                                optimize_op_to!(Op::SetSlotCoerceI { index: slot_id });
+                                optimize_op_to!(Op::SetSlotCoerceI { index: (slot_id as usize) });
                             } else {
-                                optimize_op_to!(Op::SetSlot { index: slot_id });
+                                optimize_op_to!(Op::SetSlot { index: (slot_id as usize) });
                             }
                         }
                         Some(Property::Virtual {
                             set: Some(disp_id), ..
                         }) => {
-                            let method = vtable.get_method(disp_id).expect("Method should exist");
+                            let method = vtable.get_method(disp_id as usize).expect("Method should exist");
 
                             let mut result_op = Op::CallMethod {
                                 num_args: 1,
-                                index: disp_id,
+                                index: (disp_id as usize),
                                 push_return_value: false,
                             };
 
@@ -1677,28 +1677,28 @@ fn abstract_interpret_ops<'gc>(
                             // If the set value's type is the same as the type of the slot,
                             // a SetSlotNoCoerce can be emitted. Otherwise, emit a SetSlot.
                             let mut value_class =
-                                vtable.slot_class(slot_id).expect("Slot should exist");
+                                vtable.slot_class(slot_id as usize).expect("Slot should exist");
                             let resolved_value_class = value_class.get_class(activation)?;
 
-                            vtable.set_slot_class(activation.gc(), slot_id, value_class);
+                            vtable.set_slot_class(activation.gc(), slot_id as usize, value_class);
 
                             if set_value.matches_type(resolved_value_class) {
-                                optimize_op_to!(Op::SetSlotNoCoerce { index: slot_id });
+                                optimize_op_to!(Op::SetSlotNoCoerce { index: (slot_id as usize) });
                             } else if resolved_value_class.is_some_and(|c| c.is_builtin_int()) {
                                 // Special case for integer coercion, for performance
-                                optimize_op_to!(Op::SetSlotCoerceI { index: slot_id });
+                                optimize_op_to!(Op::SetSlotCoerceI { index: (slot_id as usize) });
                             } else {
-                                optimize_op_to!(Op::SetSlot { index: slot_id });
+                                optimize_op_to!(Op::SetSlot { index: (slot_id as usize) });
                             }
                         }
                         Some(Property::Virtual {
                             set: Some(disp_id), ..
                         }) => {
-                            let method = vtable.get_method(disp_id).expect("Method should exist");
+                            let method = vtable.get_method(disp_id as usize).expect("Method should exist");
 
                             let mut result_op = Op::CallMethod {
                                 num_args: 1,
-                                index: disp_id,
+                                index: (disp_id as usize),
                                 push_return_value: false,
                             };
 
@@ -1794,14 +1794,14 @@ fn abstract_interpret_ops<'gc>(
                     && let Some(Property::Slot { slot_id } | Property::ConstSlot { slot_id }) =
                         vtable.get_trait(&multiname)
                 {
-                    let mut value_class = vtable.slot_class(slot_id).expect("Slot should exist");
+                    let mut value_class = vtable.slot_class(slot_id as usize).expect("Slot should exist");
                     let resolved_value_class = value_class.get_class(activation)?;
 
                     if let Some(slot_class) = resolved_value_class
                         && let Some(instance_class) = slot_class.i_class()
                     {
                         optimize_op_to!(Op::ConstructSlot {
-                            index: slot_id,
+                            index: (slot_id as usize),
                             num_args
                         });
 
@@ -1930,10 +1930,10 @@ fn abstract_interpret_ops<'gc>(
                     match vtable.get_trait(&multiname) {
                         Some(Property::Slot { slot_id } | Property::ConstSlot { slot_id }) => {
                             let mut value_class =
-                                vtable.slot_class(slot_id).expect("Slot should exist");
+                                vtable.slot_class(slot_id as usize).expect("Slot should exist");
                             let resolved_value_class = value_class.get_class(activation)?;
 
-                            vtable.set_slot_class(activation.gc(), slot_id, value_class);
+                            vtable.set_slot_class(activation.gc(), slot_id as usize, value_class);
 
                             // TODO: We can optimize the op to GetSlot here
 
@@ -1946,7 +1946,7 @@ fn abstract_interpret_ops<'gc>(
                         Some(Property::Virtual {
                             get: Some(disp_id), ..
                         }) => {
-                            let method = vtable.get_method(disp_id).expect("Method should exist");
+                            let method = vtable.get_method(disp_id as usize).expect("Method should exist");
 
                             method.resolve_info(activation)?;
 
@@ -2002,7 +2002,7 @@ fn abstract_interpret_ops<'gc>(
                     let vtable = bound_superclass_object.instance_vtable();
                     match vtable.get_trait(&multiname) {
                         Some(Property::Method { disp_id }) => {
-                            let method = vtable.get_method(disp_id).expect("Method should exist");
+                            let method = vtable.get_method(disp_id as usize).expect("Method should exist");
 
                             method.resolve_info(activation)?;
 
@@ -2281,21 +2281,21 @@ fn optimize_get_property<'gc>(
     if let Some(vtable) = stack_value.vtable() {
         match vtable.get_trait(&multiname) {
             Some(Property::Slot { slot_id } | Property::ConstSlot { slot_id }) => {
-                let mut value_class = vtable.slot_class(slot_id).expect("Slot should exist");
+                let mut value_class = vtable.slot_class(slot_id as usize).expect("Slot should exist");
                 let resolved_value_class = value_class.get_class(activation)?;
 
-                vtable.set_slot_class(activation.gc(), slot_id, value_class);
+                vtable.set_slot_class(activation.gc(), slot_id as usize, value_class);
 
-                return Ok(Some((Op::GetSlot { index: slot_id }, resolved_value_class)));
+                return Ok(Some((Op::GetSlot { index: (slot_id as usize) }, resolved_value_class)));
             }
             Some(Property::Virtual {
                 get: Some(disp_id), ..
             }) => {
-                let method = vtable.get_method(disp_id).expect("Method should exist");
+                let method = vtable.get_method(disp_id as usize).expect("Method should exist");
 
                 let mut result_op = Op::CallMethod {
                     num_args: 0,
-                    index: disp_id,
+                    index: (disp_id as usize),
                     push_return_value: true,
                 };
 
@@ -2337,11 +2337,11 @@ fn optimize_call_property<'gc>(
     if let Some(vtable) = stack_value.vtable() {
         match vtable.get_trait(&multiname) {
             Some(Property::Method { disp_id }) => {
-                let method = vtable.get_method(disp_id).expect("Method should exist");
+                let method = vtable.get_method(disp_id as usize).expect("Method should exist");
 
                 let mut result_op = Op::CallMethod {
                     num_args,
-                    index: disp_id,
+                    index: (disp_id as usize),
                     push_return_value,
                 };
 
@@ -2365,7 +2365,7 @@ fn optimize_call_property<'gc>(
             Some(Property::Slot { slot_id } | Property::ConstSlot { slot_id }) => {
                 // Don't optimize this for `callpropvoid`
                 if push_return_value && stack_value.not_null() && num_args == 1 {
-                    let mut value_class = vtable.slot_class(slot_id).expect("Slot should exist");
+                    let mut value_class = vtable.slot_class(slot_id as usize).expect("Slot should exist");
                     let resolved_value_class = value_class.get_class(activation)?;
 
                     if let Some(slot_class) = resolved_value_class
