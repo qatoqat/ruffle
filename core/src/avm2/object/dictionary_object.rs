@@ -55,8 +55,7 @@ impl<'gc> DictionaryObject<'gc> {
     pub fn get_property_by_object(self, name: Object<'gc>) -> Value<'gc> {
         self.base()
             .values()
-            .get(&DynamicKey::Object(name))
-            .map(|v| v.value)
+            .and_then(|v| v.get(&DynamicKey::Object(name)).map(|v| v.value))
             .unwrap_or(Value::Undefined)
     }
 
@@ -73,7 +72,9 @@ impl<'gc> DictionaryObject<'gc> {
     }
 
     pub fn has_property_by_object(self, name: Object<'gc>) -> bool {
-        self.base().values().contains_key(&DynamicKey::Object(name))
+        self.base()
+            .values()
+            .is_some_and(|v| v.contains_key(&DynamicKey::Object(name)))
     }
 }
 
@@ -97,10 +98,10 @@ impl<'gc> TObject<'gc> for DictionaryObject<'gc> {
         index: u32,
         _activation: &mut Activation<'_, 'gc>,
     ) -> Result<Value<'gc>, Error<'gc>> {
-        Ok(*self
+        Ok(self
             .base()
             .values()
-            .value_at(index as usize)
-            .unwrap_or(&Value::Undefined))
+            .and_then(|v| v.value_at(index as usize).copied())
+            .unwrap_or(Value::Undefined))
     }
 }
