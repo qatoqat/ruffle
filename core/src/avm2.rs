@@ -196,7 +196,7 @@ pub struct Avm2<'gc> {
 
     /// Parsed ABC shared between loads of byte-identical `DoAbc` data, keyed by content hash.
     #[collect(require_static)]
-    abc_cache: FnvHashMap<u64, Vec<(Box<[u8]>, std::rc::Weak<swf::avm2::types::AbcFile>)>>,
+    abc_cache: FnvHashMap<u64, Vec<(crate::tag_utils::SwfBytes, std::rc::Weak<swf::avm2::types::AbcFile>)>>,
 }
 
 impl<'gc> Avm2<'gc> {
@@ -602,9 +602,14 @@ impl<'gc> Avm2<'gc> {
             return Err(make_error_1047(&mut activation));
         }
 
-        let entries = activation.avm2().abc_cache.entry(key).or_default();
-        entries.retain(|(bytes, weak)| weak.strong_count() > 0 && &bytes[..] != data);
-        entries.push((data.into(), Rc::downgrade(&abc)));
+        let cache = &mut activation.avm2().abc_cache;
+        // Dead entries would pin their movie's bytes, so prune every bucket.
+        cache.retain(|_, v| {
+            v.retain(|(bytes, weak)| weak.strong_count() > 0 && &bytes[..] != data);
+            !v.is_empty()
+        });
+        let bytes = crate::tag_utils::SwfSlice::from(movie).bytes_of(data);
+        cache.entry(key).or_default().push((bytes, Rc::downgrade(&abc)));
 
         let num_scripts = abc.scripts.len();
         let tunit = TranslationUnit::from_abc(abc, domain, name, movie, activation.gc());
