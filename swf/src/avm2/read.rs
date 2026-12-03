@@ -90,11 +90,9 @@ impl<'a> Reader<'a> {
         Ok(self.read_encoded_u32()? as i32)
     }
 
-    fn read_string(&mut self) -> Result<Vec<u8>> {
+    fn read_string(&mut self) -> Result<&'a [u8]> {
         let len = self.read_u30()?;
-        // TODO: Avoid allocating a String.
-        let s = self.read_slice(len as usize)?;
-        Ok(s.to_vec())
+        Ok(self.read_slice(len as usize)?)
     }
 
     fn read_index<T>(&mut self) -> Result<Index<T>> {
@@ -197,7 +195,9 @@ impl<'a> Reader<'a> {
             ints: read_vec_with_len_sub_1(self, Self::read_i32)?,
             uints: read_vec_with_len_sub_1(self, Self::read_u30)?,
             doubles: read_vec_with_len_sub_1(self, |this| this.read_f64().map_err(Into::into))?,
-            strings: read_vec_with_len_sub_1(self, Self::read_string)?,
+            strings: read_vec_with_len_sub_1(self, Self::read_string)?
+                .into_iter()
+                .collect(),
             namespaces: read_vec_with_len_sub_1(self, Self::read_namespace)?,
             namespace_sets: read_vec_with_len_sub_1(self, Self::read_namespace_set)?,
             multinames: read_vec_with_len_sub_1(self, Self::read_multiname)?,

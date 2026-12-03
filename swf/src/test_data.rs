@@ -2804,13 +2804,9 @@ pub fn avm2_tests() -> Vec<Avm2TestData> {
                 ints: vec![],
                 uints: vec![],
                 doubles: vec![],
-                strings: vec![
-                    "".to_string().into_bytes(),
-                    "void".to_string().into_bytes(),
-                    "Avm2Test".to_string().into_bytes(),
-                    "trace".to_string().into_bytes(),
-                    "Test".to_string().into_bytes(),
-                ],
+                strings: ["", "void", "Avm2Test", "trace", "Test"]
+                    .into_iter()
+                    .collect(),
                 namespaces: vec![Namespace::Package(Index::new(1))],
                 namespace_sets: vec![],
                 multinames: vec![

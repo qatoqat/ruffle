@@ -126,7 +126,7 @@ impl<W: Write> Writer<W> {
 
         if !constant_pool.strings.is_empty() {
             self.write_u30(constant_pool.strings.len() as u32 + 1)?;
-            for s in &constant_pool.strings {
+            for s in constant_pool.strings.iter() {
                 self.write_string(s)?;
             }
         } else {

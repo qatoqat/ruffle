@@ -19,10 +19,60 @@ pub struct ConstantPool {
     pub ints: Vec<i32>,
     pub uints: Vec<u32>,
     pub doubles: Vec<f64>,
-    pub strings: Vec<Vec<u8>>,
+    pub strings: StringPool,
     pub namespaces: Vec<Namespace>,
     pub namespace_sets: Vec<NamespaceSet>,
     pub multinames: Vec<Multiname>,
+}
+
+/// All constant-pool strings stored in one buffer; `ends[i]` is the end offset of string `i`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StringPool {
+    data: Vec<u8>,
+    ends: Vec<usize>,
+}
+
+impl StringPool {
+    pub fn len(&self) -> usize {
+        self.ends.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.ends.is_empty()
+    }
+
+    pub fn get(&self, i: usize) -> Option<&[u8]> {
+        let end = *self.ends.get(i)?;
+        let start = if i == 0 { 0 } else { self.ends[i - 1] };
+        Some(&self.data[start..end])
+    }
+
+    pub fn push(&mut self, s: &[u8]) {
+        self.data.extend_from_slice(s);
+        self.ends.push(self.data.len());
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &[u8]> {
+        (0..self.len()).map(|i| &self[i])
+    }
+}
+
+impl std::ops::Index<usize> for StringPool {
+    type Output = [u8];
+
+    fn index(&self, i: usize) -> &[u8] {
+        self.get(i).expect("string index out of bounds")
+    }
+}
+
+impl<S: AsRef<[u8]>> FromIterator<S> for StringPool {
+    fn from_iter<I: IntoIterator<Item = S>>(iter: I) -> Self {
+        let mut pool = Self::default();
+        for s in iter {
+            pool.push(s.as_ref());
+        }
+        pool
+    }
 }
 
 #[derive(Debug, Eq, PartialEq)]

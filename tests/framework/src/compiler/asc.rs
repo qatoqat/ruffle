@@ -225,7 +225,7 @@ fn read_swf_metadata(abc_bytes: &[u8], class: &str) -> anyhow::Result<SwfMetadat
         .metadata
         .iter()
         .map(|&idx| &abc.metadata[idx.0 as usize])
-        .find(|m| m.name.0 != 0 && strings[m.name.0 as usize - 1] == b"SWF")
+        .find(|m| m.name.0 != 0 && strings[m.name.0 as usize - 1] == *b"SWF")
     else {
         return Ok(ret);
     };
@@ -237,7 +237,7 @@ fn read_swf_metadata(abc_bytes: &[u8], class: &str) -> anyhow::Result<SwfMetadat
         let key = &strings[item.key.0 as usize - 1];
         let value = std::str::from_utf8(&strings[item.value.0 as usize - 1]).unwrap();
 
-        match key.as_slice() {
+        match key {
             b"width" => ret.width = value.parse()?,
             b"height" => ret.height = value.parse()?,
             b"frameRate" => ret.frame_rate = value.parse()?,

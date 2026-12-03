@@ -319,7 +319,6 @@ impl<'gc> TranslationUnit<'gc> {
             strings
                 .get(idx - 1)
                 .ok_or_else(|| make_error_1032(activation, idx, strings.len()))?
-                .as_slice()
         };
 
         let atom = activation
