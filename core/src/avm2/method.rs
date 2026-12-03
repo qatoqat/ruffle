@@ -7,13 +7,14 @@ use crate::avm2::error::{
     Error, Error1014Type, make_error_1014, make_error_1027, make_error_1079, make_error_1107,
 };
 use crate::avm2::function::FunctionArgs;
-use crate::avm2::object::{ClassObject, FunctionObject};
+use crate::avm2::object::{ClassObject, FunctionObjectWeak};
 use crate::avm2::script::TranslationUnit;
-use crate::avm2::value::{Value, ValueKey, abc_default_value};
+use crate::avm2::value::{Value, abc_default_value};
 use crate::avm2::verify::VerifiedMethodInfo;
 use crate::string::AvmString;
 use crate::tag_utils::SwfMovie;
 use gc_arena::barrier::{Write, unlock};
+use gc_arena::collect::Trace;
 use gc_arena::lock::{OnceLock, RefLock};
 use gc_arena::{Collect, Gc, Mutation};
 use std::borrow::Cow;
@@ -99,14 +100,11 @@ impl<'gc> ParamConfig<'gc> {
 #[collect(no_drop)]
 pub struct Method<'gc>(Gc<'gc, MethodData<'gc>>);
 
-#[derive(Collect)]
-#[collect(no_drop)]
 struct MethodData<'gc> {
     /// The translation unit this function was defined in.
     txunit: TranslationUnit<'gc>,
 
     /// The underlying ABC file of the above translation unit.
-    #[collect(require_static)]
     abc: Rc<AbcFile>,
 
     /// The ABC method this function uses.
@@ -130,10 +128,9 @@ struct MethodData<'gc> {
     /// The class that this method is bound to.
     association: OnceLock<MethodAssociation<'gc>>,
 
-    /// Bound methods associated with this `Method`.
-    ///
-    /// TODO: This should be a weak map
-    bound_methods: RefLock<HashMap<ValueKey<'gc>, FunctionObject<'gc>>>,
+    /// Bound methods keyed by receiver pointer; values are weak so entries don't keep room
+    /// objects alive when nobody else holds the closure.
+    bound_methods: RefLock<HashMap<usize, FunctionObjectWeak<'gc>>>,
 
     /// Whether or not this method was declared as a free-standing function.
     ///
@@ -146,6 +143,19 @@ struct MethodData<'gc> {
     /// This is true when the method is a free-standing function and none of the
     /// declared arguments have a type or a default value.
     is_unchecked: bool,
+}
+
+unsafe impl<'gc> Collect<'gc> for MethodData<'gc> {
+    fn trace<C: Trace<'gc>>(&self, cc: &mut C) {
+        self.txunit.trace(cc);
+        self.method_kind.trace(cc);
+        self.signature.trace(cc);
+        self.return_type.trace(cc);
+        self.resolved_info.trace(cc);
+        self.association.trace(cc);
+        // `bound_methods` is intentionally not traced: weak semantics — entries don't keep
+        // receivers or closures alive; dead entries are pruned on next access.
+    }
 }
 
 impl PartialEq for Method<'_> {
@@ -467,7 +477,7 @@ impl<'gc> Method<'gc> {
     pub fn bound_methods(
         &self,
         mc: &Mutation<'gc>,
-    ) -> RefMut<'_, HashMap<ValueKey<'gc>, FunctionObject<'gc>>> {
+    ) -> RefMut<'_, HashMap<usize, FunctionObjectWeak<'gc>>> {
         unlock!(Gc::write(mc, self.0), MethodData, bound_methods).borrow_mut()
     }
 
