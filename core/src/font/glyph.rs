@@ -230,6 +230,13 @@ impl Glyph {
     }
 
     pub fn renderable<'gc>(&self, context: &mut RenderContext<'_, 'gc>) -> bool {
+        if let GlyphShape::Swf(glyph) = &self.shape {
+            // An outline with no area (e.g. a space) draws nothing; its advance is kept separately.
+            let b = glyph.borrow_mut().bounds();
+            if b.x_max <= b.x_min || b.y_max <= b.y_min {
+                return false;
+            }
+        }
         self.glyph_render_data(context.renderer).is_some()
     }
 
