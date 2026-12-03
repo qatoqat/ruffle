@@ -48,6 +48,8 @@ pub const LAZY_HOVER_PICK: u32 = 1 << 9;
 
 /// Text fields whose text fits inside them are drawn without a clipping mask.
 pub const TEXT_NO_MASK: u32 = 1 << 10;
+/// Lay out autosized, unwrapped, left-aligned text once instead of twice.
+pub const TEXT_ONE_LAYOUT: u32 = 1 << 11;
 
 /// Every optional optimization (empty without the `inexact` feature).
 #[cfg(feature = "inexact")]
@@ -124,6 +126,13 @@ pub const ALL: &[Optimization] = &[Optimization {
         label: "Don't clip text that fits",
         gives_up: "Unscrolled text fields whose lines fit inside them skip the clipping mask. Letters \
             that stick out of their line (big italics, accents) may show past the field's edge.",
+    },
+    Optimization {
+        bit: TEXT_ONE_LAYOUT,
+        key: "text_one_layout",
+        label: "Lay out text once",
+        gives_up: "Auto-sized, unwrapped, left-aligned text fields skip a second layout pass that \
+            should give the same result. Text could land slightly differently if it doesn't.",
     },
 ];
 #[cfg(not(feature = "inexact"))]

@@ -801,18 +801,31 @@ pub fn lower_from_text_spans<'gc>(
     params: LayoutParams<'gc>,
     requested_width: Option<Twips>,
 ) -> Layout<'gc> {
-    let requested_width = requested_width.unwrap_or_else(|| {
-        // When we don't know the width of the text field, we have to lay out
-        // text two times: the first time to calculate the proper width, and
-        // the second time to lay out text knowing the proper width.
-        let layout = lower_from_text_spans_known_width(fs, context, params.clone(), Twips::ZERO);
-        let max_width = layout
-            .lines()
-            .iter()
-            .map(|line| line.bounds().width())
-            .max();
-        max_width.unwrap_or_default()
-    });
+    let requested_width = match requested_width {
+        Some(width) => width,
+        None => {
+            // When we don't know the width of the text field, we have to lay out
+            // text two times: the first time to calculate the proper width, and
+            // the second time to lay out text knowing the proper width.
+            let layout =
+                lower_from_text_spans_known_width(fs, context, params.clone(), Twips::ZERO);
+            // Without wrapping, the width only shifts Center/Right/Justify lines.
+            if crate::inexact::on(crate::inexact::TEXT_ONE_LAYOUT)
+                && !params.is_word_wrap
+                && fs
+                    .iter_spans()
+                    .all(|(_, _, _, span)| span.align == swf::TextAlign::Left)
+            {
+                return layout;
+            }
+            let max_width = layout
+                .lines()
+                .iter()
+                .map(|line| line.bounds().width())
+                .max();
+            max_width.unwrap_or_default()
+        }
+    };
     lower_from_text_spans_known_width(fs, context, params, requested_width)
 }
 
