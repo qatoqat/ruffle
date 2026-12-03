@@ -2746,8 +2746,8 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         self.outer.domain()
     }
 
-    fn domain_memory(&self) -> ByteArrayObject<'gc> {
-        self.outer.domain().domain_memory()
+    fn domain_memory(&mut self) -> ByteArrayObject<'gc> {
+        self.outer.domain().domain_memory(self.context)
     }
 
     /// Implements `Op::Si8`

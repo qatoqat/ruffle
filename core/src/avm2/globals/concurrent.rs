@@ -31,7 +31,7 @@ pub fn casi32<'gc>(
     let mut dm = activation
         .caller_domain()
         .expect("Expected caller domain to exist")
-        .domain_memory()
+        .domain_memory(activation.context)
         .storage_mut();
 
     if address > dm.len() - 4 {

@@ -163,7 +163,7 @@ pub fn set_domain_memory<'gc>(
 
 /// `domainMemory` property getter
 pub fn get_domain_memory<'gc>(
-    _activation: &mut Activation<'_, 'gc>,
+    activation: &mut Activation<'_, 'gc>,
     this: Value<'gc>,
     _args: FunctionArgs<'_, 'gc>,
 ) -> Result<Value<'gc>, Error<'gc>> {
@@ -173,7 +173,7 @@ pub fn get_domain_memory<'gc>(
         if appdomain.is_default_domain_memory() {
             return Ok(Value::Null);
         } else {
-            let bytearray_object: Object<'gc> = appdomain.domain_memory().into();
+            let bytearray_object: Object<'gc> = appdomain.domain_memory(activation.context).into();
             return Ok(bytearray_object.into());
         }
     }

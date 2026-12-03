@@ -144,7 +144,6 @@ impl<'gc> Domain<'gc> {
     /// This function must not be called before the player globals have been
     /// fully allocated.
     pub fn movie_domain(context: &mut UpdateContext<'gc>, parent: Domain<'gc>) -> Domain<'gc> {
-        let domain_memory = Self::create_default_domain_memory(context);
         let this = Self(Gc::new(
             context.gc(),
             DomainData {
@@ -156,8 +155,8 @@ impl<'gc> Domain<'gc> {
                     children: Vec::new(),
                 }),
                 parent: Some(parent),
-                domain_memory: Lock::new(Some(domain_memory)),
-                default_domain_memory: OnceLock::from(domain_memory),
+                domain_memory: Default::default(),
+                default_domain_memory: Default::default(),
             },
         ));
 
@@ -421,21 +420,22 @@ impl<'gc> Domain<'gc> {
     }
 
     pub fn is_default_domain_memory(&self) -> bool {
-        let domain_memory_ptr = self.domain_memory().as_ptr();
-        let default_domain_memory_ptr = self
-            .0
-            .default_domain_memory
-            .get()
-            .expect("Missing default domain memory")
-            .as_ptr();
-        std::ptr::eq(domain_memory_ptr, default_domain_memory_ptr)
+        match self.0.domain_memory.get() {
+            Some(m) => self
+                .0
+                .default_domain_memory
+                .get()
+                .is_some_and(|d| std::ptr::eq(m.as_ptr(), d.as_ptr())),
+            None => true,
+        }
     }
 
-    pub fn domain_memory(self) -> ByteArrayObject<'gc> {
-        self.0
-            .domain_memory
-            .get()
-            .expect("Domain must have valid memory at all times")
+    /// The default memory is created on first use, saving 1 KB per loaded SWF.
+    pub fn domain_memory(self, context: &mut UpdateContext<'gc>) -> ByteArrayObject<'gc> {
+        if self.0.domain_memory.get().is_none() {
+            self.init_default_domain_memory(context);
+        }
+        self.0.domain_memory.get().unwrap()
     }
 
     pub fn set_domain_memory(
@@ -465,13 +465,12 @@ impl<'gc> Domain<'gc> {
                 panic!("Domain memory bytearray must not be larger than i32::MAX!");
             }
 
-            domain_memory
+            Some(domain_memory)
         } else {
-            let memory = self.0.default_domain_memory.get();
-            *memory.expect("Default domain memory not initialized")
+            self.0.default_domain_memory.get().copied()
         };
         let write = Gc::write(activation.gc(), self.0);
-        unlock!(write, DomainData, domain_memory).set(Some(memory));
+        unlock!(write, DomainData, domain_memory).set(memory);
         Ok(())
     }
 
