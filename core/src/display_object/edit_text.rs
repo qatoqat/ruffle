@@ -1301,7 +1301,7 @@ impl<'gc> EditText<'gc> {
         // We're cheating a bit and not actually rendering text using the OS/web.
         // Instead, we embed an SWF version of Noto Sans to use as the "device font", and render
         // it the same as any other SWF outline text.
-        if let Some((text, _tf, font, params)) =
+        if let Some((text, font, params)) =
             lbox.as_renderable_text(self.0.text_spans.borrow().displayed_text())
         {
             let metrics = font.metrics();
@@ -1664,7 +1664,7 @@ impl<'gc> EditText<'gc> {
             matrix = matrix.inverse().expect("Invertible layout matrix");
             let local_position = matrix * position;
 
-            if let Some((text, _tf, font, params)) =
+            if let Some((text, font, params)) =
                 layout_box.as_renderable_text(self.0.text_spans.borrow().text())
             {
                 let mut result = 0;
@@ -2265,36 +2265,34 @@ impl<'gc> EditText<'gc> {
         let boxes = layout.boxes_iter();
         let union_bounds = layout.bounds();
 
-        let mut first_font_set = None;
-        let mut first_format = None;
+        let mut first = None;
         for layout_box in boxes {
             match layout_box.content() {
                 LayoutContent::Text {
                     font_set,
-                    text_format,
+                    params,
+                    leading,
                     ..
                 }
                 | LayoutContent::Bullet {
                     font_set,
-                    text_format,
+                    params,
+                    leading,
                     ..
                 } => {
-                    first_font_set = Some(font_set);
-                    first_format = Some(text_format);
+                    first = Some((font_set, params.height(), *leading));
                     break;
                 }
                 LayoutContent::Drawing { .. } => {}
             }
         }
 
-        let font_set = first_font_set?;
-        let text_format = first_format?;
-        let size = Twips::from_pixels(text_format.size?);
+        let (font_set, size, leading) = first?;
 
         let metrics = font_set.metrics();
         let ascent = metrics.ascent(size);
         let descent = metrics.descent(size);
-        let leading = Twips::from_pixels(text_format.leading?);
+        let leading = Twips::from_pixels(leading);
 
         Some(LayoutMetrics {
             ascent,

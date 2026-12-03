@@ -5,7 +5,7 @@ use crate::drawing::Drawing;
 use crate::font::{DefaultFont, EvalParameters, Font, FontLike, FontSet, FontType};
 use crate::html::dimensions::{BoxBounds, Position, Size};
 use crate::html::layout::context::LayoutContext;
-use crate::html::text_format::{FormatSpans, TextFormat, TextSpan};
+use crate::html::text_format::{FormatSpans, TextSpan};
 use crate::html::wrap_line;
 use crate::string::{WStr, WString};
 use crate::tag_utils::SwfMovie;
@@ -305,7 +305,7 @@ impl<'a, 'gc> LayoutBuilder<'a, 'gc> {
         let mut line_size_bounds = None;
         let mut box_count: i32 = 0;
         for linebox in self.boxes.iter_mut() {
-            let (text, _tf, font_set, params) =
+            let (text, font_set, params) =
                 linebox.as_renderable_text(self.text).expect("text");
 
             // Flash ignores trailing spaces when aligning lines, so should we
@@ -1126,9 +1126,9 @@ pub enum LayoutContent<'gc> {
         /// The end position of the text to render (exclusive).
         end: usize,
 
-        /// The formatting options for the text box.
-        #[collect(require_static)]
-        text_format: TextFormat,
+        // Only what readers need, not a full cloned TextFormat per box.
+        leading: f64,
+        is_link: bool,
 
         /// The font set that was resolved at the time of layout for this text.
         font_set: FontSet<'gc>,
@@ -1165,9 +1165,9 @@ pub enum LayoutContent<'gc> {
         /// The position of the bullet.
         position: usize,
 
-        /// The formatting options for the text box.
-        #[collect(require_static)]
-        text_format: TextFormat,
+        // Only what readers need, not a full cloned TextFormat per box.
+        leading: f64,
+        is_link: bool,
 
         /// The font set that was resolved at the time of layout for this text.
         font_set: FontSet<'gc>,
@@ -1188,7 +1188,7 @@ pub enum LayoutContent<'gc> {
         position: usize,
 
         #[collect(require_static)]
-        drawing: Drawing,
+        drawing: Box<Drawing>, // boxed: unused variant would otherwise size every box
     },
 }
 
@@ -1233,7 +1233,8 @@ impl<'gc> LayoutBox<'gc> {
             content: LayoutContent::Text {
                 start,
                 end,
-                text_format: span.get_text_format(),
+                leading: span.leading,
+                is_link: !span.url.is_empty(),
                 font_set,
                 params,
                 char_end_pos,
@@ -1251,7 +1252,8 @@ impl<'gc> LayoutBox<'gc> {
             bounds: Default::default(),
             content: LayoutContent::Bullet {
                 position,
-                text_format: span.get_text_format(),
+                leading: span.leading,
+                is_link: !span.url.is_empty(),
                 font_set,
                 params,
             },
@@ -1267,7 +1269,7 @@ impl<'gc> LayoutBox<'gc> {
     pub fn from_drawing(position: usize, drawing: Drawing) -> Self {
         Self {
             bounds: Default::default(),
-            content: LayoutContent::Drawing { position, drawing },
+            content: LayoutContent::Drawing { position, drawing: Box::new(drawing) },
             last_in_line: false,
         }
     }
@@ -1282,14 +1284,7 @@ impl<'gc> LayoutBox<'gc> {
 
     pub fn is_link(&self) -> bool {
         match &self.content {
-            LayoutContent::Text {
-                text_format: TextFormat { url: Some(url), .. },
-                ..
-            } => !url.is_empty(),
-            LayoutContent::Bullet {
-                text_format: TextFormat { url: Some(url), .. },
-                ..
-            } => !url.is_empty(),
+            LayoutContent::Text { is_link, .. } | LayoutContent::Bullet { is_link, .. } => *is_link,
             _ => false,
         }
     }
@@ -1299,24 +1294,19 @@ impl<'gc> LayoutBox<'gc> {
     pub fn as_renderable_text<'a>(
         &self,
         text: &'a WStr,
-    ) -> Option<(&'a WStr, &TextFormat, FontSet<'gc>, EvalParameters)> {
+    ) -> Option<(&'a WStr, FontSet<'gc>, EvalParameters)> {
         match &self.content {
             LayoutContent::Text {
                 start,
                 end,
-                text_format,
                 font_set,
                 params,
                 ..
-            } => Some((text.slice(*start..*end)?, text_format, *font_set, *params)),
+            } => Some((text.slice(*start..*end)?, *font_set, *params)),
             LayoutContent::Bullet {
-                text_format,
-                font_set,
-                params,
-                ..
+                font_set, params, ..
             } => Some((
                 WStr::from_units(&[0x2022u16]),
-                text_format,
                 *font_set,
                 *params,
             )),

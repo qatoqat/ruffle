@@ -799,11 +799,10 @@ impl DisplayObjectWindow {
                         ui.label("Code");
                         ui.label("Char");
                         ui.label("Font");
-                        ui.label("Text Format");
                         ui.end_row();
 
                         for lbox in line.boxes_iter() {
-                            if let Some((text, format, font_set, _)) = lbox.as_renderable_text(text)
+                            if let Some((text, font_set, _)) = lbox.as_renderable_text(text)
                             {
                                 for i in 0..text.len() {
                                     let code = text.at(i);
@@ -819,9 +818,6 @@ impl DisplayObjectWindow {
                                     } else {
                                         ui.weak("None");
                                     }
-                                    ui.horizontal(|ui| {
-                                        show_text_format_hover(ui, format);
-                                    });
                                     ui.end_row();
                                 }
                             }
@@ -870,7 +866,7 @@ impl DisplayObjectWindow {
                         ui.label(format!("{}–{}", lbox.start(), lbox.end()));
                         ui.end_row();
 
-                        if let Some((_, _, font_set, _)) = lbox.as_renderable_text(text) {
+                        if let Some((_, font_set, _)) = lbox.as_renderable_text(text) {
                             ui.label("Main Font");
                             show_font(ui, context, messages, font_set.main_font());
                             ui.end_row();
