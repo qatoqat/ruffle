@@ -444,6 +444,12 @@ impl<'gc> Avm2<'gc> {
         }
     }
 
+    /// Whether any object is registered for the given (whitelisted) broadcast event.
+    pub fn has_broadcast_listeners(&self, event_name: AvmString<'gc>) -> bool {
+        BROADCAST_WHITELIST.iter().any(|x| *x == &event_name)
+            && self.broadcast_list.get(&event_name).is_some_and(|l| !l.is_empty())
+    }
+
     /// Dispatch an event on all objects in the current execution list.
     ///
     /// `on_type` specifies a class or interface constructor whose instances,
