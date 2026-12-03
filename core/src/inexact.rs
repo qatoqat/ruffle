@@ -52,6 +52,8 @@ pub const TEXT_NO_MASK: u32 = 1 << 10;
 pub const TEXT_ONE_LAYOUT: u32 = 1 << 11;
 /// Resolve each distinct font style once per text layout instead of once per span.
 pub const FONT_SET_MEMO: u32 = 1 << 12;
+/// Queued place/remove tags during a goto read their depth straight from the tag bytes.
+pub const FAST_TAG_DEPTH: u32 = 1 << 13;
 
 /// Every optional optimization (empty without the `inexact` feature).
 #[cfg(feature = "inexact")]
@@ -142,6 +144,13 @@ pub const ALL: &[Optimization] = &[Optimization {
         label: "Look up each text font once per layout",
         gives_up: "Spans with the same font, bold and italic share one font lookup within a text \
             layout. Should look the same; a missing-font warning is logged once, not per span.",
+    },
+    Optimization {
+        bit: FAST_TAG_DEPTH,
+        key: "fast_tag_depth",
+        label: "Read object depths without parsing whole tags",
+        gives_up: "When jumping between frames, place and remove tags are sorted by depth without \
+            checking the rest of the tag. A broken tag that Flash would skip there may be kept.",
     },
 ];
 #[cfg(not(feature = "inexact"))]

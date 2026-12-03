@@ -4616,7 +4616,14 @@ impl<'gc, 'a> MovieClip<'gc> {
         let swf_ptr = self.0.shared.get().swf_data.as_ref().as_ptr();
         let tag_ptr = reader.get_ref().as_ptr();
         let tag_start = (tag_ptr.addr() - swf_ptr.addr()) as u64;
-        let place_object = read_place_object(reader, version)?;
+        let at = if version == 2 { 1 } else { 2 };
+        let bytes = reader.get_ref();
+        let depth = match bytes.get(at..at + 2) {
+            Some(d) if crate::inexact::on(crate::inexact::FAST_TAG_DEPTH) => {
+                u16::from_le_bytes([d[0], d[1]])
+            }
+            _ => read_place_object(reader, version)?.depth,
+        };
 
         let new_tag = QueuedTag {
             tag_type: QueuedTagAction::Place(version),
@@ -4624,7 +4631,7 @@ impl<'gc, 'a> MovieClip<'gc> {
         };
         let mut queued_tags = self.0.queued_tags.borrow_mut();
         let bucket = queued_tags
-            .entry(place_object.depth as Depth)
+            .entry(depth as Depth)
             .or_insert_with(|| QueuedTagList::None);
 
         bucket.queue_add(new_tag);
@@ -4693,11 +4700,18 @@ impl<'gc, 'a> MovieClip<'gc> {
         let swf_ptr = self.0.shared.get().swf_data.as_ref().as_ptr();
         let tag_ptr = reader.get_ref().as_ptr();
         let tag_start = (tag_ptr.addr() - swf_ptr.addr()) as u64;
-        let remove_object = if version == 1 {
-            reader.read_remove_object_1()
-        } else {
-            reader.read_remove_object_2()
-        }?;
+        let at = if version == 1 { 2 } else { 0 };
+        let depth = match reader.get_ref().get(at..at + 2) {
+            Some(d) if crate::inexact::on(crate::inexact::FAST_TAG_DEPTH) => {
+                u16::from_le_bytes([d[0], d[1]])
+            }
+            _ => if version == 1 {
+                reader.read_remove_object_1()
+            } else {
+                reader.read_remove_object_2()
+            }?
+            .depth,
+        };
 
         let new_tag = QueuedTag {
             tag_type: QueuedTagAction::Remove(version),
@@ -4705,7 +4719,7 @@ impl<'gc, 'a> MovieClip<'gc> {
         };
         let mut queued_tags = self.0.queued_tags.borrow_mut();
         let bucket = queued_tags
-            .entry(remove_object.depth as Depth)
+            .entry(depth as Depth)
             .or_insert_with(|| QueuedTagList::None);
 
         bucket.queue_remove(new_tag);
