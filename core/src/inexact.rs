@@ -57,6 +57,8 @@ pub const FAST_TAG_DEPTH: u32 = 1 << 13;
 /// The renderer builds rarely used drawing pipelines on first use (`ruffle_core` only defines the
 /// flag; see `ruffle_render_wgpu::LAZY_PIPELINES`).
 pub const LAZY_PIPELINES: u32 = 1 << 14;
+/// Library bitmaps draw from one GPU texture per character until a script changes their pixels.
+pub const DROP_BITMAP_PIXELS: u32 = 1 << 15;
 
 /// Every optional optimization (empty without the `inexact` feature).
 #[cfg(feature = "inexact")]
@@ -161,6 +163,13 @@ pub const ALL: &[Optimization] = &[Optimization {
         label: "Prepare drawing modes when used",
         gives_up: "Only the common drawing modes are prepared at start; a rarer one (masks, blend \
             modes) is prepared the first time it's drawn, which can hitch that frame slightly.",
+    },
+    Optimization {
+        bit: DROP_BITMAP_PIXELS,
+        key: "drop_bitmap_pixels",
+        label: "Share copies of game pictures",
+        gives_up: "Every copy of a picture from the game files is drawn from one graphics card \
+            copy until a script changes it. Should look the same; uses less graphics memory.",
     },
 ];
 #[cfg(not(feature = "inexact"))]

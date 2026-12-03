@@ -345,6 +345,14 @@ impl<'gc> BitmapData<'gc> {
         self.0.render(smoothing, context, pixel_snapping);
     }
 
+    pub fn set_library_source(
+        &self,
+        mc: &Mutation<'gc>,
+        source: Gc<'gc, crate::character::BitmapCharacter<'gc>>,
+    ) {
+        self.0.set_library_source(mc, source)
+    }
+
     pub fn can_read(&self, read_area: PixelRegion) -> bool {
         self.0.can_read(read_area)
     }
@@ -397,6 +405,10 @@ pub struct BitmapRawData<'gc> {
 
     #[collect(require_static)]
     dirty_state: DirtyState,
+
+    /// The library bitmap these pixels were decoded from, whose shared GPU handle is drawn
+    /// while this data has no handle of its own (`drop_bitmap_pixels`).
+    library_source: Option<Gc<'gc, crate::character::BitmapCharacter<'gc>>>,
 
     /// Holds an egui texture handle, used for rendering this Bitmap in the debug ui.
     /// This is automatically set to `None` when the texture is updated (either from
@@ -485,6 +497,7 @@ mod wrapper {
                     avm2_object: None,
                     display_objects: vec![],
                     dirty_state: DirtyState::Clean,
+                    library_source: None,
                     #[cfg(feature = "egui")]
                     egui_texture: Default::default(),
                 }
@@ -509,6 +522,7 @@ mod wrapper {
                 display_objects: vec![],
                 // We have no GPU texture, so there's no need to mark as dirty
                 dirty_state: DirtyState::Clean,
+                library_source: None,
                 #[cfg(feature = "egui")]
                 egui_texture: Default::default(),
             }
@@ -669,8 +683,22 @@ mod wrapper {
 
             // Note - we do a CPU -> GPU sync, but we do *not* do a GPU -> CPU sync
             // (rendering is done on the GPU, so the CPU pixels don't need to be up-to-date).
-            inner_bitmap_data.update_dirty_texture(context.renderer);
-            let handle = inner_bitmap_data.bitmap_handle(context.renderer);
+            let shared = match inner_bitmap_data.library_source {
+                Some(source)
+                    if inner_bitmap_data.bitmap_handle.is_none()
+                        && matches!(inner_bitmap_data.dirty_state, DirtyState::Clean) =>
+                {
+                    source.bitmap_handle(context.renderer).ok()
+                }
+                _ => None,
+            };
+            let handle = match shared {
+                Some(handle) => handle,
+                None => {
+                    inner_bitmap_data.update_dirty_texture(context.renderer);
+                    inner_bitmap_data.bitmap_handle(context.renderer)
+                }
+            };
 
             context.commands.render_bitmap(
                 handle,
@@ -679,6 +707,14 @@ mod wrapper {
                 pixel_snapping,
                 inner_bitmap_data.full_region(),
             );
+        }
+
+        pub fn set_library_source(
+            &self,
+            mc: &Mutation<'gc>,
+            source: Gc<'gc, crate::character::BitmapCharacter<'gc>>,
+        ) {
+            self.0.borrow_mut(mc).library_source = Some(source);
         }
 
         pub fn can_read(&self, read_area: PixelRegion) -> bool {
@@ -744,6 +780,7 @@ impl<'gc> BitmapRawData<'gc> {
             avm2_object: None,
             display_objects: vec![],
             dirty_state: DirtyState::Clean,
+            library_source: None,
             #[cfg(feature = "egui")]
             egui_texture: Default::default(),
         }
@@ -765,6 +802,7 @@ impl<'gc> BitmapRawData<'gc> {
             disposed: false,
             dirty_state: DirtyState::Clean,
             display_objects: vec![],
+            library_source: None,
             #[cfg(feature = "egui")]
             egui_texture: Default::default(),
         }
@@ -779,6 +817,7 @@ impl<'gc> BitmapRawData<'gc> {
         self.height = 0;
         self.pixels = Vec::new(); // free the CPU pixel buffer
         self.bitmap_handle = None;
+        self.library_source = None;
         // There's no longer a handle to update
         self.dirty_state = DirtyState::Clean;
         self.disposed = true;

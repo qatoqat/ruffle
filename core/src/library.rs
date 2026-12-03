@@ -253,8 +253,12 @@ impl<'gc> MovieLibrary<'gc> {
         match character {
             Character::Bitmap(bitmap) => {
                 let avm2_class = bitmap.avm2_class();
+                let character = bitmap;
                 let bitmap = bitmap.compressed().decode().unwrap();
                 let bitmap = Bitmap::new(mc, id, bitmap, self.swf);
+                if crate::inexact::on(crate::inexact::DROP_BITMAP_PIXELS) {
+                    bitmap.bitmap_data().set_library_source(mc, character);
+                }
                 bitmap.set_avm2_bitmapdata_class(mc, avm2_class);
                 Some(bitmap.instantiate(mc).into())
             }
