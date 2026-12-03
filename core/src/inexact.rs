@@ -73,7 +73,7 @@ pub const ALL: &[Optimization] = &[Optimization {
 }, Optimization {
     bit: BOUNDS_PER_FRAME,
     key: "bounds_per_frame",
-    label: "Measure glowing objects once a frame",
+    label: "Measure glows once a frame",
     gives_up: "Objects drawn with a glow or other filter are measured once per game frame rather \
         than every screen refresh, so a part gliding between frames can be clipped by a pixel.",
 }, Optimization {
@@ -106,7 +106,7 @@ pub const ALL: &[Optimization] = &[Optimization {
 }, Optimization {
         bit: NO_MSAA_SUPERSAMPLED,
         key: "no_msaa_supersampled",
-        label: "No anti-aliasing while supersampled",
+        label: "No MSAA while supersampled",
         gives_up: "With supersampling on, edges are smoothed by supersampling alone instead of \
             both: a little rougher on thin diagonal lines, much less work for the graphics card.",
     },
@@ -120,7 +120,7 @@ pub const ALL: &[Optimization] = &[Optimization {
     Optimization {
         bit: LAZY_HOVER_PICK,
         key: "lazy_hover_pick",
-        label: "Only hit-test the mouse when it moves",
+        label: "Check the pointer only on moves",
         gives_up: "While the mouse is still and nothing hovered vanished, the objects under it are \
             not searched each frame. The result was unused then, so it should behave the same.",
     },
@@ -141,14 +141,14 @@ pub const ALL: &[Optimization] = &[Optimization {
     Optimization {
         bit: FONT_SET_MEMO,
         key: "font_set_memo",
-        label: "Look up each text font once per layout",
+        label: "Look up text fonts once",
         gives_up: "Spans with the same font, bold and italic share one font lookup within a text \
             layout. Should look the same; a missing-font warning is logged once, not per span.",
     },
     Optimization {
         bit: FAST_TAG_DEPTH,
         key: "fast_tag_depth",
-        label: "Read object depths without parsing whole tags",
+        label: "Read timeline layers faster",
         gives_up: "When jumping between frames, place and remove tags are sorted by depth without \
             checking the rest of the tag. A broken tag that Flash would skip there may be kept.",
     },
