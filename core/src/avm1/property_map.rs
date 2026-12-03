@@ -310,6 +310,13 @@ impl<V> VacantEntry<'_, '_, V> {
             self.map.to_large(1);
         }
         match &mut self.map.0 {
+            // Most objects keep a few properties for good: grow one at a time, with no slack.
+            Repr::Small(v) => v.reserve_exact(1),
+            // Bigger ones (and arrays) still grow geometrically, by a quarter instead of doubling.
+            Repr::Large(m) if m.len() == m.capacity() => m.reserve_exact(m.len() / 4 + 1),
+            Repr::Large(_) => {}
+        }
+        match &mut self.map.0 {
             Repr::Small(v) => v.push(SmallEntry {
                 hash: self.hash,
                 key: PropertyName(self.key),
