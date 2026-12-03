@@ -545,7 +545,7 @@ impl<'gc> DisplayObjectBase<'gc> {
         self.note_children_changed();
     }
 
-    /// Its timeline replaced or removed a child (see `motion::Motion::children_changed`). Not
+    /// Its timeline placed, replaced or removed a child (see `motion::Motion::children_changed`). Not
     /// script additions and removals or reorders: a room changes its children nearly every
     /// frame (chat bubbles, snowballs, depth sorting), and its walkers must still glide.
     fn note_children_changed(&self) {

@@ -4647,10 +4647,12 @@ impl<'gc, 'a> MovieClip<'gc> {
         use swf::PlaceObjectAction;
         match place_object.action {
             PlaceObjectAction::Place(id) => {
+                self.base().note_children_changed();
                 self.instantiate_child(context, id, place_object.depth.into(), &place_object);
             }
             PlaceObjectAction::Replace(id) => {
                 if let Some(child) = self.child_by_depth(place_object.depth.into()) {
+                    self.base().note_children_changed();
                     child.replace_with(context, id);
                     child.apply_place_object(context, &place_object);
                     child.set_place_frame(self.current_frame());
