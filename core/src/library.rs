@@ -265,7 +265,7 @@ impl<'gc> MovieLibrary<'gc> {
             Character::EditText(edit_text) => Some(edit_text.instantiate(mc).into()),
             Character::Graphic(shared) => Some(Graphic::from_shared(mc, shared).into()),
             Character::MorphShape(morph_shape) => Some(morph_shape.instantiate(mc).into()),
-            Character::MovieClip(movie_clip) => Some(movie_clip.instantiate(mc).into()),
+            Character::MovieClip(shared) => Some(crate::display_object::MovieClip::from_shared(mc, shared).into()),
             Character::Avm1Button(button) => Some(button.instantiate(mc).into()),
             Character::Avm2Button(button) => Some(button.instantiate(mc).into()),
             Character::Text(text) => Some(text.instantiate(mc).into()),

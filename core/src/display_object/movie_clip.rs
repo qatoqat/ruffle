@@ -249,6 +249,10 @@ struct MovieClipDataMut<'gc> {
 
 impl<'gc> MovieClipData<'gc> {
     fn new(shared: MovieClipShared<'gc>, mc: &Mutation<'gc>) -> Self {
+        Self::from_gc(Gc::new(mc, shared))
+    }
+
+    fn from_gc(shared: Gc<'gc, MovieClipShared<'gc>>) -> Self {
         let movie = shared.movie();
         Self {
             base: Default::default(),
@@ -257,7 +261,7 @@ impl<'gc> MovieClipData<'gc> {
                 frame_scripts: Vec::new(),
                 avm1_text_field_bindings: Vec::new(),
             }),
-            shared: Lock::new(Gc::new(mc, shared)),
+            shared: Lock::new(shared),
             tag_stream_pos: Cell::new(0),
             current_frame: Cell::new(0),
             audio_stream: Cell::new(None),
@@ -314,18 +318,16 @@ impl<'gc> MovieClip<'gc> {
         MovieClip(Gc::new(mc, data))
     }
 
-    /// Constructs a non-root movie
-    pub fn new_with_data(
-        mc: &Mutation<'gc>,
-        id: CharacterId,
-        movie: SwfMovie<'gc>,
-        swf: SwfSlice,
-        num_frames: u16,
-    ) -> Self {
-        let shared = MovieClipShared::with_data(id, movie, swf, num_frames, None, None);
-        let data = MovieClipData::new(shared, mc);
+    /// Constructs a non-root movie from its symbol's shared data.
+    pub fn from_shared(mc: &Mutation<'gc>, shared: Gc<'gc, MovieClipShared<'gc>>) -> Self {
+        let data = MovieClipData::from_gc(shared);
         data.flags.set(MovieClipFlags::PLAYING);
-        MovieClip(Gc::new(mc, data))
+        let clip = MovieClip(Gc::new(mc, data));
+        let grid = shared.cell.borrow().scaling_grid;
+        if grid != Default::default() {
+            clip.set_scaling_grid(grid);
+        }
+        clip
     }
 
     pub fn new_import_assets(
@@ -371,10 +373,6 @@ impl<'gc> MovieClip<'gc> {
             loader_info.set_loader_stream(LoaderStream::Swf(movie, mc.into()), activation.gc());
         }
         mc
-    }
-
-    pub fn instantiate(self, mc: &Mutation<'gc>) -> Self {
-        Self(Gc::new(mc, (*self.0).clone()))
     }
 
     /// Replace the current MovieClipData with a completely new movie.
@@ -572,8 +570,8 @@ impl<'gc> MovieClip<'gc> {
                 .library_for_movie_mut(self.movie())
                 .character_by_id(symbol)
             {
-                Some(Character::MovieClip(mc)) => {
-                    sub_preload_done = mc.preload(context, chunk_limit);
+                Some(Character::MovieClip(s)) => {
+                    sub_preload_done = MovieClip::from_shared(context.gc(), s).preload(context, chunk_limit);
                     if !sub_preload_done {
                         progress.cur_preload_symbol.set(Some(symbol));
                     }
@@ -3672,8 +3670,8 @@ impl<'gc, 'a> MovieClipShared<'gc> {
         let id = reader.read_u16()?;
         let rect = reader.read_rectangle()?;
         if let Some(character) = self.library_mut(context).character_by_id(id) {
-            if let Character::MovieClip(clip) = character {
-                clip.set_scaling_grid(rect);
+            if let Character::MovieClip(s) = character {
+                s.cell.borrow_mut().scaling_grid = rect;
             } else {
                 tracing::warn!("DefineScalingGrid for invalid ID {}", id);
             }
@@ -4107,17 +4105,13 @@ impl<'gc, 'a> MovieClipShared<'gc> {
         let id = reader.read_character_id()?;
         let num_frames = reader.read_u16()?;
 
-        let movie_clip = MovieClip::new_with_data(
-            context.gc(),
-            id,
-            self.movie(),
-            self.swf_data.resize_to_reader(reader),
-            num_frames,
-        );
+        let swf = self.swf_data.resize_to_reader(reader);
+        let shared = Gc::new(context.gc(), MovieClipShared::with_data(id, self.movie(), swf, num_frames, None, None));
+        let movie_clip = MovieClip::from_shared(context.gc(), shared);
 
         if self
             .library_mut(context)
-            .register_character(id, Character::MovieClip(movie_clip))
+            .register_character(id, Character::MovieClip(shared))
         {
             self.preload_progress.cur_preload_symbol.set(Some(id));
         } else {
@@ -4217,8 +4211,8 @@ impl<'gc, 'a> MovieClipShared<'gc> {
 
         // TODO: do other types of Character need to know their exported name?
         if let Some(character) = library.character_by_id(id) {
-            if let Character::MovieClip(clip) = character {
-                let data = Gc::write(mc, clip.0.shared.get());
+            if let Character::MovieClip(shared) = character {
+                let data = Gc::write(mc, shared);
                 unlock!(data, MovieClipShared, exported_name).set(Some(name));
             } else {
                 // This is fairly common, don't log anything here
@@ -4532,8 +4526,9 @@ impl<'gc, 'a> MovieClip<'gc> {
                                 activation.gc(),
                                 class_object,
                             ),
-                            Some(Character::MovieClip(mc)) => {
-                                mc.set_avm2_class(activation.gc(), Some(class_object))
+                            Some(Character::MovieClip(shared)) => {
+                                let data = Gc::write(activation.gc(), shared);
+                                unlock!(data, MovieClipShared, avm2_class).set(Some(class_object));
                             }
                             Some(Character::Avm2Button(btn)) => {
                                 btn.set_avm2_class(activation.gc(), class_object)
@@ -4564,17 +4559,12 @@ impl<'gc, 'a> MovieClip<'gc> {
                                     self.set_avm2_class(activation.gc(), Some(class_object));
                                 }
 
-                                // We also need to register this MovieClip as a character now.
-                                // Use 'instantiate' to clone movie clip data, so future
-                                // instantiations don't reflect changes made to the loaded
-                                // main timeline instance.
-
-                                let instantiated = self.instantiate(activation.gc());
-
+                                // We also need to register this MovieClip as a character now;
+                                // instances are built fresh from its shared data.
                                 let library =
                                     activation.context.library.library_for_movie_mut(movie);
 
-                                library.register_character(id, Character::MovieClip(instantiated));
+                                library.register_character(id, Character::MovieClip(self.0.shared.get()));
                             }
                             _ => {
                                 tracing::warn!(
@@ -4863,7 +4853,7 @@ pub enum StopOrPlay {
 /// Data shared between all instances of a movie clip.
 #[derive(Collect)]
 #[collect(no_drop)]
-struct MovieClipShared<'gc> {
+pub struct MovieClipShared<'gc> {
     cell: RefCell<MovieClipSharedMut>,
     id: CharacterId,
     movie: SwfMovie<'gc>,
@@ -4905,12 +4895,20 @@ struct MovieClipSharedMut {
     // yet been executed. The first time we encounter a frame, we will remove the entry
     // from this map, and process it in `run_eager_script_and_symbol`
     eager_tags: fnv::FnvHashMap<FrameNumber, EagerTags>,
+    /// DefineScalingGrid for this symbol, copied onto each instance.
+    scaling_grid: Rectangle<Twips>,
 }
 
 #[derive(Default)]
 struct EagerTags {
     abc_tags: Vec<(TagCode, SwfSlice)>,
     symbolclass_names: Vec<(WString, u16)>,
+}
+
+impl fmt::Debug for MovieClipShared<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MovieClipShared").field("id", &self.id).finish()
+    }
 }
 
 impl<'gc> MovieClipShared<'gc> {

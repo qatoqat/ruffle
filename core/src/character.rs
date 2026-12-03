@@ -3,7 +3,7 @@ use std::cell::OnceCell;
 use crate::backend::audio::SoundHandle;
 use crate::binary_data::BinaryData;
 use crate::display_object::{
-    Avm1Button, Avm2Button, BitmapClass, EditText, GraphicShared, MorphShape, MovieClip, Text,
+    Avm1Button, Avm2Button, BitmapClass, EditText, GraphicShared, MorphShape, MovieClipShared, Text,
     Video,
 };
 use crate::font::Font;
@@ -21,7 +21,7 @@ use swf::DefineBitsLossless;
 pub enum Character<'gc> {
     EditText(EditText<'gc>),
     Graphic(Gc<'gc, GraphicShared<'gc>>),
-    MovieClip(MovieClip<'gc>),
+    MovieClip(Gc<'gc, MovieClipShared<'gc>>),
     Bitmap(Gc<'gc, BitmapCharacter<'gc>>),
     Avm1Button(Avm1Button<'gc>),
     Avm2Button(Avm2Button<'gc>),
