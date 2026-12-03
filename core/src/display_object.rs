@@ -500,8 +500,9 @@ impl<'gc> DisplayObjectBase<'gc> {
     /// by a timeline frame (see `motion::set_smooth_frames`).
     fn put_matrix(&self, matrix: Matrix, scripted: bool) {
         let old = self.matrix.replace(matrix);
-        changed_geometry();
         if old != matrix {
+            changed_geometry();
+            self.invalidate_bounds();
             let moved = self.motion.borrow().moved(old, matrix, scripted);
             if let Some(motion) = moved {
                 *self.motion.borrow_mut() = motion;
@@ -512,7 +513,6 @@ impl<'gc> DisplayObjectBase<'gc> {
                 }
             }
         }
-        self.invalidate_bounds();
     }
 
     /// Its children were added, removed or replaced (also drops the cached bounds).
