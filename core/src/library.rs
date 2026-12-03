@@ -670,6 +670,7 @@ impl<'gc> Library<'gc> {
         movie: SwfMovie<'gc>,
         slice: SwfSlice,
         version: u8,
+        header: swf::Shape,
     ) -> Rc<ShapeData> {
         let mut url = fnv::FnvHasher::default();
         movie.url().hash(&mut url);
@@ -686,7 +687,7 @@ impl<'gc> Library<'gc> {
         {
             return data.clone();
         }
-        let data = Rc::new(ShapeData::new(Some((slice, version)), None));
+        let data = Rc::new(ShapeData::new(Some((slice, version)), header));
         self.shapes.insert(key, data.clone());
         data
     }

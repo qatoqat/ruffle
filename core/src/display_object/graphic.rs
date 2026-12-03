@@ -63,9 +63,7 @@ impl<'gc> Graphic<'gc> {
     pub fn empty(context: &mut UpdateContext<'gc>) -> Self {
         let shared = GraphicShared {
             id: 0,
-            shape_bounds: Default::default(),
-            edge_bounds: Default::default(),
-            data: Rc::new(ShapeData::new(None, Some(empty_shape()))),
+            data: Rc::new(ShapeData::new(None, empty_shape())),
             movie: *context.root_swf,
             class: Lock::new(None),
         };
@@ -202,9 +200,9 @@ impl<'gc> TDisplayObject<'gc> for Graphic<'gc> {
         if let Some(drawing) = self.0.drawing.get() {
             drawing.borrow().self_bounds(include_strokes)
         } else if include_strokes {
-            self.0.shared.get().shape_bounds
+            self.0.shared.get().data.shape_bounds
         } else {
-            self.0.shared.get().edge_bounds
+            self.0.shared.get().data.edge_bounds
         }
     }
 
@@ -361,12 +359,6 @@ pub struct GraphicShared<'gc> {
     /// The AVM2 class the SWF's SymbolClass gives this character.
     class: Lock<Option<Avm2ClassObject<'gc>>>,
 
-    #[collect(require_static)]
-    shape_bounds: Rectangle<Twips>,
-
-    #[collect(require_static)]
-    edge_bounds: Rectangle<Twips>,
-
     /// The parsed shape and its meshes, shared with the same shape in other copies of the movie
     /// (see `Library::shape_data`).
     #[collect(require_static)]
@@ -377,6 +369,9 @@ pub struct GraphicShared<'gc> {
 /// item movies once per player shown) defines the same shapes in each copy; those copies share
 /// one of these, so each shape is parsed and tessellated once.
 pub struct ShapeData {
+    shape_bounds: Rectangle<Twips>,
+    edge_bounds: Rectangle<Twips>,
+
     /// Parsed from `tag` when drawn at a new scale or hit tested, and dropped again once unused
     /// for a while (see `release_idle_parse`): most shapes in a library are never shown, and a
     /// shown one only needs its outline until it is tessellated.
@@ -415,14 +410,12 @@ impl<'gc> GraphicShared<'gc> {
     /// is dropped and read again from the tag when first needed.
     pub fn from_swf_tag(
         mc: &Mutation<'gc>,
-        swf_shape: swf::Shape,
+        id: CharacterId,
         data: Rc<ShapeData>,
         movie: SwfMovie<'gc>,
     ) -> Gc<'gc, Self> {
         let shared = GraphicShared {
-            id: swf_shape.id,
-            shape_bounds: swf_shape.shape_bounds,
-            edge_bounds: swf_shape.edge_bounds,
+            id,
             data,
             movie,
             class: Lock::new(None),
@@ -436,9 +429,14 @@ impl<'gc> GraphicShared<'gc> {
 }
 
 impl ShapeData {
-    /// With `tag`, `parsed` may be left out (it is parsed from the tag when first needed).
-    pub fn new(tag: Option<(SwfSlice, u8)>, parsed: Option<swf::Shape>) -> Self {
+    /// Without `tag`, `shape` is kept parsed; with it, only `shape`'s header (bounds) is kept,
+    /// the rest being parsed from the tag when first needed.
+    pub fn new(tag: Option<(SwfSlice, u8)>, shape: swf::Shape) -> Self {
+        let (shape_bounds, edge_bounds) = (shape.shape_bounds, shape.edge_bounds);
+        let parsed = tag.is_none().then_some(shape);
         Self {
+            shape_bounds,
+            edge_bounds,
             empty: Cell::new(parsed.as_ref().map(|s| s.shape.is_empty())),
             shape: RefCell::new(parsed.map(Rc::new)),
             last_parsed: Cell::new(0),
