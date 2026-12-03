@@ -116,7 +116,7 @@ struct MethodData<'gc> {
     method_kind: MethodKind<'gc>,
 
     /// The parameter signature of this method.
-    signature: Vec<ParamConfig<'gc>>,
+    signature: Box<[ParamConfig<'gc>]>,
 
     /// The return type of this method, or None if the method does not coerce
     /// its return value.
@@ -128,12 +128,8 @@ struct MethodData<'gc> {
     /// The class that this method is bound to.
     association: OnceLock<MethodAssociation<'gc>>,
 
-    /// Bound methods of object receivers, by receiver address: traced weakly, so a cached
-    /// closure doesn't keep its receiver (often a room object) alive.
-    bound_methods: RefLock<HashMap<usize, FunctionObjectWeak<'gc>>>,
-
-    /// Bound methods of primitive receivers (strings, numbers), which hold no objects.
-    bound_primitives: RefLock<HashMap<ValueKey<'gc>, FunctionObject<'gc>>>,
+    /// Closures cached for this method, created on first bind.
+    bound: RefLock<Option<Box<BoundCache<'gc>>>>,
 
     /// Whether or not this method was declared as a free-standing function.
     ///
@@ -148,6 +144,16 @@ struct MethodData<'gc> {
     is_unchecked: bool,
 }
 
+#[derive(Default)]
+struct BoundCache<'gc> {
+    /// Bound methods of object receivers, by receiver address: traced weakly, so a cached
+    /// closure doesn't keep its receiver (often a room object) alive.
+    methods: HashMap<usize, FunctionObjectWeak<'gc>>,
+
+    /// Bound methods of primitive receivers (strings, numbers), which hold no objects.
+    primitives: HashMap<ValueKey<'gc>, FunctionObject<'gc>>,
+}
+
 unsafe impl<'gc> Collect<'gc> for MethodData<'gc> {
     fn trace<C: Trace<'gc>>(&self, cc: &mut C) {
         self.txunit.trace(cc);
@@ -157,10 +163,12 @@ unsafe impl<'gc> Collect<'gc> for MethodData<'gc> {
         self.resolved_info.trace(cc);
         self.association.trace(cc);
         // Weak pointers must still be traced (weakly), or their allocations are freed.
-        for weak in self.bound_methods.borrow().values() {
-            weak.trace(cc);
+        if let Some(bound) = &*self.bound.borrow() {
+            for weak in bound.methods.values() {
+                weak.trace(cc);
+            }
+            bound.primitives.trace(cc);
         }
-        self.bound_primitives.trace(cc);
     }
 }
 
@@ -250,12 +258,11 @@ impl<'gc> Method<'gc> {
                 abc_method: abc_method.0,
                 abc_method_body,
                 method_kind,
-                signature,
+                signature: signature.into_boxed_slice(),
                 return_type,
                 resolved_info: OnceLock::new(),
                 association: OnceLock::new(),
-                bound_methods: RefLock::new(HashMap::new()),
-                bound_primitives: RefLock::new(HashMap::new()),
+                bound: RefLock::new(None),
                 is_function,
                 is_unchecked: is_function && all_params_unchecked,
             },
@@ -485,14 +492,19 @@ impl<'gc> Method<'gc> {
         &self,
         mc: &Mutation<'gc>,
     ) -> RefMut<'_, HashMap<usize, FunctionObjectWeak<'gc>>> {
-        unlock!(Gc::write(mc, self.0), MethodData, bound_methods).borrow_mut()
+        RefMut::map(self.bound(mc), |b| &mut b.methods)
     }
 
     pub fn bound_primitives(
         &self,
         mc: &Mutation<'gc>,
     ) -> RefMut<'_, HashMap<ValueKey<'gc>, FunctionObject<'gc>>> {
-        unlock!(Gc::write(mc, self.0), MethodData, bound_primitives).borrow_mut()
+        RefMut::map(self.bound(mc), |b| &mut b.primitives)
+    }
+
+    fn bound(&self, mc: &Mutation<'gc>) -> RefMut<'_, BoundCache<'gc>> {
+        let bound = unlock!(Gc::write(mc, self.0), MethodData, bound).borrow_mut();
+        RefMut::map(bound, |b| &mut **b.get_or_insert_with(Default::default))
     }
 
     pub fn is_function(self) -> bool {
