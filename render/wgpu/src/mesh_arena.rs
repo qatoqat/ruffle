@@ -5,7 +5,7 @@
 use std::ops::Range;
 
 /// The size of a shared buffer (a mesh larger than this gets one of its own).
-const CHUNK: u64 = 1 << 20;
+const CHUNK: u64 = 1 << 18;
 /// Placements start at this alignment (vertex buffer offsets, and writes in multiples of 4).
 const ALIGN: u64 = 16;
 
