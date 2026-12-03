@@ -9,8 +9,12 @@ use std::ops::Deref;
 ///
 /// Using this type directly is dangerous, as it can be used to violate
 /// the interning invariants.
+// repr(C): `ptr` and `extra` are the first 16 bytes, reused as inline Latin-1 storage.
+#[repr(C)]
 pub struct AvmStringRepr<'gc> {
     ptr: *mut (),
+
+    extra: Extra<'gc>,
 
     // Length and is_wide bit.
     meta: wptr::WStrMetadata,
@@ -20,8 +24,11 @@ pub struct AvmStringRepr<'gc> {
     // If true, `extra.owner` is active, otherwise `extra.owned`.
     dependent: bool,
 
-    extra: Extra<'gc>,
+    // If true, the chars live in the bytes of `ptr` and `extra`; neither is valid.
+    inline: bool,
 }
+
+const INLINE_CAP: usize = 16;
 
 union Extra<'gc> {
     owned: ManuallyDrop<Owned>,
@@ -52,9 +59,29 @@ unsafe impl<'gc> Collect<'gc> for AvmStringRepr<'gc> {
 
 impl<'gc> AvmStringRepr<'gc> {
     pub fn from_raw(s: WString, interned: bool) -> Self {
+        if let ruffle_wstr::Units::Bytes(bytes) = s.units()
+            && bytes.len() <= INLINE_CAP
+        {
+            let mut this = Self {
+                ptr: std::ptr::null_mut(),
+                // SAFETY: len <= INLINE_CAP is a valid length.
+                meta: unsafe { wptr::WStrMetadata::new(bytes.len(), false) },
+                interned: Cell::new(interned),
+                dependent: false,
+                inline: true,
+                extra: Extra { owned: ManuallyDrop::new(Owned { capacity: 0, chars_used: Cell::new(0) }) },
+            };
+            // SAFETY: repr(C) puts 16 bytes of `ptr` + `extra` at offset 0.
+            unsafe {
+                let dst = &mut this as *mut Self as *mut u8;
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), dst, bytes.len());
+            }
+            return this;
+        }
         let (ptr, meta, cap) = s.into_raw_parts();
         Self {
             ptr,
+            inline: false,
             meta,
             interned: Cell::new(interned),
             dependent: false,
@@ -101,6 +128,7 @@ impl<'gc> AvmStringRepr<'gc> {
             meta: unsafe { wptr::WStrMetadata::of(wstr) },
             interned: Cell::new(interned),
             dependent: owner.is_some(),
+            inline: false,
             extra,
         }
     }
@@ -113,7 +141,8 @@ impl<'gc> AvmStringRepr<'gc> {
         }
 
         let left_origin = left.owner().unwrap_or(left);
-        let origin = left_origin.owned().expect("owner is never dependent");
+        // Inline owners have no spare capacity.
+        let origin = left_origin.owned()?;
         let char_size = if left.is_wide() { 2 } else { 1 };
         /*
             assumptions:
@@ -196,13 +225,14 @@ impl<'gc> AvmStringRepr<'gc> {
     #[inline]
     fn owned(&self) -> Option<&Owned> {
         // SAFETY: `dependent` tells which variant is active.
-        (!self.dependent).then(|| unsafe { &*self.extra.owned })
+        (!self.dependent && !self.inline).then(|| unsafe { &*self.extra.owned })
     }
 
     #[inline]
     pub fn as_wstr(&self) -> &WStr {
-        // SAFETY: we own a `WString`.
-        unsafe { &*wptr::from_raw_parts(self.ptr, self.meta) }
+        let ptr = if self.inline { self as *const Self as *mut () } else { self.ptr };
+        // SAFETY: we own a `WString`, or the inline bytes at offset 0.
+        unsafe { &*wptr::from_raw_parts(ptr, self.meta) }
     }
 
     pub fn is_interned(&self) -> bool {
