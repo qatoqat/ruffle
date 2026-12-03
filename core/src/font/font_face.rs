@@ -2,7 +2,8 @@ use crate::drawing::Drawing;
 use crate::font::{FontMetrics, Glyph};
 use ruffle_render::shape_utils::{DrawCommand, FillRule};
 
-use std::cell::OnceCell;
+use fnv::FnvHashMap;
+use std::cell::{OnceCell, RefCell};
 use std::sync::Arc;
 use swf::{Color, FillStyle, Point, Twips};
 
@@ -89,6 +90,8 @@ pub struct FontFace {
     data: FontFileData,
     glyphs: Vec<OnceCell<Option<Glyph>>>,
     font_index: u32,
+    glyph_ids: RefCell<FnvHashMap<char, Option<ttf_parser::GlyphId>>>,
+    kerning: RefCell<FnvHashMap<(char, char), Twips>>,
 
     ascender: i32,
     descender: i32,
@@ -126,6 +129,8 @@ impl FontFace {
             data,
             font_index,
             glyphs,
+            glyph_ids: Default::default(),
+            kerning: Default::default(),
             ascender,
             descender,
             leading,
@@ -152,9 +157,20 @@ impl FontFace {
     }
 
     pub fn get_glyph(&self, character: char) -> Option<&Glyph> {
+        let cached_id = self.glyph_ids.borrow().get(&character).copied();
+        if let Some(Some(glyph_id)) = cached_id
+            && let Some(glyph) = self.glyphs[glyph_id.0 as usize].get()
+        {
+            return glyph.as_ref();
+        }
+        if cached_id == Some(None) {
+            return None;
+        }
         let face = ttf_parser::Face::parse(&self.data, self.font_index)
             .expect("Font was already checked to be valid");
-        if let Some(glyph_id) = face.glyph_index(character) {
+        let glyph_id = face.glyph_index(character);
+        self.glyph_ids.borrow_mut().insert(character, glyph_id);
+        if let Some(glyph_id) = glyph_id {
             return self.glyphs[glyph_id.0 as usize]
                 .get_or_init(|| {
                     let mut drawing = Drawing::new();
@@ -188,6 +204,15 @@ impl FontFace {
     }
 
     pub fn get_kerning_offset(&self, left: char, right: char) -> Twips {
+        if let Some(offset) = self.kerning.borrow().get(&(left, right)) {
+            return *offset;
+        }
+        let offset = self.compute_kerning_offset(left, right);
+        self.kerning.borrow_mut().insert((left, right), offset);
+        offset
+    }
+
+    fn compute_kerning_offset(&self, left: char, right: char) -> Twips {
         let face = ttf_parser::Face::parse(&self.data, self.font_index)
             .expect("Font was already checked to be valid");
 
