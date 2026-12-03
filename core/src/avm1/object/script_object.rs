@@ -97,8 +97,24 @@ impl ObjectHandle {
 struct ObjectData<'gc> {
     native: NativeObject<'gc>,
     properties: PropertyMap<'gc, Property<'gc>>,
+    cold: Option<Box<ColdData<'gc>>>,
+}
+
+// Rarely used fields, boxed to keep `ObjectData` small.
+#[derive(Collect)]
+#[collect(no_drop)]
+struct ColdData<'gc> {
     interfaces: Option<Vec<Object<'gc>>>,
     watchers: PropertyMap<'gc, Watcher<'gc>>,
+}
+
+impl Default for ColdData<'_> {
+    fn default() -> Self {
+        Self {
+            interfaces: None,
+            watchers: PropertyMap::new(),
+        }
+    }
 }
 
 impl fmt::Debug for Object<'_> {
@@ -144,8 +160,7 @@ impl<'gc> Object<'gc> {
             RefLock::new(ObjectData {
                 native,
                 properties: PropertyMap::new(),
-                interfaces: None,
-                watchers: PropertyMap::new(),
+                cold: None,
             }),
         ));
         if let Some(proto) = proto {
@@ -166,8 +181,7 @@ impl<'gc> Object<'gc> {
             RefLock::new(ObjectData {
                 native: NativeObject::None,
                 properties: PropertyMap::new(),
-                interfaces: None,
-                watchers: PropertyMap::new(),
+                cold: None,
             }),
         ))
     }
@@ -630,7 +644,7 @@ impl<'gc> Object<'gc> {
             return zuper.this().call_watcher(activation, name, value, this);
         }
 
-        if self.0.borrow().watchers.len() == 0 {
+        if self.0.borrow().cold.as_ref().is_none_or(|c| c.watchers.len() == 0) {
             return Ok(());
         }
 
@@ -647,12 +661,11 @@ impl<'gc> Object<'gc> {
             .map(|p| p.id())
             .unwrap_or_default();
 
-        let watcher = self
-            .0
-            .borrow()
-            .watchers
-            .get(name, activation.is_case_sensitive())
-            .cloned();
+        let watcher = self.0.borrow().cold.as_ref().and_then(|c| {
+            c.watchers
+                .get(name, activation.is_case_sensitive())
+                .cloned()
+        });
 
         if let Some(watcher) = watcher {
             let old_value = self.get_stored(name, activation)?;
@@ -691,7 +704,8 @@ impl<'gc> Object<'gc> {
             return;
         }
 
-        self.0.borrow_mut(activation.gc()).watchers.insert(
+        let mut write = self.0.borrow_mut(activation.gc());
+        write.cold.get_or_insert_default().watchers.insert(
             name,
             Watcher::new(callback, user_data),
             activation.is_case_sensitive(),
@@ -711,9 +725,9 @@ impl<'gc> Object<'gc> {
 
         self.0
             .borrow_mut(activation.gc())
-            .watchers
-            .remove(name, activation.is_case_sensitive())
-            .is_some()
+            .cold
+            .as_mut()
+            .is_some_and(|c| c.watchers.remove(name, activation.is_case_sensitive()).is_some())
     }
 
     /// Define a value on an object.
@@ -988,7 +1002,7 @@ impl<'gc> Object<'gc> {
 
     /// Enumerate all interfaces implemented by this object.
     pub(super) fn interfaces(self) -> Ref<'gc, [Object<'gc>]> {
-        Ref::map(self.0.borrow(), |this| match &this.interfaces {
+        Ref::map(self.0.borrow(), |this| match this.cold.as_ref().and_then(|c| c.interfaces.as_ref()) {
             Some(slice) => slice.as_slice(),
             None => &[],
         })
@@ -1003,7 +1017,11 @@ impl<'gc> Object<'gc> {
         }
 
         let mut write = self.0.borrow_mut(gc_context);
-        write.interfaces.get_or_insert(iface_list);
+        write
+            .cold
+            .get_or_insert_default()
+            .interfaces
+            .get_or_insert(iface_list);
     }
 
     pub(super) fn native_no_super(self) -> NativeObject<'gc> {
