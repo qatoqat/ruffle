@@ -245,7 +245,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
     }
     /// Obtain a reference to `_global`.
     pub fn global_object(&self) -> Object<'gc> {
-        self.global_scope().locals_cell()
+        Scope::locals_cell(self.global_scope(), self.gc())
     }
 
     /// Resolve a class constructor on the global scope. This ignores the prototype chain, getters, and attributes.
@@ -404,7 +404,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
             constant_pool: context.avm1.constant_pool(),
             base_clip,
             target_clip: Some(base_clip),
-            this: scope.locals_cell().into(),
+            this: Scope::locals_cell(scope, context.gc()).into(),
             callee: None,
             local_registers: &[],
             context,
@@ -1045,8 +1045,8 @@ impl<'a, 'gc> Activation<'a, 'gc> {
             ) {
                 self.set_variable(name, Value::Undefined)?;
             }
-        } else if !self.scope().locals().has_property(self, name) {
-            self.scope().define_local(name, Value::Undefined, self)?;
+        } else if !Scope::locals_cell(self.scope(), self.gc()).has_property(self, name) {
+            Scope::define_local(self.scope(), name, Value::Undefined, self)?;
         };
         Ok(FrameControl::Continue)
     }
@@ -1086,7 +1086,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
                 false
             }
         } else {
-            self.scope().delete(self, name)
+            Scope::delete(self.scope(), self, name)
         };
 
         // Fun fact: This isn't in the Adobe SWF19 spec, but this opcode returns
@@ -2605,7 +2605,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
     ///
     /// WARNING: This does not support user defined virtual properties!
     pub fn locals_into_form_values(&mut self) -> IndexMap<String, String> {
-        let locals = self.scope().locals_cell();
+        let locals = Scope::locals_cell(self.scope(), self.gc());
         self.object_into_form_values(locals)
     }
 
@@ -2616,7 +2616,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         url: AvmString<'gc>,
         method: Option<NavigationMethod>,
     ) -> Request {
-        let locals = self.scope().locals_cell();
+        let locals = Scope::locals_cell(self.scope(), self.gc());
         self.object_into_request(locals, url, method)
     }
 
@@ -2813,7 +2813,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
                 let avm1_root = start.avm1_root();
 
                 if let Some(object) =
-                    self.resolve_target_path(avm1_root, *scope.locals(), path, true, true)?
+                    self.resolve_target_path(avm1_root, Scope::locals_cell(scope, self.gc()), path, true, true)?
                 {
                     return Ok(Some((object, var_name)));
                 }
@@ -2875,7 +2875,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
                 let avm1_root = start.avm1_root();
 
                 if let Some(object) =
-                    self.resolve_target_path(avm1_root, *scope.locals(), path, true, true)?
+                    self.resolve_target_path(avm1_root, Scope::locals_cell(scope, self.gc()), path, true, true)?
                 {
                     let var_name = AvmString::new(self.gc(), var_name);
                     if object.has_property(self, var_name) {
@@ -2894,7 +2894,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
                 let avm1_root = start.avm1_root();
 
                 if let Some(object) =
-                    self.resolve_target_path(avm1_root, *scope.locals(), &path, false, false)?
+                    self.resolve_target_path(avm1_root, Scope::locals_cell(scope, self.gc()), &path, false, false)?
                 {
                     return Ok(CallableValue::UnCallable(object.into()));
                 }
@@ -2960,7 +2960,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
                 let avm1_root = start.avm1_root();
 
                 if let Some(object) =
-                    self.resolve_target_path(avm1_root, *scope.locals(), path, true, true)?
+                    self.resolve_target_path(avm1_root, Scope::locals_cell(scope, self.gc()), path, true, true)?
                 {
                     let var_name = AvmString::new(self.gc(), var_name);
                     object.set(var_name, value, self)?;
@@ -2975,7 +2975,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         // Set using scope chain, as normal.
         // This will overwrite the value if the property exists somewhere
         // in the scope chain, otherwise it is created on the top-level object.
-        self.scope().set(path, value, self)?;
+        Scope::set(self.scope(), path, value, self)?;
         Ok(())
     }
 
@@ -3134,7 +3134,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         if !self.in_local_scope() && name.find(b":.".as_ref()).is_some() {
             self.set_variable(name, value)
         } else {
-            self.scope().define_local(name, value, self)
+            Scope::define_local(self.scope(), name, value, self)
         }
     }
 
@@ -3143,7 +3143,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
     /// This inserts a value as a stored property on the local scope. If the property already
     /// exists, it will be forcefully overwritten. Used internally to initialize objects.
     pub fn force_define_local(&mut self, name: AvmString<'gc>, value: Value<'gc>) {
-        self.scope.force_define_local(name, value, self.gc())
+        Scope::force_define_local(self.scope, name, value, self.gc())
     }
 
     /// Returns value of `this` as a reference.

@@ -8,6 +8,8 @@ use crate::avm1::property::Attribute;
 use crate::avm1::{Object, Value};
 use crate::display_object::TDisplayObject;
 use crate::string::AvmString;
+use gc_arena::barrier::unlock;
+use gc_arena::lock::Lock;
 use gc_arena::{Collect, Gc, Mutation};
 
 /// Indicates what kind of scope a scope is.
@@ -36,7 +38,10 @@ pub struct Scope<'gc> {
     parent: Option<Gc<'gc, Scope<'gc>>>,
     #[collect(require_static)]
     class: ScopeClass,
-    values: Object<'gc>,
+    /// The scope's object. A function's local scope gets one only when something is stored in
+    /// it or it is asked for: most calls keep their locals in registers and never need it, and
+    /// an empty object without a prototype resolves nothing, so it is not observable.
+    values: Lock<Option<Object<'gc>>>,
 }
 
 impl<'gc> Scope<'gc> {
@@ -45,16 +50,16 @@ impl<'gc> Scope<'gc> {
         Scope {
             parent: None,
             class: ScopeClass::Global,
-            values: globals,
+            values: Lock::new(Some(globals)),
         }
     }
 
     /// Construct a child scope of another scope.
-    pub fn new_local_scope(parent: Gc<'gc, Self>, mc: &Mutation<'gc>) -> Self {
+    pub fn new_local_scope(parent: Gc<'gc, Self>, _mc: &Mutation<'gc>) -> Self {
         Scope {
             parent: Some(parent),
             class: ScopeClass::Local,
-            values: Object::new_without_proto(mc),
+            values: Lock::new(None),
         }
     }
 
@@ -65,10 +70,12 @@ impl<'gc> Scope<'gc> {
         clip: Object<'gc>,
         mc: &Mutation<'gc>,
     ) -> Gc<'gc, Self> {
+        // A clone must share the original's object, so the object must exist first.
+        Self::locals_cell(parent, mc);
         let mut scope = (*parent).clone();
 
         if scope.class == ScopeClass::Target {
-            scope.values = clip;
+            scope.values = Lock::new(Some(clip));
         } else {
             scope.parent = scope.parent.map(|p| Self::new_target_scope(p, clip, mc));
         }
@@ -84,7 +91,7 @@ impl<'gc> Scope<'gc> {
         Scope {
             parent: Some(parent_scope),
             class: ScopeClass::With,
-            values: with_object,
+            values: Lock::new(Some(with_object)),
         }
     }
 
@@ -93,18 +100,24 @@ impl<'gc> Scope<'gc> {
         Scope {
             parent: Some(parent),
             class,
-            values: with_object,
+            values: Lock::new(Some(with_object)),
         }
     }
 
-    /// Returns a reference to the current local scope object.
-    pub fn locals(&self) -> &Object<'gc> {
-        &self.values
+    /// The scope's object, created now if a local scope has none yet.
+    pub fn locals_cell(this: Gc<'gc, Self>, mc: &Mutation<'gc>) -> Object<'gc> {
+        if let Some(values) = this.values.get() {
+            return values;
+        }
+        let values = Object::new_without_proto(mc);
+        unlock!(Gc::write(mc, this), Scope, values).set(Some(values));
+        values
     }
 
-    /// Returns a reference to the current local scope object.
-    pub fn locals_cell(&self) -> Object<'gc> {
-        self.values
+    /// The scope's object if it has one (a local scope may not have one yet, which is the same
+    /// as an empty object).
+    fn existing(&self) -> Option<Object<'gc>> {
+        self.values.get()
     }
 
     /// Returns a reference to the parent scope object.
@@ -136,9 +149,14 @@ impl<'gc> Scope<'gc> {
         loop {
             // The current target (`this` if it's a clip, otherwise the caller's target) stands in
             // for a removed clip that no longer takes part in variable resolution.
-            let values = match scope.values.as_display_object() {
-                Some(clip) if clip.avm1_removed() => activation.target_clip_or_root().object1(),
-                _ => Some(scope.values),
+            let values = match scope.existing() {
+                Some(values) => match values.as_display_object() {
+                    Some(clip) if clip.avm1_removed() => {
+                        activation.target_clip_or_root().object1()
+                    }
+                    _ => Some(values),
+                },
+                None => None,
             };
 
             if let Some(values) = values
@@ -167,29 +185,30 @@ impl<'gc> Scope<'gc> {
     /// the code is executing in.
     /// If the value is not found, it is defined on this Target scope.
     pub fn set(
-        &self,
+        this: Gc<'gc, Self>,
         name: AvmString<'gc>,
         value: Value<'gc>,
         activation: &mut Activation<'_, 'gc>,
     ) -> Result<(), Error<'gc>> {
-        let removed = self
-            .values
-            .as_display_object()
+        let existing = this.existing();
+        let removed = existing
+            .and_then(|o| o.as_display_object())
             .is_some_and(|o| o.avm1_removed());
 
         if !removed
-            && (self.class == ScopeClass::Target || self.locals().has_property(activation, name))
+            && (this.class == ScopeClass::Target
+                || existing.is_some_and(|o| o.has_property(activation, name)))
         {
             // Value found on this object, so overwrite it.
             // Or we've hit the executing movie clip, so create it here.
-            self.locals().set(name, value, activation)
-        } else if let Some(parent) = self.parent {
+            Self::locals_cell(this, activation.gc()).set(name, value, activation)
+        } else if let Some(parent) = this.parent {
             // Traverse the scope chain in search of the value.
-            parent.set(name, value, activation)
+            Self::set(parent, name, value, activation)
         } else {
-            debug_assert_eq!(self.class, ScopeClass::Global);
+            debug_assert_eq!(this.class, ScopeClass::Global);
             // This should only happen for playerglobals; define it on the top level scope.
-            self.locals().set(name, value, activation)
+            Self::locals_cell(this, activation.gc()).set(name, value, activation)
         }
     }
 
@@ -199,7 +218,7 @@ impl<'gc> Scope<'gc> {
     /// Otherwise, the existing property will be set to `value`. This does not crawl the scope
     /// chain. Any properties with the same name deeper in the scope chain will be shadowed.
     pub fn define_local(
-        &self,
+        this: Gc<'gc, Self>,
         name: AvmString<'gc>,
         value: Value<'gc>,
         activation: &mut Activation<'_, 'gc>,
@@ -207,16 +226,17 @@ impl<'gc> Scope<'gc> {
         // When defining a local in a with scope, we first need to check if that local already exists on the with target
         // If it does, then the property of the target itself should be modified
         // If it doesn't, then the property should be defined in the first non-with parent scope
-        if let (ScopeClass::With, Some(parent)) = (self.class, self.parent) {
+        if let (ScopeClass::With, Some(parent)) = (this.class, this.parent) {
+            let target = Self::locals_cell(this, activation.gc());
             // Does this property already exist on the target?
-            if self.locals().has_own_property(activation, name) {
-                self.locals().set(name, value, activation)
+            if target.has_own_property(activation, name) {
+                target.set(name, value, activation)
             } else {
                 // Otherwise, carry up the scope chain
-                parent.define_local(name, value, activation)
+                Self::define_local(parent, name, value, activation)
             }
         } else {
-            self.locals().set(name, value, activation)
+            Self::locals_cell(this, activation.gc()).set(name, value, activation)
         }
     }
 
@@ -224,19 +244,29 @@ impl<'gc> Scope<'gc> {
     ///
     /// This inserts a value as a stored property on the local scope. If the property already
     /// exists, it will be forcefully overwritten. Used internally to initialize objects.
-    pub fn force_define_local(&self, name: AvmString<'gc>, value: Value<'gc>, mc: &Mutation<'gc>) {
-        self.locals()
-            .define_value(mc, name, value, Attribute::empty());
+    pub fn force_define_local(
+        this: Gc<'gc, Self>,
+        name: AvmString<'gc>,
+        value: Value<'gc>,
+        mc: &Mutation<'gc>,
+    ) {
+        Self::locals_cell(this, mc).define_value(mc, name, value, Attribute::empty());
     }
 
     /// Delete a value from scope.
-    pub fn delete(&self, activation: &mut Activation<'_, 'gc>, name: AvmString<'gc>) -> bool {
-        if self.locals().has_property(activation, name) {
-            return self.locals().delete(activation, name);
+    pub fn delete(
+        this: Gc<'gc, Self>,
+        activation: &mut Activation<'_, 'gc>,
+        name: AvmString<'gc>,
+    ) -> bool {
+        if let Some(values) = this.existing()
+            && values.has_property(activation, name)
+        {
+            return values.delete(activation, name);
         }
 
-        if let Some(parent) = self.parent {
-            return parent.delete(activation, name);
+        if let Some(parent) = this.parent {
+            return Self::delete(parent, activation, name);
         }
 
         false
