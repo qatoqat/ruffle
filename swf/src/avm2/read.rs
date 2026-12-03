@@ -105,7 +105,12 @@ impl<'a> Reader<'a> {
         len: usize,
         mut read_elem: impl FnMut(&mut Self) -> Result<T>,
     ) -> Result<Vec<T>> {
-        (0..len).map(|_| read_elem(self)).collect()
+        // Every element reads at least one byte, so this bounds corrupt lengths.
+        let mut vec = Vec::with_capacity(len.min(self.input.len()));
+        for _ in 0..len {
+            vec.push(read_elem(self)?);
+        }
+        Ok(vec)
     }
 
     fn read_vec_with_len<T>(
