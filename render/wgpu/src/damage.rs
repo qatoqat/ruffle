@@ -427,6 +427,15 @@ fn diff_in(s: &mut Scratch, prev: &[Entry], cur: &[Entry], width: u32, height: u
     if rects.is_empty() {
         return Damage::None;
     }
+    // Each rect replays every command once: one bbox is cheaper unless it adds much area.
+    if rects.len() > 1 {
+        let bbox = rects.iter().fold(rects[0], |a, r| join(&a, r));
+        let sum: u64 = rects.iter().map(area).sum();
+        if area(&bbox) * 2 <= sum * 3 {
+            rects.clear();
+            rects.push(bbox);
+        }
+    }
     let total: u64 = rects.iter().map(area).sum();
     if total * 100 > u64::from(width) * u64::from(height) * max_percent() {
         return Damage::Full;
@@ -718,6 +727,16 @@ mod tests {
             diff(&p, &c, 100, 100),
             Damage::Rects(vec![[8, 8, 8, 8], [80, 80, 8, 8]])
         );
+    }
+
+    #[test]
+    fn near_rects_become_bounding_box() {
+        // Two 8x8 rects 8 apart: bbox 24x8 = 192 <= 1.5 * 128.
+        let c = [
+            e(1, Some([10.0, 10.0, 12.0, 12.0])),
+            e(2, Some([26.0, 10.0, 28.0, 12.0])),
+        ];
+        assert_eq!(diff(&[], &c, 100, 100), Damage::Rects(vec![[8, 8, 24, 8]]));
     }
 
     #[test]
