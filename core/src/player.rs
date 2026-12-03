@@ -2155,10 +2155,11 @@ impl Player {
                 (cb.callback)(context, cb.data);
             }
 
-            // About every 10 s (at 24 fps), drop the meshes of shapes not drawn in the last ~100 s.
+            // About every 10 s (at 24 fps), drop the meshes of shapes not drawn in the last ~100 s,
+            // and shapes of movies gone for ~10 s.
             let frame = context.library.next_frame();
             if frame % 240 == 0 {
-                context.library.release_idle_tessellations(frame, 2400);
+                context.library.release_idle_tessellations(frame, 2400, 240);
             }
             // About every 2 s, drop parsed shapes unused for as long.
             if frame % 48 == 0 {

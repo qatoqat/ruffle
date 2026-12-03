@@ -292,7 +292,14 @@ impl<'gc> Avm2<'gc> {
     }
 
     pub fn register_class_alias(&mut self, name: AvmString<'gc>, class_object: ClassObject<'gc>) {
-        self.alias_to_class_map.insert(name, class_object);
+        // A room loaded again registers its own copy of the class: forget the old copy, which
+        // the reverse map would otherwise keep alive, with its whole movie, for good.
+        if let Some(old) = self.alias_to_class_map.insert(name, class_object) {
+            let (old, new) = (old.inner_class_definition(), class_object.inner_class_definition());
+            if old != new && old.name() == new.name() {
+                self.class_to_alias_map.remove(&old);
+            }
+        }
         self.class_to_alias_map
             .insert(class_object.inner_class_definition(), name);
     }

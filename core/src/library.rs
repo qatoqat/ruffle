@@ -645,14 +645,16 @@ impl<'gc> Library<'gc> {
 
     /// Drops the meshes of library shapes not drawn for `idle` frames (see
     /// `ShapeData::release_idle_tessellation`); only shapes noted as having meshes are visited.
-    /// Shapes no movie uses any more go too once idle as long.
-    pub fn release_idle_tessellations(&mut self, now: u32, idle: u32) {
+    /// Shapes no movie uses any more go once idle for `dead_idle` frames: long enough for an
+    /// item shown again soon (a penguin's clothing reloading), short enough that a room left
+    /// doesn't keep its SWF data and meshes through a walk across a dozen rooms.
+    pub fn release_idle_tessellations(&mut self, now: u32, idle: u32, dead_idle: u32) {
         self.tessellated.retain(|shape| match shape.upgrade() {
             Some(shape) => !shape.release_idle_tessellation(now, idle),
             None => false,
         });
         self.shapes
-            .retain(|_, shape| Rc::strong_count(shape) > 1 || !shape.idle(now, idle));
+            .retain(|_, shape| Rc::strong_count(shape) > 1 || !shape.idle(now, dead_idle));
     }
 
     /// The data for the DefineShape tag `tag` of `movie`: the same as for that tag in an earlier
