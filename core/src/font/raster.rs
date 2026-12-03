@@ -22,7 +22,6 @@ const ATLAS_SIDE: u32 = 1024;
 /// `generation`), and glyphs placed before are rasterized again when next drawn.
 struct Atlas {
     handle: Option<BitmapHandle>,
-    pixels: Vec<u8>,
     x: u32,
     y: u32,
     row: u32,
@@ -33,7 +32,6 @@ impl Atlas {
     const fn new() -> Self {
         Self {
             handle: None,
-            pixels: Vec::new(),
             x: 0,
             y: 0,
             row: 0,
@@ -50,8 +48,8 @@ impl Atlas {
         renderer: &mut dyn RenderBackend,
     ) -> Option<(BitmapHandle, PixelRegion, u32)> {
         if self.handle.is_none() {
-            self.pixels = vec![0; (ATLAS_SIDE * ATLAS_SIDE * 4) as usize];
-            let bitmap = Bitmap::new(ATLAS_SIDE, ATLAS_SIDE, BitmapFormat::Rgba, &self.pixels[..]);
+            let zeroed = vec![0; (ATLAS_SIDE * ATLAS_SIDE * 4) as usize];
+            let bitmap = Bitmap::new(ATLAS_SIDE, ATLAS_SIDE, BitmapFormat::Rgba, zeroed);
             self.handle = Some(renderer.register_bitmap(bitmap).ok()?);
         }
         // A pixel's gap between glyphs, so none bleeds into another.
@@ -67,17 +65,11 @@ impl Atlas {
             return self.place(width, height, coverage, renderer);
         }
         let (x, y) = (self.x, self.y);
-        for row in 0..height {
-            let start = (((y + row) * ATLAS_SIDE + x) * 4) as usize;
-            let line = &coverage[(row * width) as usize..((row + 1) * width) as usize];
-            for (i, &c) in line.iter().enumerate() {
-                // White, premultiplied: tinted by the text's colour transform when drawn.
-                self.pixels[start + i * 4..start + i * 4 + 4].copy_from_slice(&[c, c, c, c]);
-            }
-        }
+        // White, premultiplied: tinted by the text's colour transform when drawn.
+        let pixels: Vec<u8> = coverage.iter().flat_map(|&c| [c, c, c, c]).collect();
         let handle = self.handle.clone()?;
         let region = PixelRegion::for_region(x, y, width, height);
-        let bitmap = Bitmap::new(ATLAS_SIDE, ATLAS_SIDE, BitmapFormat::Rgba, &self.pixels[..]);
+        let bitmap = Bitmap::new(width, height, BitmapFormat::Rgba, pixels);
         renderer.update_texture_unread(&handle, bitmap, region).ok()?;
         self.x += width + 1;
         self.row = self.row.max(height);

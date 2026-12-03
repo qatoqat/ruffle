@@ -964,7 +964,7 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
         &mut self,
         handle: &BitmapHandle,
         bitmap: Bitmap<'_>,
-        mut region: PixelRegion,
+        region: PixelRegion,
     ) -> Result<(), BitmapError> {
         if region.width() == 0 || region.height() == 0 {
             // Nothing to do. It's important to bail out now, as the
@@ -974,20 +974,7 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
 
         let texture = as_texture(handle);
         texture.touch();
-
-        let mut bitmap = bitmap.to_rgba();
-        if self.clamp_bitmap(&mut bitmap) {
-            // If we're updating a resized texture, just redo the whole thing.
-            // We can't trivially map pixel regions as we use a filter to resize.
-            region = PixelRegion::for_whole_size(bitmap.width(), bitmap.height());
-        }
-
-        let extent = wgpu::Extent3d {
-            width: region.width(),
-            height: region.height(),
-            depth_or_array_layers: 1,
-        };
-
+        let bitmap = bitmap.to_rgba();
         self.descriptors.queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &texture.texture,
@@ -999,14 +986,17 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
                 },
                 aspect: wgpu::TextureAspect::All,
             },
-            &bitmap.data()[(region.y_min * texture.texture.width() * 4) as usize
-                ..(region.y_max * texture.texture.width() * 4) as usize],
+            bitmap.data(),
             wgpu::TexelCopyBufferLayout {
-                offset: (region.x_min * 4) as wgpu::BufferAddress,
-                bytes_per_row: Some(4 * texture.texture.width()),
+                offset: 0,
+                bytes_per_row: Some(4 * region.width()),
                 rows_per_image: None,
             },
-            extent,
+            wgpu::Extent3d {
+                width: region.width(),
+                height: region.height(),
+                depth_or_array_layers: 1,
+            },
         );
 
         Ok(())
