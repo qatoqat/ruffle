@@ -188,7 +188,7 @@ pub struct MovieClipData<'gc> {
     hit_area: Lock<Option<DisplayObject<'gc>>>,
 
     /// List of tags queued up for the current frame.
-    queued_tags: RefCell<HashMap<Depth, QueuedTagList>>,
+    queued_tags: RefCell<fnv::FnvHashMap<Depth, QueuedTagList>>,
 
     /// Attached audio (AVM1)
     attached_audio: Lock<Option<NetStream<'gc>>>,
