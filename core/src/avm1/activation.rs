@@ -512,9 +512,11 @@ impl<'a, 'gc> Activation<'a, 'gc> {
 
     pub fn run_actions(&mut self, code: SwfSlice) -> Result<ReturnType<'gc>, Error<'gc>> {
         let mut read = Reader::new(&code.entire_data()[code.start..]);
+        // Where the code ends, found once rather than for every action.
+        let end = code.as_ref().as_ptr_range().end as usize;
 
         loop {
-            let result = self.do_action(&code, &mut read);
+            let result = self.do_action(&code, &mut read, end);
             match result {
                 Ok(FrameControl::Return(return_type)) => break Ok(return_type),
                 Ok(FrameControl::Continue) => {}
@@ -528,6 +530,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         &mut self,
         data: &'b SwfSlice,
         reader: &mut Reader<'b>,
+        end: usize,
     ) -> Result<FrameControl<'gc>, Error<'gc>> {
         *self.context.actions_since_timeout_check += 1;
         if *self.context.actions_since_timeout_check >= 2000 {
@@ -537,7 +540,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
             }
         }
 
-        if reader.get_ref().as_ptr() as usize >= data.as_ref().as_ptr_range().end as usize {
+        if reader.get_ref().as_ptr() as usize >= end {
             //Executing beyond the end of a function constitutes an implicit return.
             Ok(FrameControl::Return(ReturnType::Implicit))
         } else {
