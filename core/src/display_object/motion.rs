@@ -411,7 +411,7 @@ impl Motion {
         &self,
         to: Matrix,
         scale: impl FnOnce() -> f32,
-        parent_changed: bool,
+        parent_changed: impl FnOnce() -> bool,
         eased: impl FnOnce() -> bool,
     ) -> (Matrix, Option<Self>) {
         let Some((epoch, at)) = DRAW.with(|d| d.get()) else {
@@ -443,7 +443,7 @@ impl Motion {
         to: Matrix,
         epoch: u32,
         scale: impl FnOnce() -> f32,
-        parent_changed: bool,
+        parent_changed: impl FnOnce() -> bool,
     ) -> (Matrix, Option<Self>) {
         if !self.drawn {
             let drawn = Self {
@@ -456,7 +456,7 @@ impl Motion {
         let Some(at) = progress(self.start) else {
             return (to, None);
         };
-        if parent_changed && at < 1.0 && self.max_step >= 0 {
+        if at < 1.0 && self.max_step >= 0 && parent_changed() {
             // Snapped with its drawing: the glide ends here rather than resuming next frame.
             return (to, Some(Self { max_step: -1, ..*self }));
         }

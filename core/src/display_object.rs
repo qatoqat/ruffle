@@ -542,7 +542,11 @@ impl<'gc> DisplayObjectBase<'gc> {
     }
 
     /// The matrix to draw this object at: its own, or with smooth motion, part of the way there.
-    fn drawn_matrix(&self, scale: impl FnOnce() -> f32, parent_changed: bool) -> Matrix {
+    fn drawn_matrix(
+        &self,
+        scale: impl FnOnce() -> f32,
+        parent_changed: impl FnOnce() -> bool,
+    ) -> Matrix {
         let eased = || {
             self.name
                 .get()
@@ -1175,8 +1179,10 @@ pub fn render_base<'gc>(
             };
             // Changed under it within its drawing: the parts of one drawing (a penguin's
             // waving flipper and its body shading sit in different clips) jump together.
-            let parent_changed = drawing_chain(this.parent())
-                .any(|parent| parent.base().motion.borrow().children_changed_now());
+            let parent_changed = || {
+                drawing_chain(this.parent())
+                    .any(|parent| parent.base().motion.borrow().children_changed_now())
+            };
             transform.matrix = this.base().drawn_matrix(scale, parent_changed);
             #[cfg(feature = "inspect")]
             crate::inspect::trace_draw(this, &transform.matrix, &this.base().matrix());
