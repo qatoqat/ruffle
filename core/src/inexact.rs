@@ -46,6 +46,9 @@ pub const EMPTY_MASKS: u32 = 1 << 8;
 /// Skip the per-frame mouse pick when the mouse is idle and the hover can't change.
 pub const LAZY_HOVER_PICK: u32 = 1 << 9;
 
+/// Text fields whose text fits inside them are drawn without a clipping mask.
+pub const TEXT_NO_MASK: u32 = 1 << 10;
+
 /// Every optional optimization (empty without the `inexact` feature).
 #[cfg(feature = "inexact")]
 pub const ALL: &[Optimization] = &[Optimization {
@@ -114,6 +117,13 @@ pub const ALL: &[Optimization] = &[Optimization {
         label: "Only hit-test the mouse when it moves",
         gives_up: "While the mouse is still and nothing hovered vanished, the objects under it are \
             not searched each frame. The result was unused then, so it should behave the same.",
+    },
+    Optimization {
+        bit: TEXT_NO_MASK,
+        key: "text_no_mask",
+        label: "Don't clip text that fits",
+        gives_up: "Unscrolled text fields whose lines fit inside them skip the clipping mask. Letters \
+            that stick out of their line (big italics, accents) may show past the field's edge.",
     },
 ];
 #[cfg(not(feature = "inexact"))]

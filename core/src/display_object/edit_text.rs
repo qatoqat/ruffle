@@ -2769,16 +2769,28 @@ impl<'gc> TDisplayObject<'gc> for EditText<'gc> {
             }
         }
 
-        context.commands.push_mask();
-
         let mask_bounds = self.0.bounds.get().grow_x(-Self::GUTTER);
         let mask = Matrix::create_box_from_rectangle(&mask_bounds);
+        let skip_mask = crate::inexact::on(crate::inexact::TEXT_NO_MASK)
+            && self.scroll() == 1
+            && self.hscroll() == 0.0
+            && self.0.layout_debug_boxes_flags.get().is_empty()
+            && self.0.layout.borrow().lines().iter().all(|line| {
+                let b: Rectangle<Twips> = (self.layout_to_local_matrix() * line.bounds()).into();
+                b.x_min >= mask_bounds.x_min
+                    && b.x_max <= mask_bounds.x_max
+                    && b.y_min >= mask_bounds.y_min
+                    && b.y_max <= mask_bounds.y_max
+            });
 
-        context.commands.draw_rect(
-            Color::WHITE,
-            context.transform_stack.transform().matrix * mask,
-        );
-        context.commands.activate_mask();
+        if !skip_mask {
+            context.commands.push_mask();
+            context.commands.draw_rect(
+                Color::WHITE,
+                context.transform_stack.transform().matrix * mask,
+            );
+            context.commands.activate_mask();
+        }
 
         context.transform_stack.push(&Transform {
             matrix: self.layout_to_local_matrix(),
@@ -2796,12 +2808,14 @@ impl<'gc> TDisplayObject<'gc> for EditText<'gc> {
 
         context.transform_stack.pop();
 
-        context.commands.deactivate_mask();
-        context.commands.draw_rect(
-            Color::WHITE,
-            context.transform_stack.transform().matrix * mask,
-        );
-        context.commands.pop_mask();
+        if !skip_mask {
+            context.commands.deactivate_mask();
+            context.commands.draw_rect(
+                Color::WHITE,
+                context.transform_stack.transform().matrix * mask,
+            );
+            context.commands.pop_mask();
+        }
 
         if let Some(draw_caret_command) = render_state.draw_caret_command {
             context.commands.commands.push(draw_caret_command);
