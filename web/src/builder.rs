@@ -418,7 +418,7 @@ impl RuffleInstanceBuilder {
                                     font.name.to_str_lossy(encoding)
                                 );
                                 player
-                                    .register_device_font(FontDefinition::SwfTag(*font, encoding));
+                                    .register_device_font(FontDefinition::SwfTag(*font, encoding, None));
                             }
                             swf::Tag::DefineFont4(font) => {
                                 let name = font.name.to_str_lossy(encoding);

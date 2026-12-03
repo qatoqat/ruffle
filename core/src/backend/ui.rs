@@ -14,8 +14,9 @@ pub type FullscreenError = Cow<'static, str>;
 pub static US_ENGLISH: LanguageIdentifier = langid!("en-US");
 
 pub enum FontDefinition<'a> {
-    /// A singular DefineFont tag extracted from a swf.
-    SwfTag(swf::Font<'a>, &'static swf::Encoding),
+    /// A singular DefineFont tag extracted from a swf, with its body when the tag was read
+    /// with `read_define_font_2_ranges`.
+    SwfTag(swf::Font<'a>, &'static swf::Encoding, Option<crate::tag_utils::SwfSlice>),
 
     /// A font contained in an external file, such as a ttf.
     FontFile {

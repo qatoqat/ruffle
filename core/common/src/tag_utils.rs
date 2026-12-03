@@ -556,6 +556,12 @@ impl SwfSlice {
         self.swf_version
     }
 
+    /// All of `data`, from a SWF of version `swf_version`.
+    pub fn new(data: SwfBytes, swf_version: u8) -> Self {
+        let end = data.len();
+        Self { entire_data: data, swf_version, start: 0, end }
+    }
+
     /// Creates an empty SwfSlice.
     #[inline]
     pub fn empty(movie: SwfMovie<'_>) -> Self {

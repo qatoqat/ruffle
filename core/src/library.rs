@@ -886,9 +886,8 @@ impl<'gc> Library<'gc> {
         definition: FontDefinition<'_>,
     ) {
         match definition {
-            FontDefinition::SwfTag(tag, encoding) => {
-                let font =
-                    Font::from_swf_tag(gc_context, renderer, tag, encoding, FontType::Device);
+            FontDefinition::SwfTag(tag, encoding, body) => {
+                let font = Font::from_swf_tag_in(gc_context, renderer, tag, encoding, FontType::Device, body.as_ref());
                 let name = font.descriptor().name().to_owned();
                 let is_bold = font.descriptor().bold();
                 let is_italic = font.descriptor().italic();
