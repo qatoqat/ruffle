@@ -61,7 +61,7 @@ impl<'gc> EventObject<'gc> {
     /// classes.event.construct(activation, &[event_type, false, false])
     pub fn bare_default_event(
         context: &mut UpdateContext<'gc>,
-        event_type: &str,
+        event_type: AvmString<'gc>,
     ) -> EventObject<'gc> {
         Self::bare_event(context, event_type, false, false)
     }
@@ -71,14 +71,12 @@ impl<'gc> EventObject<'gc> {
     /// Note that if you need an Event subclass, you need to construct it via .construct().
     pub fn bare_event(
         context: &mut UpdateContext<'gc>,
-        event_type: &str,
+        event_type: AvmString<'gc>,
         bubbles: bool,
         cancelable: bool,
     ) -> EventObject<'gc> {
         let class = context.avm2.classes().event;
         let base = ScriptObjectData::new(class);
-
-        let event_type = AvmString::new_utf8(context.gc(), event_type);
 
         let mut event = Event::new(event_type);
         event.set_bubbles(bubbles);

@@ -380,9 +380,8 @@ impl<'gc> Avm2<'gc> {
     pub fn may_have_listeners(
         context: &mut UpdateContext<'gc>,
         target: Object<'gc>,
-        event_type: &str,
+        event_type: AvmString<'gc>,
     ) -> bool {
-        let event_type = AvmString::new_utf8(context.gc(), event_type);
         events::may_have_listeners(context.gc(), target, event_type)
     }
 

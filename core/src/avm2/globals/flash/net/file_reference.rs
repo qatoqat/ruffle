@@ -1,3 +1,4 @@
+use ruffle_macros::istr;
 use crate::avm2::bytearray::ByteArrayStorage;
 use crate::avm2::error::{make_error_2037, make_error_2097, make_error_2174};
 use crate::avm2::function::FunctionArgs;
@@ -222,13 +223,13 @@ pub fn load<'gc>(
 
     let size = size as usize;
 
-    let open_evt = EventObject::bare_default_event(activation.context, "open");
+    let open_evt = EventObject::bare_default_event(activation.context, istr!(activation.context, "open"));
     Avm2::dispatch_event(activation.context, open_evt, this.into());
 
     let progress_evt = EventObject::progress_event(activation, "progress", 0, size);
     Avm2::dispatch_event(activation.context, progress_evt, this.into());
 
-    let open_evt2 = EventObject::bare_default_event(activation.context, "open");
+    let open_evt2 = EventObject::bare_default_event(activation.context, istr!(activation.context, "open"));
     Avm2::dispatch_event(activation.context, open_evt2, this.into());
 
     let progress_evt2 = EventObject::progress_event(activation, "progress", size, size);
@@ -236,7 +237,7 @@ pub fn load<'gc>(
 
     this.set_loaded(true);
 
-    let complete_evt = EventObject::bare_default_event(activation.context, "complete");
+    let complete_evt = EventObject::bare_default_event(activation.context, istr!(activation.context, "complete"));
     Avm2::dispatch_event(activation.context, complete_evt, this.into());
 
     Ok(Value::Undefined)

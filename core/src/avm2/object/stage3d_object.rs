@@ -1,5 +1,6 @@
 //! Object representation for Stage3D objects
 
+use ruffle_macros::istr;
 use crate::avm2::Avm2;
 use crate::avm2::object::script_object::ScriptObjectData;
 use crate::avm2::object::{Context3DObject, EventObject, TObject};
@@ -72,7 +73,7 @@ impl<'gc> Stage3DObject<'gc> {
             let context3d_obj = Context3DObject::from_context(context, context3d, self);
             self.set_status(context.gc(), Context3DStatus::Ready(context3d_obj));
 
-            let event = EventObject::bare_default_event(context, "context3DCreate");
+            let event = EventObject::bare_default_event(context, istr!(context, "context3DCreate"));
 
             Avm2::dispatch_event(context, event, self.into());
         }

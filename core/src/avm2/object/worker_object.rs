@@ -1,3 +1,4 @@
+use ruffle_macros::istr;
 use crate::avm2::Avm2;
 use crate::avm2::Error;
 use crate::avm2::activation::Activation;
@@ -153,7 +154,7 @@ impl<'gc> WorkerObject<'gc> {
         }
 
         if announced_state.replace(state.get()) != state.get() {
-            let event = EventObject::bare_default_event(context, "workerState");
+            let event = EventObject::bare_default_event(context, istr!(context, "workerState"));
 
             Avm2::dispatch_event(context, event, self.into());
         }

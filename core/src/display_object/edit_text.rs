@@ -2158,7 +2158,7 @@ impl<'gc> EditText<'gc> {
         } else if let Some(object) = self.object2() {
             let change_evt = Avm2EventObject::bare_event(
                 activation.context,
-                "change",
+                istr!(activation.context, "change"),
                 true,  /* bubbles */
                 false, /* cancelable */
             );
@@ -2182,7 +2182,7 @@ impl<'gc> EditText<'gc> {
                 ExecutionReason::Special,
             );
         } else if let Some(object) = self.object2() {
-            let scroll_evt = Avm2EventObject::bare_event(context, "scroll", false, false);
+            let scroll_evt = Avm2EventObject::bare_event(context, istr!(context, "scroll"), false, false);
             Avm2::dispatch_event(context, scroll_evt, object.into());
         }
     }

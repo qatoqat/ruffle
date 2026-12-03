@@ -1322,7 +1322,7 @@ pub fn load_data_into_url_loader<'gc>(
                     // to a longer delay between the initial load triggered by the script
                     // and the "load" event firing, but it ensures that we match
                     // the Flash behavior w.r.t when an event is fired vs not fired.
-                    let open_evt = Avm2EventObject::bare_default_event(activation.context, "open");
+                    let open_evt = Avm2EventObject::bare_default_event(activation.context, istr!(activation.context, "open"));
                     Avm2::dispatch_event(activation.context, open_evt, target);
                     set_data(body, &mut activation, target);
 
@@ -1343,7 +1343,7 @@ pub fn load_data_into_url_loader<'gc>(
                     Avm2::dispatch_event(activation.context, http_status_evt, target);
 
                     let complete_evt =
-                        Avm2EventObject::bare_default_event(activation.context, "complete");
+                        Avm2EventObject::bare_default_event(activation.context, istr!(activation.context, "complete"));
                     Avm2::dispatch_event(uc, complete_evt, target);
                 }
                 Err(response) => {
@@ -1521,7 +1521,7 @@ pub fn load_sound_avm2<'gc>(
 
                     // FIXME - the "open" event should be fired earlier, and not fired in case of ioerror.
                     let mut activation = Avm2Activation::from_nothing(uc);
-                    let open_evt = Avm2EventObject::bare_default_event(activation.context, "open");
+                    let open_evt = Avm2EventObject::bare_default_event(activation.context, istr!(activation.context, "open"));
                     Avm2::dispatch_event(activation.context, open_evt, sound_object);
 
                     // FIXME - As in load_url_loader, we should fire "progress" events as we receive data,
@@ -1538,7 +1538,7 @@ pub fn load_sound_avm2<'gc>(
                     sound.read_and_call_id3_event(&mut activation, body.as_slice());
 
                     let complete_evt =
-                        Avm2EventObject::bare_default_event(activation.context, "complete");
+                        Avm2EventObject::bare_default_event(activation.context, istr!(activation.context, "complete"));
                     Avm2::dispatch_event(activation.context, complete_evt, sound_object);
                 }
                 Err(response) => {
@@ -1659,7 +1659,7 @@ impl<'gc> MovieLoader<'gc> {
             MovieLoaderVMData::Avm2 { loader_info, .. } => {
                 let activation = Avm2Activation::from_nothing(uc);
 
-                let open_evt = Avm2EventObject::bare_default_event(activation.context, "open");
+                let open_evt = Avm2EventObject::bare_default_event(activation.context, istr!(activation.context, "open"));
                 Avm2::dispatch_event(uc, open_evt, loader_info.into());
             }
         }
@@ -2561,11 +2561,11 @@ pub fn select_file_dialog_avm2<'gc>(
             Ok(FileDialogResult::Selection(selection)) => {
                 target_object.init_from_file_selection(selection);
 
-                let select_event = Avm2EventObject::bare_default_event(uc, "select");
+                let select_event = Avm2EventObject::bare_default_event(uc, istr!(uc, "select"));
                 Avm2::dispatch_event(uc, select_event, target_object.into());
             }
             Ok(FileDialogResult::Canceled) => {
-                let cancel_event = Avm2EventObject::bare_default_event(uc, "cancel");
+                let cancel_event = Avm2EventObject::bare_default_event(uc, istr!(uc, "cancel"));
                 Avm2::dispatch_event(uc, cancel_event, target_object.into());
             }
             Err(err) => {
@@ -2597,10 +2597,10 @@ pub fn save_file_dialog<'gc>(
                 let mut activation = Avm2Activation::from_nothing(uc);
 
                 let select_event =
-                    Avm2EventObject::bare_default_event(activation.context, "select");
+                    Avm2EventObject::bare_default_event(activation.context, istr!(activation.context, "select"));
                 Avm2::dispatch_event(activation.context, select_event, target_object.into());
 
-                let open_event = Avm2EventObject::bare_default_event(activation.context, "open");
+                let open_event = Avm2EventObject::bare_default_event(activation.context, istr!(activation.context, "open"));
                 Avm2::dispatch_event(activation.context, open_event, target_object.into());
 
                 let progress_evt = Avm2EventObject::progress_event(
@@ -2612,11 +2612,11 @@ pub fn save_file_dialog<'gc>(
                 Avm2::dispatch_event(activation.context, progress_evt, target_object.into());
 
                 let complete_event =
-                    Avm2EventObject::bare_default_event(activation.context, "complete");
+                    Avm2EventObject::bare_default_event(activation.context, istr!(activation.context, "complete"));
                 Avm2::dispatch_event(activation.context, complete_event, target_object.into());
             }
             Ok(FileDialogResult::Canceled) => {
-                let cancel_event = Avm2EventObject::bare_default_event(uc, "cancel");
+                let cancel_event = Avm2EventObject::bare_default_event(uc, istr!(uc, "cancel"));
                 Avm2::dispatch_event(uc, cancel_event, target_object.into());
             }
             Err(err) => {

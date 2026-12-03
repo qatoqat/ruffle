@@ -1,3 +1,4 @@
+use ruffle_macros::istr;
 use std::any::Any;
 
 use crate::{
@@ -464,7 +465,7 @@ impl<'gc> AudioManager<'gc> {
         });
 
         for target in event_targets {
-            let event = Avm2EventObject::bare_default_event(context, "soundComplete");
+            let event = Avm2EventObject::bare_default_event(context, istr!(context, "soundComplete"));
             Avm2::dispatch_event(context, event, target.into());
         }
 

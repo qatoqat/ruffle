@@ -1,5 +1,6 @@
 //! Loader-info object
 
+use ruffle_macros::istr;
 use crate::avm2::activation::Activation;
 use crate::avm2::object::script_object::ScriptObjectData;
 use crate::avm2::object::{EventObject, Object, StageObject, TObject};
@@ -202,7 +203,7 @@ impl<'gc> LoaderInfoObject<'gc> {
 
             // TODO - 'init' should be fired earlier during the download.
             // Right now, we fire it when downloading is fully completed.
-            let init_evt = EventObject::bare_default_event(context, "init");
+            let init_evt = EventObject::bare_default_event(context, istr!(context, "init"));
             Avm2::dispatch_event(context, init_evt, self.into());
         }
 
@@ -250,7 +251,7 @@ impl<'gc> LoaderInfoObject<'gc> {
                     Avm2::dispatch_event(context, http_status_evt, self.into());
                 }
 
-                let complete_evt = EventObject::bare_default_event(context, "complete");
+                let complete_evt = EventObject::bare_default_event(context, istr!(context, "complete"));
                 Avm2::dispatch_event(context, complete_evt, self.into());
                 return true;
             }
@@ -295,7 +296,7 @@ impl<'gc> LoaderInfoObject<'gc> {
         let content = loader.child_by_index(0);
 
         if content.is_some() {
-            let unload_evt = EventObject::bare_default_event(context, "unload");
+            let unload_evt = EventObject::bare_default_event(context, istr!(context, "unload"));
             Avm2::dispatch_event(context, unload_evt, self.into());
         }
 

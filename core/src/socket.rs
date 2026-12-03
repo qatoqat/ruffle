@@ -225,7 +225,7 @@ impl<'gc> Sockets<'gc> {
                             let activation = Avm2Activation::from_nothing(context);
 
                             let connect_evt =
-                                EventObject::bare_default_event(activation.context, "connect");
+                                EventObject::bare_default_event(activation.context, istr!(activation.context, "connect"));
                             Avm2::dispatch_event(activation.context, connect_evt, target.into());
                         }
                         SocketKind::Avm1(target) => {
@@ -371,7 +371,7 @@ impl<'gc> Sockets<'gc> {
                             target.read_buffer().clear();
                             target.write_buffer().clear();
 
-                            let close_evt = EventObject::bare_default_event(context, "close");
+                            let close_evt = EventObject::bare_default_event(context, istr!(context, "close"));
                             Avm2::dispatch_event(context, close_evt, target.into());
                         }
                         SocketKind::Avm1(target) => {

@@ -33,8 +33,8 @@ pub fn dispatch_removed_from_stage_event<'gc>(
     context: &mut UpdateContext<'gc>,
 ) {
     if let Some(object) = child.object2() {
-        if Avm2::may_have_listeners(context, object.into(), "removedFromStage") {
-            let removed_evt = Avm2EventObject::bare_default_event(context, "removedFromStage");
+        if Avm2::may_have_listeners(context, object.into(), istr!(context, "removedFromStage")) {
+            let removed_evt = Avm2EventObject::bare_default_event(context, istr!(context, "removedFromStage"));
             Avm2::dispatch_event(context, removed_evt, object.into());
         }
     }
@@ -50,8 +50,8 @@ pub fn dispatch_removed_from_stage_event<'gc>(
 /// whilst doing so.
 pub fn dispatch_removed_event<'gc>(child: DisplayObject<'gc>, context: &mut UpdateContext<'gc>) {
     if let Some(object) = child.object2() {
-        if Avm2::may_have_listeners(context, object.into(), "removed") {
-            let removed_evt = Avm2EventObject::bare_event(context, "removed", true, false);
+        if Avm2::may_have_listeners(context, object.into(), istr!(context, "removed")) {
+            let removed_evt = Avm2EventObject::bare_event(context, istr!(context, "removed"), true, false);
             Avm2::dispatch_event(context, removed_evt, object.into());
         }
 
@@ -67,8 +67,8 @@ pub fn dispatch_added_to_stage_event_only<'gc>(
     context: &mut UpdateContext<'gc>,
 ) {
     if let Some(object) = child.object2() {
-        if Avm2::may_have_listeners(context, object.into(), "addedToStage") {
-            let added_evt = Avm2EventObject::bare_default_event(context, "addedToStage");
+        if Avm2::may_have_listeners(context, object.into(), istr!(context, "addedToStage")) {
+            let added_evt = Avm2EventObject::bare_default_event(context, istr!(context, "addedToStage"));
             Avm2::dispatch_event(context, added_evt, object.into());
         }
     }
@@ -98,8 +98,8 @@ pub fn dispatch_added_to_stage_event<'gc>(
 /// whilst doing so.
 pub fn dispatch_added_event_only<'gc>(child: DisplayObject<'gc>, context: &mut UpdateContext<'gc>) {
     if let Some(object) = child.object2() {
-        if Avm2::may_have_listeners(context, object.into(), "added") {
-            let added_evt = Avm2EventObject::bare_event(context, "added", true, false);
+        if Avm2::may_have_listeners(context, object.into(), istr!(context, "added")) {
+            let added_evt = Avm2EventObject::bare_event(context, istr!(context, "added"), true, false);
             Avm2::dispatch_event(context, added_evt, object.into());
         }
     }

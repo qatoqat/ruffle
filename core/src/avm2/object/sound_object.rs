@@ -1,5 +1,6 @@
 //! Object representation for sounds
 
+use ruffle_macros::istr;
 use crate::avm2::Avm2;
 use crate::avm2::Error;
 use crate::avm2::EventObject;
@@ -261,7 +262,7 @@ impl<'gc> SoundObject<'gc> {
         }
         self.set_id3(activation.gc(), Some(id3));
         if tag.is_ok() {
-            let id3_evt = EventObject::bare_default_event(activation.context, "id3");
+            let id3_evt = EventObject::bare_default_event(activation.context, istr!(activation.context, "id3"));
             Avm2::dispatch_event(activation.context, id3_evt, self.into());
         }
     }
