@@ -418,8 +418,7 @@ impl<'a> Reader<'a> {
             code: {
                 // Read the code data.
                 let code_len = self.read_u30()?;
-                // TODO: Avoid allocating a Vec.
-                self.read_slice(code_len as usize)?.to_vec()
+                self.read_slice(code_len as usize)?.into()
             },
             exceptions: self.read_vec_with_len(Self::read_exception)?,
             traits: self.read_vec_with_len(Self::read_trait)?,
