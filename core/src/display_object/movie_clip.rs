@@ -4889,9 +4889,9 @@ struct MovieClipShared<'gc> {
 #[derive(Default)]
 struct MovieClipSharedMut {
     frame_labels: Vec<(FrameNumber, WString)>,
-    frame_labels_map: HashMap<WString, FrameNumber>,
+    frame_labels_map: fnv::FnvHashMap<WString, FrameNumber>,
     scene_labels: Vec<Scene>,
-    scene_labels_map: HashMap<WString, Scene>,
+    scene_labels_map: fnv::FnvHashMap<WString, Scene>,
     audio_stream_info: Option<swf::SoundStreamHead>,
 
     /// The tag stream start and stop positions for each frame in the clip.
@@ -4901,7 +4901,7 @@ struct MovieClipSharedMut {
     // This map holds DoAbc/SymbolClass data that was loaded during preloading, but hasn't
     // yet been executed. The first time we encounter a frame, we will remove the entry
     // from this map, and process it in `run_eager_script_and_symbol`
-    eager_tags: HashMap<FrameNumber, EagerTags>,
+    eager_tags: fnv::FnvHashMap<FrameNumber, EagerTags>,
 }
 
 #[derive(Default)]
@@ -4975,7 +4975,7 @@ impl<'gc> MovieClipShared<'gc> {
         let tags = write.eager_tags.remove(&frame);
         // Optimization: free memory when the last tag is removed.
         if tags.is_some() && write.eager_tags.is_empty() {
-            write.eager_tags = HashMap::new();
+            write.eager_tags = Default::default();
         }
         tags
     }
