@@ -7,7 +7,7 @@ use crate::avm2::property::{Property, PropertyClass};
 use crate::avm2::property_map::PropertyMap;
 use crate::avm2::scope::ScopeChain;
 use crate::avm2::traits::{Trait, TraitKind};
-use crate::avm2::value::{Value, ValueKey};
+use crate::avm2::value::Value;
 use crate::avm2::{Class, Multiname, Namespace, QName};
 
 use crate::context::UpdateContext;
@@ -583,15 +583,24 @@ impl<'gc> VTable<'gc> {
             )
         };
         let Value::Object(object) = receiver else {
-            // Strings are keyed by pointer, so caching them would grow the map forever.
-            if matches!(receiver, Value::String(_)) {
-                return new(context);
-            }
-            if let Some(fo) = full_method.method.bound_primitives(context.gc()).get(&ValueKey(receiver)) {
-                return *fo;
+            // Identity as tests/swfs/avm2/primitive_bound_methods expects: strings by address, numbers by bits.
+            let key = match receiver {
+                Value::Bool(b) => (0, b as u64),
+                Value::Number(n) => (1, n.to_bits()),
+                Value::Integer(i) => (2, i as u32 as u64),
+                Value::String(s) => (3, s.as_ptr() as u64),
+                _ => (4, 0),
+            };
+            let cached = full_method.method.bound_primitives(context.gc()).get(&key).copied();
+            if let Some(fo) = cached.and_then(|weak| weak.0.upgrade(context.gc())) {
+                return FunctionObject(fo);
             }
             let fo = new(context);
-            full_method.method.bound_primitives(context.gc()).insert(ValueKey(receiver), fo);
+            let mut bound = full_method.method.bound_primitives(context.gc());
+            if bound.len() >= 16 && bound.len().is_power_of_two() {
+                bound.retain(|_, weak| !weak.0.is_dropped());
+            }
+            bound.insert(key, FunctionObjectWeak(Gc::downgrade(fo.0)));
             return fo;
         };
         // A live closure holds its receiver, so a live entry's address is that receiver's.

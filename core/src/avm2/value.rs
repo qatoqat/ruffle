@@ -19,7 +19,6 @@ use gc_arena::Collect;
 use num_bigint::BigInt;
 use num_traits::{ToPrimitive, Zero};
 use ruffle_macros::istr;
-use std::hash::{Hash, Hasher};
 use std::mem::size_of;
 use swf::avm2::types::DefaultValue as AbcDefaultValue;
 
@@ -1937,69 +1936,6 @@ impl<'gc> Value<'gc> {
     }
 }
 
-#[derive(Clone, Collect, Copy)]
-#[collect(no_drop)]
-pub struct ValueKey<'gc>(pub Value<'gc>);
-
-impl PartialEq for ValueKey<'_> {
-    fn eq(&self, other: &Self) -> bool {
-        match (self.0, other.0) {
-            (Value::Undefined, Value::Undefined) => true,
-            (Value::Null, Value::Null) => true,
-            (Value::Bool(a), Value::Bool(b)) => a == b,
-            (Value::Number(a), Value::Number(b)) => {
-                // The behavior here is very odd in FP, see the
-                // `avm2/weird_number_bound_methods` test. This behavior is
-                // close enough for now.
-                a.to_bits() == b.to_bits()
-            }
-            (Value::Integer(a), Value::Integer(b)) => a == b,
-            (Value::String(a), Value::String(b)) => {
-                // This actually uses pointer equality! This means that
-                // "a" + "bc" and "abc" are considered different strings, since
-                // the former isn't interned.
-                AvmString::ptr_eq(&a, &b)
-            }
-            (Value::Object(a), Value::Object(b)) => Object::ptr_eq(a, b),
-            _ => false,
-        }
-    }
-}
-
-impl Eq for ValueKey<'_> {}
-
-impl Hash for ValueKey<'_> {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        match self.0 {
-            Value::Undefined => {
-                state.write_u8(0);
-            }
-            Value::Null => {
-                state.write_u8(1);
-            }
-            Value::Bool(b) => {
-                state.write_u8(2);
-                state.write_u8(b as u8);
-            }
-            Value::Number(n) => {
-                state.write_u8(3);
-                state.write_u64(n.to_bits());
-            }
-            Value::Integer(i) => {
-                state.write_u8(4);
-                state.write_i32(i);
-            }
-            Value::String(s) => {
-                state.write_u8(5);
-                state.write_usize(s.as_ptr() as usize);
-            }
-            Value::Object(o) => {
-                state.write_u8(6);
-                state.write_usize(o.as_ptr() as usize);
-            }
-        }
-    }
-}
 
 #[cfg(test)]
 mod tests {

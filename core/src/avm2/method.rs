@@ -7,9 +7,9 @@ use crate::avm2::error::{
     Error, Error1014Type, make_error_1014, make_error_1027, make_error_1079, make_error_1107,
 };
 use crate::avm2::function::FunctionArgs;
-use crate::avm2::object::{ClassObject, FunctionObject, FunctionObjectWeak};
+use crate::avm2::object::{ClassObject, FunctionObjectWeak};
 use crate::avm2::script::TranslationUnit;
-use crate::avm2::value::{Value, ValueKey, abc_default_value};
+use crate::avm2::value::{Value, abc_default_value};
 use crate::avm2::verify::VerifiedMethodInfo;
 use crate::string::AvmString;
 use crate::tag_utils::SwfMovie;
@@ -150,8 +150,9 @@ struct BoundCache<'gc> {
     /// closure doesn't keep its receiver (often a room object) alive.
     methods: HashMap<usize, FunctionObjectWeak<'gc>>,
 
-    /// Bound methods of primitive receivers (strings, numbers), which hold no objects.
-    primitives: HashMap<ValueKey<'gc>, FunctionObject<'gc>>,
+    /// Bound methods of primitive receivers, by the receiver's identity (a string's address, a
+    /// number's bits): traced weakly too, a live closure holding its receiver.
+    primitives: HashMap<(u8, u64), FunctionObjectWeak<'gc>>,
 }
 
 unsafe impl<'gc> Collect<'gc> for MethodData<'gc> {
@@ -167,7 +168,9 @@ unsafe impl<'gc> Collect<'gc> for MethodData<'gc> {
             for weak in bound.methods.values() {
                 weak.trace(cc);
             }
-            bound.primitives.trace(cc);
+            for weak in bound.primitives.values() {
+                weak.trace(cc);
+            }
         }
     }
 }
@@ -498,7 +501,7 @@ impl<'gc> Method<'gc> {
     pub fn bound_primitives(
         &self,
         mc: &Mutation<'gc>,
-    ) -> RefMut<'_, HashMap<ValueKey<'gc>, FunctionObject<'gc>>> {
+    ) -> RefMut<'_, HashMap<(u8, u64), FunctionObjectWeak<'gc>>> {
         RefMut::map(self.bound(mc), |b| &mut b.primitives)
     }
 
