@@ -99,7 +99,12 @@ pub trait AudioBackend: Any {
     fn pause(&mut self);
 
     /// Registers an sound embedded in an SWF.
-    fn register_sound(&mut self, swf_sound: &swf::Sound) -> Result<SoundHandle, RegisterError>;
+    /// `swf_data` is the movie holding `swf_sound.data`, which the backend may keep a reference into.
+    fn register_sound(
+        &mut self,
+        swf_sound: &swf::Sound,
+        swf_data: &crate::tag_utils::SwfSlice,
+    ) -> Result<SoundHandle, RegisterError>;
 
     /// Forgets a registered sound whose movie is gone (instances still playing keep their data).
     fn unregister_sound(&mut self, _sound: SoundHandle) {}
@@ -237,7 +242,11 @@ impl NullAudioBackend {
 impl AudioBackend for NullAudioBackend {
     fn play(&mut self) {}
     fn pause(&mut self) {}
-    fn register_sound(&mut self, sound: &swf::Sound) -> Result<SoundHandle, RegisterError> {
+    fn register_sound(
+        &mut self,
+        sound: &swf::Sound,
+        _swf_data: &crate::tag_utils::SwfSlice,
+    ) -> Result<SoundHandle, RegisterError> {
         // Slice off latency seek for MP3 data.
         let data = if sound.format.compression == swf::AudioCompression::Mp3 {
             sound.data.get(2..).ok_or(RegisterError::ShortMp3)?

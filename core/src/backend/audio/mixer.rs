@@ -3,7 +3,7 @@ use super::decoders::{
 };
 use super::{SoundHandle, SoundInstanceHandle, SoundStreamInfo, SoundTransform};
 use crate::backend::audio::{DecodeError, RegisterError};
-use crate::tag_utils::SwfSlice;
+use crate::tag_utils::{SwfBytes, SwfSlice};
 use ruffle_common::buffer::Substream;
 use ruffle_common::duration::FloatDuration;
 use slotmap::SlotMap;
@@ -150,7 +150,7 @@ struct Sound {
     /// The audio data of this sound.
     ///
     /// This will be compressed in the format indicated by `format.compression`.
-    data: Arc<[u8]>,
+    data: SwfBytes,
 
     /// Number of samples in this audio.
     /// This does not include `skip_sample_frames`.
@@ -510,7 +510,11 @@ impl AudioMixer {
     }
 
     /// Registers an embedded SWF sound with the audio mixer.
-    pub fn register_sound(&mut self, swf_sound: &swf::Sound) -> Result<SoundHandle, RegisterError> {
+    pub fn register_sound(
+        &mut self,
+        swf_sound: &swf::Sound,
+        swf_data: &SwfSlice,
+    ) -> Result<SoundHandle, RegisterError> {
         // Slice off latency seek for MP3 data.
         let (skip_sample_frames, data) = if swf_sound.format.compression == AudioCompression::Mp3 {
             if swf_sound.data.len() < 2 {
@@ -524,7 +528,7 @@ impl AudioMixer {
 
         let sound = Sound {
             format: swf_sound.format.clone(),
-            data: Arc::from(data),
+            data: swf_data.bytes_of(data),
             num_sample_frames: swf_sound.num_samples,
             skip_sample_frames,
         };
@@ -549,7 +553,7 @@ impl AudioMixer {
                 is_stereo: true,
                 is_16_bit: true,
             },
-            data,
+            data: SwfBytes::new(Arc::new(data)),
             num_sample_frames: metadata.num_sample_frames,
             skip_sample_frames: 0,
         };
@@ -591,7 +595,7 @@ impl AudioMixer {
         let Some(sound) = self.sounds.get(sound_handle) else {
             return Err(DecodeError::Unregistered);
         };
-        let data = Cursor::new(ArcAsRef(Arc::clone(&sound.data)));
+        let data = Cursor::new(ArcAsRef(sound.data.clone()));
         // Create a stream that decodes and resamples the sound.
         let stream = if sound.skip_sample_frames == 0
             && settings.in_sample.is_none()
@@ -774,7 +778,7 @@ impl AudioMixerProxy {
 
 /// A dummy wrapper struct to implement `AsRef<[u8]>` for `Arc<Vec<u8>>`.
 /// Not having this trait causes problems when trying to use `Cursor<Vec<u8>>`.
-struct ArcAsRef(Arc<[u8]>);
+struct ArcAsRef(SwfBytes);
 
 impl AsRef<[u8]> for ArcAsRef {
     #[inline]
@@ -785,7 +789,7 @@ impl AsRef<[u8]> for ArcAsRef {
 
 impl Default for ArcAsRef {
     fn default() -> Self {
-        ArcAsRef(Arc::new([]))
+        ArcAsRef(SwfBytes::default())
     }
 }
 
@@ -1077,8 +1081,12 @@ impl dasp::signal::Signal for EnvelopeSignal {
 macro_rules! impl_audio_mixer_backend {
     ($mixer:ident) => {
         #[inline]
-        fn register_sound(&mut self, swf_sound: &swf::Sound) -> Result<SoundHandle, RegisterError> {
-            self.$mixer.register_sound(swf_sound)
+        fn register_sound(
+            &mut self,
+            swf_sound: &swf::Sound,
+            swf_data: &$crate::tag_utils::SwfSlice,
+        ) -> Result<SoundHandle, RegisterError> {
+            self.$mixer.register_sound(swf_sound, swf_data)
         }
 
         #[inline]

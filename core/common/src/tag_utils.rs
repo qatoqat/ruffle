@@ -631,6 +631,17 @@ impl SwfSlice {
         self.to_subslice(reader.get_ref())
     }
 
+    /// Shares `sub` if it lies within this movie's bytes, else copies it.
+    pub fn bytes_of(&self, sub: &[u8]) -> SwfBytes {
+        let base = self.entire_data.as_ptr() as usize;
+        let start = (sub.as_ptr() as usize).wrapping_sub(base);
+        if start <= self.entire_data.len() && sub.len() <= self.entire_data.len() - start {
+            self.entire_data.slice(start..start + sub.len())
+        } else {
+            sub.to_vec().into()
+        }
+    }
+
     /// Convert the SwfSlice into a standard data slice.
     pub fn data(&self) -> &[u8] {
         &self.entire_data[self.start..self.end]

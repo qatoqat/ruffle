@@ -4071,7 +4071,8 @@ impl<'gc, 'a> MovieClipShared<'gc> {
         reader: &mut SwfStream<'a>,
     ) -> Result<(), Error> {
         let sound = reader.read_define_sound()?;
-        if let Ok(handle) = context.audio.register_sound(&sound) {
+        let swf_data = &self.swf_data;
+        if let Ok(handle) = context.audio.register_sound(&sound, swf_data) {
             self.library_mut(context)
                 .register_character(sound.id, Character::Sound(handle));
         } else {
