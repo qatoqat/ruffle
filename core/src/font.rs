@@ -1,3 +1,4 @@
+use std::rc::Rc;
 mod atlas;
 mod font_descriptor;
 mod font_face;
@@ -299,6 +300,10 @@ impl FontMetrics {
     }
 }
 
+thread_local! {
+    static FONT_CACHE: std::cell::RefCell<fnv::FnvHashMap<u64, Vec<(crate::tag_utils::SwfBytes, std::rc::Weak<GlyphSource>)>>> = Default::default();
+}
+
 #[derive(Debug, Clone, Collect, Copy)]
 #[collect(no_drop)]
 pub struct Font<'gc>(Gc<'gc, FontData>);
@@ -306,7 +311,7 @@ pub struct Font<'gc>(Gc<'gc, FontData>);
 #[derive(Debug, Collect)]
 #[collect(require_static)]
 struct FontData {
-    glyphs: GlyphSource,
+    glyphs: Rc<GlyphSource>,
 
     /// The identity of the font.
     #[collect(require_static)]
@@ -335,7 +340,7 @@ impl<'gc> Font<'gc> {
         Ok(Font(Gc::new(
             gc_context,
             FontData {
-                glyphs: GlyphSource::FontFace { metrics, face },
+                glyphs: Rc::new(GlyphSource::FontFace { metrics, face }),
                 descriptor,
                 font_type,
                 has_layout: true,
@@ -363,9 +368,26 @@ impl<'gc> Font<'gc> {
         font_type: FontType,
         tag_bytes: Option<&crate::tag_utils::SwfSlice>,
     ) -> Font<'gc> {
-        let mut code_point_to_glyph = Vec::new();
-
         let descriptor = FontDescriptor::from_swf_tag(&tag, encoding);
+        let has_layout = tag.layout.is_some();
+        let new = |glyphs| Font(Gc::new(gc_context, FontData { glyphs, descriptor, font_type, has_layout }));
+        // Identical DefineFont bodies (after the id) share glyphs and their registered shapes.
+        let body = tag_bytes.and_then(|t| t.data().get(2..).map(|b| t.bytes_of(b)));
+        let key = body.as_ref().map(|b| {
+            use std::hash::{Hash, Hasher};
+            let mut h = fnv::FnvHasher::default();
+            b[..].hash(&mut h);
+            h.finish()
+        });
+        if let (Some(body), Some(key)) = (&body, key) {
+            let hit = FONT_CACHE.with_borrow(|c| {
+                c.get(&key)?.iter().find(|(b, _)| b[..] == body[..]).and_then(|(_, w)| w.upgrade())
+            });
+            if let Some(glyphs) = hit {
+                return new(glyphs);
+            }
+        }
+        let mut code_point_to_glyph = Vec::new();
         let (ascent, descent, leading) = if let Some(layout) = &tag.layout {
             (layout.ascent as i32, layout.descent as i32, layout.leading)
         } else {
@@ -412,29 +434,31 @@ impl<'gc> Font<'gc> {
         // DefineFont3 stores coordinates at 20x the scale of DefineFont1/2.
         // (SWF19 p.164)
         let scale = if tag.version >= 3 { 20480.0 } else { 1024.0 };
-        Font(Gc::new(
-            gc_context,
-            FontData {
-                glyphs: if glyphs.is_empty() {
-                    GlyphSource::Empty
-                } else {
-                    GlyphSource::Memory {
-                        glyphs,
-                        code_point_to_glyph,
-                        kerning_pairs,
-                        metrics: FontMetrics {
-                            scale,
-                            ascent,
-                            descent,
-                            leading,
-                        },
-                    }
+        let glyphs = Rc::new(if glyphs.is_empty() {
+            GlyphSource::Empty
+        } else {
+            GlyphSource::Memory {
+                glyphs,
+                code_point_to_glyph,
+                kerning_pairs,
+                metrics: FontMetrics {
+                    scale,
+                    ascent,
+                    descent,
+                    leading,
                 },
-                descriptor,
-                font_type,
-                has_layout: tag.layout.is_some(),
-            },
-        ))
+            }
+        });
+        if let (Some(body), Some(key)) = (body, key) {
+            FONT_CACHE.with_borrow_mut(|c| {
+                c.retain(|_, v| {
+                    v.retain(|(_, w)| w.strong_count() > 0);
+                    !v.is_empty()
+                });
+                c.entry(key).or_default().push((body, Rc::downgrade(&glyphs)));
+            });
+        }
+        new(glyphs)
     }
 
     pub fn from_font4_tag(
@@ -474,7 +498,7 @@ impl<'gc> Font<'gc> {
         Font(Gc::new(
             gc_context,
             FontData {
-                glyphs: GlyphSource::ExternalRenderer(FontRendererGlyphSource::new(font_renderer)),
+                glyphs: Rc::new(GlyphSource::ExternalRenderer(FontRendererGlyphSource::new(font_renderer))),
                 descriptor,
                 font_type: FontType::Device,
                 has_layout: true,
@@ -494,7 +518,7 @@ impl<'gc> Font<'gc> {
         Font(Gc::new(
             gc_context,
             FontData {
-                glyphs: GlyphSource::Empty,
+                glyphs: Rc::new(GlyphSource::Empty),
                 descriptor,
                 font_type,
                 has_layout: true,
@@ -514,7 +538,7 @@ impl<'gc> Font<'gc> {
     /// Returns whether this font contains glyph shapes.
     /// If not, this font should be rendered as a device font.
     pub fn has_glyphs(self) -> bool {
-        !matches!(self.0.glyphs, GlyphSource::Empty)
+        !matches!(*self.0.glyphs, GlyphSource::Empty)
     }
 
     /// Returns a glyph entry by index.
