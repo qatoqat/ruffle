@@ -221,13 +221,11 @@ pub struct MovieClipData<'gc> {
     flags: Cell<MovieClipFlags>,
     clip_event_flags: Cell<ClipEventFlag>,
 
-    /// `is_button_mode`'s handler check, and the `button_generation` it was made at.
-    #[collect(require_static)]
-    button_handlers: Cell<Option<(u64, bool)>>,
+    /// `is_button_mode`'s handler check, packed as `generation << 1 | answer` (`u64::MAX` = none).
+    button_handlers: Cell<u64>,
 
-    /// `may_have_event_method`'s answers, each with the `event_generation` it was made at.
-    #[collect(require_static)]
-    event_methods: Cell<[(u64, bool); 4]>,
+    /// `may_have_event_method`'s answers, packed as `generation << 1 | answer` (`u64::MAX` = none).
+    event_methods: Cell<[u64; 4]>,
 
     has_pending_script: Cell<bool>,
 
@@ -267,8 +265,8 @@ impl<'gc> MovieClipData<'gc> {
             object2: Lock::new(None),
             clip_event_handlers: OnceCell::new(),
             clip_event_flags: Cell::new(ClipEventFlag::empty()),
-            button_handlers: Cell::new(None),
-            event_methods: Cell::new([(u64::MAX, true); 4]),
+            button_handlers: Cell::new(u64::MAX),
+            event_methods: Cell::new([u64::MAX; 4]),
             flags: Cell::new(MovieClipFlags::empty()),
             drawing: OnceCell::new(),
             avm2_enabled: Cell::new(true),
@@ -2406,10 +2404,9 @@ impl<'gc> MovieClip<'gc> {
         } else if let Some(object) = self.0.object1.get() {
             // Unchanged unless some object's handlers or prototype changed since last time.
             let generation = crate::avm1::property_map::button_generation();
-            if let Some((seen, handlers)) = self.0.button_handlers.get()
-                && seen == generation
-            {
-                return handlers;
+            let cached = self.0.button_handlers.get();
+            if cached >> 1 == generation {
+                return cached & 1 != 0;
             }
             let mut activation = Avm1Activation::from_nothing(
                 context,
@@ -2431,7 +2428,7 @@ impl<'gc> MovieClip<'gc> {
             let any = handlers
                 .into_iter()
                 .any(|handler| object.has_property(&mut activation, handler));
-            self.0.button_handlers.set(Some((generation, any)));
+            self.0.button_handlers.set(generation << 1 | any as u64);
             any
         } else {
             false
@@ -2455,8 +2452,8 @@ impl<'gc> MovieClip<'gc> {
         };
         let generation = crate::avm1::property_map::event_generation(index);
         let mut cache = self.0.event_methods.get();
-        if cache[index].0 == generation {
-            return cache[index].1;
+        if cache[index] >> 1 == generation {
+            return cache[index] & 1 != 0;
         }
         let mut activation = Avm1Activation::from_nothing(
             context,
@@ -2466,7 +2463,7 @@ impl<'gc> MovieClip<'gc> {
         let resolve = istr!(&activation, "__resolve");
         let present = object.has_property(&mut activation, name)
             || object.has_property(&mut activation, resolve);
-        cache[index] = (generation, present);
+        cache[index] = generation << 1 | present as u64;
         self.0.event_methods.set(cache);
         present
     }
