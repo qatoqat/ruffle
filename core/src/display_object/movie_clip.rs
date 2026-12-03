@@ -4235,6 +4235,8 @@ impl<'gc, 'a> MovieClipShared<'gc> {
         for export in exports {
             let name = export.name.decode(reader.encoding());
             let name = AvmString::new(context.gc(), name);
+            let mc = context.gc();
+            self.library_mut(context).materialize(export.id, mc);
 
             if let Some(character) = self
                 .library(context)
