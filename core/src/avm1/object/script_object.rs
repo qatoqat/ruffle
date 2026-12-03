@@ -630,6 +630,10 @@ impl<'gc> Object<'gc> {
             return zuper.this().call_watcher(activation, name, value, this);
         }
 
+        if self.0.borrow().watchers.len() == 0 {
+            return Ok(());
+        }
+
         let mut result = Ok(());
 
         // We can watch built-in properties (like tabEnabled), so property_id
