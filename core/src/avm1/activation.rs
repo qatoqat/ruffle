@@ -694,6 +694,12 @@ impl<'a, 'gc> Activation<'a, 'gc> {
 
         let result: Value<'_> = match (a, b) {
             (Value::String(a), Value::String(b)) => AvmString::concat(self.gc(), b, a).into(),
+            (Value::String(a), Value::Number(n)) if n.fract() == 0.0 && n.abs() < 2147483648.0 => {
+                AvmString::concat_int(self.gc(), a, n as i32, true).into()
+            }
+            (Value::Number(n), Value::String(b)) if n.fract() == 0.0 && n.abs() < 2147483648.0 => {
+                AvmString::concat_int(self.gc(), b, n as i32, false).into()
+            }
             (Value::String(a), b) => {
                 AvmString::concat(self.gc(), b.coerce_to_string(self)?, a).into()
             }

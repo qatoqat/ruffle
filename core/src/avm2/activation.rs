@@ -2023,6 +2023,8 @@ impl<'a, 'gc> Activation<'a, 'gc> {
             (Value::Integer(n1), Value::Number(n2)) => (n1 as f64 + n2).into(),
             (Value::Number(n1), Value::Integer(n2)) => (n1 + n2 as f64).into(),
             (Value::Number(n1), Value::Number(n2)) => (n1 + n2).into(),
+            (Value::String(s), Value::Integer(i)) => AvmString::concat_int(self.gc(), s, i, false).into(),
+            (Value::Integer(i), Value::String(s)) => AvmString::concat_int(self.gc(), s, i, true).into(),
             (Value::String(s), value2) => Value::String(AvmString::concat(
                 self.gc(),
                 s,

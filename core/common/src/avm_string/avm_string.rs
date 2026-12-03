@@ -76,7 +76,26 @@ impl<'gc> AvmString<'gc> {
             right
         } else if right.is_empty() {
             left
-        } else if let Some(repr) = AvmStringRepr::try_append_inline(left.0, &right) {
+        } else {
+            Self::concat_wstr(mc, left, &right, false)
+        }
+    }
+
+    /// Concatenates `s` and the decimal digits of `n` (before `s` if `int_first`),
+    /// without a temporary string for the digits.
+    pub fn concat_int(mc: &Mutation<'gc>, s: AvmString<'gc>, n: i32, int_first: bool) -> Self {
+        use std::io::Write;
+        let mut buf = [0u8; 11];
+        let mut cur = std::io::Cursor::new(&mut buf[..]);
+        let _ = write!(cur, "{n}");
+        let len = cur.position() as usize;
+        Self::concat_wstr(mc, s, WStr::from_units(&buf[..len]), int_first)
+    }
+
+    fn concat_wstr(mc: &Mutation<'gc>, s: AvmString<'gc>, other: &WStr, other_first: bool) -> Self {
+        let (left, right): (&WStr, &WStr) = if other_first { (other, &s) } else { (&s, other) };
+        let inline = if other_first { None } else { AvmStringRepr::try_append_inline(s.0, other) };
+        if let Some(repr) = inline {
             Self(Gc::new(mc, repr))
         } else {
             // When doing a non-in-place append,
@@ -94,8 +113,8 @@ impl<'gc> AvmString<'gc> {
             };
 
             let mut out = WString::with_capacity(new_capacity, left.is_wide() || right.is_wide());
-            out.push_str(&left);
-            out.push_str(&right);
+            out.push_str(left);
+            out.push_str(right);
             Self::new(mc, out)
         }
     }
