@@ -2159,11 +2159,13 @@ impl<'gc> MovieClip<'gc> {
         }
 
         // If this text field has a variable set, initialize text field binding.
-        Avm1::run_with_stack_frame_for_display_object(
-            self.into(),
-            context,
-            Avm1TextFieldBinding::bind_variables,
-        );
+        if !context.unbound_text_fields.is_empty() {
+            Avm1::run_with_stack_frame_for_display_object(
+                self.into(),
+                context,
+                Avm1TextFieldBinding::bind_variables,
+            );
+        }
     }
 
     /// Allocate the AVM2 side of this object.
