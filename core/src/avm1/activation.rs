@@ -562,8 +562,10 @@ impl<'a, 'gc> Activation<'a, 'gc> {
                 Action::CloneSprite => self.action_clone_sprite(),
                 Action::ConstantPool(action) => self.action_constant_pool(action),
                 Action::Decrement => self.action_decrement(),
-                Action::DefineFunction(action) => self.action_define_function(action.into(), data),
-                Action::DefineFunction2(action) => self.action_define_function(action, data),
+                Action::DefineFunction(action) => {
+                    self.action_define_function(action.into(), data, true)
+                }
+                Action::DefineFunction2(action) => self.action_define_function(action, data, false),
                 Action::DefineLocal => self.action_define_local(),
                 Action::DefineLocal2 => self.action_define_local_2(),
                 Action::Delete => self.action_delete(),
@@ -949,12 +951,30 @@ impl<'a, 'gc> Activation<'a, 'gc> {
 
     fn action_define_function(
         &mut self,
-        action: DefineFunction2,
+        mut action: DefineFunction2,
         parent_data: &SwfSlice,
+        v1: bool,
     ) -> Result<FrameControl<'gc>, Error<'gc>> {
         let swf_version = self.swf_version();
         let func_data = parent_data.to_unbounded_subslice(action.actions);
         let constant_pool = self.constant_pool();
+        if v1 && crate::inexact::on(crate::inexact::SKIP_ARGUMENTS) {
+            let body = action.actions;
+            let scans = &mut self.context.avm1.arguments_scans;
+            let key = (body.as_ptr() as usize, body.len());
+            if scans.get(&key).is_none_or(|(copy, _)| **copy != *body) {
+                scans.insert(key, (body.into(), arguments_unused(body)));
+            }
+            let unused = scans[&key].1.as_ref().is_some_and(|indices| {
+                indices.iter().all(|&i| match constant_pool.get(i as usize) {
+                    Some(Value::String(s)) => !s.to_utf8_lossy().to_ascii_lowercase().contains("arguments"),
+                    _ => true,
+                })
+            });
+            if unused {
+                action.flags |= swf::avm1::types::FunctionFlags::SUPPRESS_ARGUMENTS;
+            }
+        }
         let bc = self.base_clip.object1_or_bare(self.gc());
         let func = Avm1Function::from_swf_function(
             self.gc(),
@@ -3171,4 +3191,66 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         self.set_scope(Scope::new_target_scope(self.scope(), clip_obj, self.gc()));
         Ok(FrameControl::Continue)
     }
+}
+
+/// The constant pool indices a `DefineFunction` body pushes, or `None` if it may read `arguments`:
+/// the text appears in it, or a variable is looked up by a name built at run time.
+fn arguments_unused(body: &[u8]) -> Option<Vec<u16>> {
+    if body.windows(9).any(|w| w.eq_ignore_ascii_case(b"arguments")) {
+        return None;
+    }
+    let mut indices = vec![];
+    scan_block(body, &mut indices)?;
+    Some(indices)
+}
+
+fn scan_block(code: &[u8], indices: &mut Vec<u16>) -> Option<()> {
+    use swf::avm1::types::{Action as A, Value as V};
+    let mut reader = Reader::new(code);
+    let (mut starts, mut targets, mut lookups) = (vec![], vec![], vec![]);
+    let mut after_name = false;
+    while !reader.get_ref().is_empty() {
+        let pos = code.len() - reader.get_ref().len();
+        starts.push(pos);
+        let action = reader.read_action().ok()?;
+        let end = (code.len() - reader.get_ref().len()) as isize;
+        let mut name = false;
+        match action {
+            A::Push(values) => {
+                for value in values {
+                    let value = value.ok()?;
+                    if let V::ConstantPool(i) = value {
+                        indices.push(i);
+                    }
+                    name = matches!(value, V::Str(_) | V::ConstantPool(_));
+                }
+            }
+            A::If(swf::avm1::types::If { offset }) | A::Jump(swf::avm1::types::Jump { offset }) => {
+                targets.push(end + offset as isize)
+            }
+            A::GetVariable | A::CallFunction | A::Delete2 => {
+                if !after_name {
+                    return None;
+                }
+                lookups.push(pos);
+            }
+            A::DefineFunction(f) => scan_block(f.actions, indices)?,
+            A::DefineFunction2(f) => scan_block(f.actions, indices)?,
+            A::With(w) => scan_block(w.actions, indices)?,
+            A::Try(t) => {
+                scan_block(t.try_body, indices)?;
+                scan_block(t.catch_body.map_or(&[][..], |(_, b)| b), indices)?;
+                scan_block(t.finally_body.unwrap_or(&[]), indices)?;
+            }
+            A::WaitForFrame(_) | A::WaitForFrame2(_) => return None,
+            _ => {}
+        }
+        after_name = name;
+    }
+    starts.push(code.len());
+    // A jump elsewhere, or onto a lookup whose name it computed, can't be followed cheaply.
+    targets.into_iter().all(|t| {
+        usize::try_from(t).is_ok_and(|t| starts.contains(&t) && !lookups.contains(&t))
+    })
+    .then_some(())
 }

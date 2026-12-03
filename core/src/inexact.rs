@@ -59,6 +59,8 @@ pub const FAST_TAG_DEPTH: u32 = 1 << 13;
 pub const LAZY_PIPELINES: u32 = 1 << 14;
 /// Library bitmaps draw from one GPU texture per character until a script changes their pixels.
 pub const DROP_BITMAP_PIXELS: u32 = 1 << 15;
+/// Old-style AS2 functions that never mention `arguments` skip building it on each call.
+pub const SKIP_ARGUMENTS: u32 = 1 << 16;
 
 /// Every optional optimization (empty without the `inexact` feature).
 #[cfg(feature = "inexact")]
@@ -170,6 +172,13 @@ pub const ALL: &[Optimization] = &[Optimization {
         label: "Share copies of game pictures",
         gives_up: "Every copy of a picture from the game files is drawn from one graphics card \
             copy until a script changes it. Should look the same; uses less graphics memory.",
+    },
+    Optimization {
+        bit: SKIP_ARGUMENTS,
+        key: "skip_arguments",
+        label: "Skip unused function arguments",
+        gives_up: "Older game functions that never mention their arguments list don't build one \
+            when called. A script that reaches it by a name built at run time won't find it.",
     },
 ];
 #[cfg(not(feature = "inexact"))]

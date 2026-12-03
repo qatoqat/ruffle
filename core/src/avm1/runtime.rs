@@ -15,6 +15,7 @@ use crate::string::{AvmString, StringContext};
 use crate::tag_utils::SwfSlice;
 use gc_arena::{Collect, Gc, Mutation};
 use std::borrow::Cow;
+use std::collections::HashMap;
 use swf::avm1::read::Reader;
 use tracing::instrument;
 
@@ -113,6 +114,12 @@ pub struct Avm1<'gc> {
     /// class have already been defined on, see
     /// `avm1::property_decl::define_lazy_proto_properties`.
     lazy_initialized_prototypes: Vec<ObjectWeak<'gc>>,
+
+    /// `DefineFunction` bodies (by address and length) checked for `inexact::SKIP_ARGUMENTS`: a
+    /// copy of the body, and the constant pool indices it pushes, or `None` if it may use
+    /// `arguments`.
+    #[collect(require_static)]
+    pub(crate) arguments_scans: HashMap<(usize, usize), (Box<[u8]>, Option<Vec<u16>>)>,
 }
 
 impl<'gc> Avm1<'gc> {
@@ -122,6 +129,7 @@ impl<'gc> Avm1<'gc> {
         Self {
             player_version,
             has_pending_removals: false,
+            arguments_scans: HashMap::new(),
             constant_pool: Gc::new(gc_context, vec![]),
             env_case_insensitive: GlobalEnv::create(context),
             env_case_sensitive: GlobalEnv::create(context),
