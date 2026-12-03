@@ -245,6 +245,8 @@ impl<'gc> ClassObject<'gc> {
             self.superclass_object(),
             Some(self.instance_scope()),
             self.superclass_object().map(|cls| cls.instance_vtable()),
+            (self.superclass_object().map(|c| c.inner_class_definition()) == class.super_class())
+                .then(|| class.vtable()),
             activation.context,
         );
         // If the vtable weren't valid, creation of the `Class` would have

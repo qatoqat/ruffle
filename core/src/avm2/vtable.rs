@@ -21,14 +21,14 @@ use std::collections::HashMap;
 #[collect(no_drop)]
 pub struct VTable<'gc>(Gc<'gc, VTableData<'gc>>);
 
-#[derive(Collect, Default)]
+#[derive(Collect)]
 #[collect(no_drop)]
 struct VTableData<'gc> {
     scope: Option<ScopeChain<'gc>>,
 
     protected_namespace: Option<Namespace<'gc>>,
 
-    resolved_traits: PropertyMap<'gc, Property>,
+    resolved_traits: Gc<'gc, PropertyMap<'gc, Property>>,
 
     /// Use hashmaps for the metadata tables because metadata will rarely be present on traits
     slot_metadata_table: HashMap<usize, Box<[Metadata<'gc>]>>,
@@ -73,7 +73,18 @@ impl<'gc> ClassBoundMethod<'gc> {
 
 impl<'gc> VTable<'gc> {
     pub fn empty(mc: &Mutation<'gc>) -> Self {
-        VTable(Gc::new(mc, VTableData::default()))
+        VTable(Gc::new(
+            mc,
+            VTableData {
+                scope: None,
+                protected_namespace: None,
+                resolved_traits: Gc::new(mc, PropertyMap::new()),
+                slot_metadata_table: HashMap::new(),
+                disp_metadata_table: HashMap::new(),
+                slot_table: Box::new([]),
+                method_table: Box::new([]),
+            },
+        ))
     }
 
     /// Builds a new vtable by calculating the flattened list of instance traits
@@ -90,6 +101,9 @@ impl<'gc> VTable<'gc> {
             super_class_obj,
             scope,
             superclass_vtable,
+            None,
+            None,
+            mc,
         )?;
         Ok(VTable(Gc::new(mc, this)))
     }
@@ -100,15 +114,18 @@ impl<'gc> VTable<'gc> {
         super_class_obj: Option<ClassObject<'gc>>,
         scope: Option<ScopeChain<'gc>>,
         superclass_vtable: Option<Self>,
+        shared_traits: Option<Self>,
         context: &UpdateContext<'gc>,
     ) -> Result<Self, VTableInitError> {
-        let mut this = Self::init_vtable(
+        let this = Self::init_vtable(
             defining_class_def,
             super_class_obj,
             scope,
             superclass_vtable,
+            Some(context),
+            shared_traits,
+            context.gc(),
         )?;
-        Self::copy_interface_properties(&mut this, defining_class_def, context);
 
         Ok(VTable(Gc::new(context.gc(), this)))
     }
@@ -219,6 +236,9 @@ impl<'gc> VTable<'gc> {
         super_class_obj: Option<ClassObject<'gc>>,
         scope: Option<ScopeChain<'gc>>,
         superclass_vtable: Option<Self>,
+        interfaces_context: Option<&UpdateContext<'gc>>,
+        shared_traits: Option<Self>,
+        mc: &Mutation<'gc>,
     ) -> Result<VTableData<'gc>, VTableInitError> {
         // Let's talk about slot_ids and disp_ids.
         // Specification is one thing, but reality is another.
@@ -523,10 +543,15 @@ impl<'gc> VTable<'gc> {
             }
         }
 
+        if let Some(context) = interfaces_context {
+            Self::copy_interface_properties(&mut resolved_traits, defining_class_def, context);
+        }
+
         Ok(VTableData {
             scope,
             protected_namespace: defining_class_def.protected_namespace(),
-            resolved_traits,
+            // Same class and superclass give the same traits as the shared vtable's.
+            resolved_traits: shared_traits.map_or_else(|| Gc::new(mc, resolved_traits), |v| v.0.resolved_traits),
             slot_metadata_table,
             disp_metadata_table,
             slot_table: slot_table.into_boxed_slice(),
@@ -535,7 +560,7 @@ impl<'gc> VTable<'gc> {
     }
 
     fn copy_interface_properties(
-        this: &mut VTableData<'gc>,
+        resolved_traits: &mut PropertyMap<'gc, Property>,
         class: Class<'gc>,
         context: &UpdateContext<'gc>,
     ) {
@@ -549,8 +574,8 @@ impl<'gc> VTable<'gc> {
                 let interface_name = interface_trait.name();
                 if !interface_name.namespace().is_public() {
                     let public_name = QName::new(internal_ns, interface_name.local_name());
-                    if let Some(prop) = this.resolved_traits.get(public_name).copied() {
-                        this.resolved_traits.insert(interface_name, prop);
+                    if let Some(prop) = resolved_traits.get(public_name).copied() {
+                        resolved_traits.insert(interface_name, prop);
                     }
                 }
             }
