@@ -301,7 +301,7 @@ impl FontMetrics {
 }
 
 thread_local! {
-    static FONT_CACHE: std::cell::RefCell<fnv::FnvHashMap<u64, Vec<(crate::tag_utils::SwfBytes, std::rc::Weak<GlyphSource>)>>> = Default::default();
+    static FONT_CACHE: std::cell::RefCell<fnv::FnvHashMap<u64, Vec<(u8, crate::tag_utils::SwfBytes, std::rc::Weak<GlyphSource>)>>> = Default::default();
 }
 
 #[derive(Debug, Clone, Collect, Copy)]
@@ -381,7 +381,7 @@ impl<'gc> Font<'gc> {
         });
         if let (Some(body), Some(key)) = (&body, key) {
             let hit = FONT_CACHE.with_borrow(|c| {
-                c.get(&key)?.iter().find(|(b, _)| b[..] == body[..]).and_then(|(_, w)| w.upgrade())
+                c.get(&key)?.iter().find(|(v, b, _)| *v == tag.version && b[..] == body[..]).and_then(|(_, _, w)| w.upgrade())
             });
             if let Some(glyphs) = hit {
                 return new(glyphs);
@@ -452,10 +452,11 @@ impl<'gc> Font<'gc> {
         if let (Some(body), Some(key)) = (body, key) {
             FONT_CACHE.with_borrow_mut(|c| {
                 c.retain(|_, v| {
-                    v.retain(|(_, w)| w.strong_count() > 0);
+                    v.retain(|(_, _, w)| w.strong_count() > 0);
                     !v.is_empty()
                 });
-                c.entry(key).or_default().push((body, Rc::downgrade(&glyphs)));
+                // DefineFont2 and 3 bodies can match but differ in scale.
+                c.entry(key).or_default().push((tag.version, body, Rc::downgrade(&glyphs)));
             });
         }
         new(glyphs)
