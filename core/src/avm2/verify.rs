@@ -284,9 +284,10 @@ pub fn verify_method<'gc>(
     }
 
     let mut byte_offset_to_idx = HashMap::new();
-    let mut idx_to_byte_offset = Vec::new();
+    let op_count = byte_info.iter().filter(|info| info.get_op().is_some()).count();
+    let mut idx_to_byte_offset = Vec::with_capacity(op_count);
 
-    let mut verified_code = Vec::new();
+    let mut verified_code = Vec::with_capacity(op_count);
     for (i, info) in byte_info.iter().enumerate() {
         if let Some(op) = info.get_op() {
             byte_offset_to_idx.insert(i, verified_code.len());
@@ -518,6 +519,7 @@ pub fn verify_method<'gc>(
         resolved_param_config,
         jump_targets,
     )?;
+    verified_code.shrink_to_fit();
 
     Ok(VerifiedMethodInfo {
         parsed_code: verified_code,
