@@ -114,6 +114,11 @@ fn run(file: &Path, frames: u32, warmup: u32) -> Sample {
         .with_movie(movie)
         .build();
     let mut player = player.lock().unwrap();
+    // AVM1BENCH_GC=SLEEP,WORK: garbage collector pacing (see Player::set_gc_pacing).
+    if let Ok(gc) = std::env::var("AVM1BENCH_GC") {
+        let (sleep, work) = gc.split_once(',').unwrap();
+        player.set_gc_pacing(sleep.parse().unwrap(), work.parse().unwrap());
+    }
     player.preload(&mut ExecutionLimit::none());
     for _ in 0..warmup {
         player.run_frame();
