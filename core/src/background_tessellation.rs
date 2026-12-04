@@ -10,10 +10,15 @@ use ruffle_render::bitmap::{BitmapHandle, BitmapSize, BitmapSource};
 use ruffle_render::tessellator::{Mesh, ShapeTessellator};
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, Sender, channel, sync_channel};
 use std::sync::{Arc, Mutex};
 
 const WORKERS: usize = 2;
+/// Most finished meshes waiting for the main thread. While a room loads the main thread is
+/// busy for seconds and the workers got through the whole room meanwhile: every mesh (vertex
+/// and index lists, ~15 MB for Town) sat in the queue at once, raising the heap's high-water
+/// mark for good. A full queue makes the workers wait; the main thread never waits on them.
+const DONE_QUEUE: usize = 32;
 
 struct Job {
     id: u64,
@@ -92,7 +97,7 @@ fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> R {
         let mut s = s.borrow_mut();
         let state = s.get_or_insert_with(|| {
             let (jobs, job_rx) = channel::<Job>();
-            let (done_tx, done) = channel();
+            let (done_tx, done) = sync_channel(DONE_QUEUE);
             let job_rx = Arc::new(Mutex::new(job_rx));
             for i in 0..WORKERS {
                 let (job_rx, done_tx) = (job_rx.clone(), done_tx.clone());
