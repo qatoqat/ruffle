@@ -101,7 +101,7 @@ impl<'gc> TObject<'gc> for DictionaryObject<'gc> {
         Ok(self
             .base()
             .values()
-            .and_then(|v| v.value_at(index as usize).copied())
+            .and_then(|v| v.value_at(index as usize))
             .unwrap_or(Value::Undefined))
     }
 }

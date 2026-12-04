@@ -30,10 +30,15 @@ pub enum DynamicKey<'gc> {
 ///
 /// Uses `HashTable` directly to expose stable bucket indices, which are
 /// needed for correct iteration when entries are added or removed mid-iteration.
+///
+/// Entries are just (key, value): the few keys made non-enumerable are kept in a side set, so
+/// an entry is 32 bytes instead of 40 (a bool padded to 8) for every dynamic property.
 #[derive(Debug, Clone, Collect)]
 #[collect(no_drop)]
 pub struct DynamicMap<K, V> {
-    table: HashTable<(K, DynamicProperty<V>)>,
+    table: HashTable<(K, V)>,
+    /// Keys present in `table` that are not enumerable.
+    hidden: Option<Box<hashbrown::HashSet<K, FnvBuildHasher>>>,
     #[collect(require_static)]
     hasher: FnvBuildHasher,
     // The last index that was given back to flash
@@ -44,13 +49,13 @@ pub struct DynamicMap<K, V> {
     real_index: Cell<usize>,
 }
 
-impl<K: Eq + Hash, V> Default for DynamicMap<K, V> {
+impl<K: Eq + Hash, V: Copy> Default for DynamicMap<K, V> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<K: Eq + Hash, V> DynamicMap<K, V> {
+impl<K: Eq + Hash, V: Copy> DynamicMap<K, V> {
     fn hash_key(&self, key: &K) -> u64 {
         self.hasher.hash_one(key)
     }
@@ -58,16 +63,30 @@ impl<K: Eq + Hash, V> DynamicMap<K, V> {
     pub fn new() -> Self {
         Self {
             table: HashTable::new(),
+            hidden: None,
             hasher: FnvBuildHasher::default(),
             public_index: Cell::new(0),
             real_index: Cell::new(0),
         }
     }
 
-    pub fn get(&self, key: &K) -> Option<&DynamicProperty<V>> {
+    fn is_enumerable(&self, key: &K) -> bool {
+        !self.hidden.as_ref().is_some_and(|h| h.contains(key))
+    }
+
+    fn property(&self, key: &K, value: V) -> DynamicProperty<V> {
+        DynamicProperty {
+            value,
+            enumerable: self.is_enumerable(key),
+        }
+    }
+
+    pub fn get(&self, key: &K) -> Option<DynamicProperty<V>> {
         let hash = self.hash_key(key);
 
-        self.table.find(hash, |(k, _)| k == key).map(|(_, v)| v)
+        self.table
+            .find(hash, |(k, _)| k == key)
+            .map(|(k, v)| self.property(k, *v))
     }
 
     pub fn contains_key(&self, key: &K) -> bool {
@@ -76,8 +95,8 @@ impl<K: Eq + Hash, V> DynamicMap<K, V> {
         self.table.find(hash, |(k, _)| k == key).is_some()
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = (&K, &DynamicProperty<V>)> {
-        self.table.iter().map(|(k, v)| (k, v))
+    pub fn iter(&self) -> impl Iterator<Item = (&K, DynamicProperty<V>)> {
+        self.table.iter().map(|(k, v)| (k, self.property(k, *v)))
     }
 
     pub fn keys(&self) -> impl Iterator<Item = &K> {
@@ -99,8 +118,8 @@ impl<K: Eq + Hash, V> DynamicMap<K, V> {
         let num_buckets = self.table.num_buckets();
 
         for i in 0..num_buckets {
-            if let Some((_, v)) = self.table.get_bucket(i)
-                && v.enumerable
+            if let Some((k, _)) = self.table.get_bucket(i)
+                && self.is_enumerable(k)
             {
                 count += 1;
 
@@ -123,16 +142,11 @@ impl<K: Eq + Hash, V> DynamicMap<K, V> {
             Entry::Occupied(mut occupied) => {
                 // NOTE: When inserting a new value into an already-occupied entry,
                 // the value of the `enumerable` field isn't reset to `true`
-                occupied.get_mut().1.value = new_value;
+                occupied.get_mut().1 = new_value;
             }
             Entry::Vacant(vacant) => {
-                vacant.insert((
-                    key,
-                    DynamicProperty {
-                        value: new_value,
-                        enumerable: true,
-                    },
-                ));
+                // A new property is enumerable (`hidden` only holds keys in the table).
+                vacant.insert((key, new_value));
             }
         }
     }
@@ -141,7 +155,17 @@ impl<K: Eq + Hash, V> DynamicMap<K, V> {
         let hash = self.hash_key(key);
 
         match self.table.find_entry(hash, |(k, _)| k == key) {
-            Ok(occupied) => Some(occupied.remove().0.1),
+            Ok(occupied) => {
+                let ((k, value), _) = occupied.remove();
+                let enumerable = match &mut self.hidden {
+                    Some(hidden) => !hidden.remove(&k),
+                    None => true,
+                };
+                if self.hidden.as_ref().is_some_and(|h| h.is_empty()) {
+                    self.hidden = None;
+                }
+                Some(DynamicProperty { value, enumerable })
+            }
             Err(_) => None,
         }
     }
@@ -188,8 +212,8 @@ impl<K: Eq + Hash, V> DynamicMap<K, V> {
 
         if !self.table.is_empty() && real < num_buckets {
             for i in real..num_buckets {
-                if let Some((_, v)) = self.table.get_bucket(i)
-                    && v.enumerable
+                if let Some((k, _)) = self.table.get_bucket(i)
+                    && self.is_enumerable(k)
                 {
                     self.real_index.set(i);
                     self.public_index.set(self.public_index.get() + 1);
@@ -201,29 +225,43 @@ impl<K: Eq + Hash, V> DynamicMap<K, V> {
         None
     }
 
-    pub fn pair_at(&self, index: usize) -> Option<&(K, DynamicProperty<V>)> {
+    pub fn pair_at(&self, index: usize) -> Option<(&K, DynamicProperty<V>)> {
         let real_index = if self.public_index.get() == 0 || self.public_index.get() != index {
             self.public_to_real_index(index)?
         } else {
             self.real_index.get()
         };
 
-        self.table.get_bucket(real_index)
+        self.table
+            .get_bucket(real_index)
+            .map(|(k, v)| (k, self.property(k, *v)))
     }
 
     pub fn key_at(&self, index: usize) -> Option<&K> {
         self.pair_at(index).map(|(k, _)| k)
     }
 
-    pub fn value_at(&self, index: usize) -> Option<&V> {
-        self.pair_at(index).map(|(_, p)| &p.value)
+    pub fn value_at(&self, index: usize) -> Option<V> {
+        self.pair_at(index).map(|(_, p)| p.value)
     }
 
-    pub fn set_enumerable(&mut self, key: &K, enumerable: bool) {
+    pub fn set_enumerable(&mut self, key: &K, enumerable: bool)
+    where
+        K: Clone,
+    {
         let hash = self.hash_key(key);
 
-        if let Some((_, prop)) = self.table.find_mut(hash, |(k, _)| k == key) {
-            prop.enumerable = enumerable;
+        if let Some((k, _)) = self.table.find(hash, |(k, _)| k == key) {
+            if enumerable {
+                if let Some(hidden) = &mut self.hidden {
+                    hidden.remove(k);
+                    if hidden.is_empty() {
+                        self.hidden = None;
+                    }
+                }
+            } else {
+                self.hidden.get_or_insert_default().insert(k.clone());
+            }
         }
     }
 }
