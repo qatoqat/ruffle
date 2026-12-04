@@ -579,7 +579,7 @@ impl<'gc> Avm2<'gc> {
                 .find(|(bytes, _)| &bytes[..] == data)
                 .and_then(|(_, weak)| weak.upgrade())
         });
-        let abc = match cached.map(Ok).unwrap_or_else(|| Reader::new(data).read().map(Rc::new)) {
+        let abc = match cached.map(Ok).unwrap_or_else(|| Reader::new_ranged(data).read().map(Rc::new)) {
             Ok(abc) => abc,
             Err(AbcParseError::MethodInfoOutOfBounds {
                 method_count,
@@ -610,10 +610,10 @@ impl<'gc> Avm2<'gc> {
             !v.is_empty()
         });
         let bytes = crate::tag_utils::SwfSlice::from(movie).bytes_of(data);
-        cache.entry(key).or_default().push((bytes, Rc::downgrade(&abc)));
+        cache.entry(key).or_default().push((bytes.clone(), Rc::downgrade(&abc)));
 
         let num_scripts = abc.scripts.len();
-        let tunit = TranslationUnit::from_abc(abc, domain, name, movie, activation.gc());
+        let tunit = TranslationUnit::from_abc(abc, domain, name, movie, Some(bytes), activation.gc());
         if crate::inexact::on(crate::inexact::LAZY_SCRIPTS) {
             tunit.note_classes(&mut activation)?;
         } else {
@@ -647,7 +647,7 @@ impl<'gc> Avm2<'gc> {
         // domain using `activation.domain()`
         activation.set_outer(ScopeChain::new(domain));
 
-        let tunit = TranslationUnit::from_abc(Rc::new(abc), domain, None, movie, activation.gc());
+        let tunit = TranslationUnit::from_abc(Rc::new(abc), domain, None, movie, None, activation.gc());
 
         globals::init_early_classes(&mut activation, tunit).expect("Early classes should load");
 

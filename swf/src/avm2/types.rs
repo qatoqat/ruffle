@@ -187,7 +187,10 @@ pub struct MethodBody {
     pub num_locals: u32,
     pub init_scope_depth: u32,
     pub max_scope_depth: u32,
+    /// The bytecode, empty when read with `Reader::new_ranged`: then `code_range` says where it
+    /// is in the data read.
     pub code: Box<[u8]>,
+    pub code_range: Option<(u32, u32)>,
     pub exceptions: Vec<Exception>,
     pub traits: Vec<Trait>,
 }

@@ -6,6 +6,10 @@ type Result<T, E = AbcParseError> = std::result::Result<T, E>;
 
 pub struct Reader<'a> {
     input: &'a [u8],
+    /// The data the reader started on, for `code_range`.
+    base: &'a [u8],
+    /// Method bodies record where their code is (`MethodBody::code_range`) instead of copying it.
+    ranges: bool,
 }
 
 impl<'a> ReadSwfExt<'a> for Reader<'a> {
@@ -22,7 +26,21 @@ impl<'a> ReadSwfExt<'a> for Reader<'a> {
 
 impl<'a> Reader<'a> {
     pub fn new(input: &'a [u8]) -> Self {
-        Self { input }
+        Self {
+            input,
+            base: input,
+            ranges: false,
+        }
+    }
+
+    /// A reader whose method bodies leave `code` empty and give `code_range` into `input`
+    /// instead, for a caller that keeps `input` alive (the ABC bytes are then not held twice).
+    pub fn new_ranged(input: &'a [u8]) -> Self {
+        Self {
+            input,
+            base: input,
+            ranges: true,
+        }
     }
 
     #[inline]
@@ -409,17 +427,28 @@ impl<'a> Reader<'a> {
     }
 
     fn read_method_body(&mut self) -> Result<MethodBody> {
+        let method = self.read_index()?;
+        let max_stack = self.read_u30()?;
+        let num_locals = self.read_u30()?;
+        let init_scope_depth = self.read_u30()?;
+        let max_scope_depth = self.read_u30()?;
+        // Read the code data.
+        let code_len = self.read_u30()?;
+        let code = self.read_slice(code_len as usize)?;
+        let (code, code_range) = if self.ranges {
+            let start = code.as_ptr() as usize - self.base.as_ptr() as usize;
+            (Box::default(), Some((start as u32, (start + code.len()) as u32)))
+        } else {
+            (code.into(), None)
+        };
         Ok(MethodBody {
-            method: self.read_index()?,
-            max_stack: self.read_u30()?,
-            num_locals: self.read_u30()?,
-            init_scope_depth: self.read_u30()?,
-            max_scope_depth: self.read_u30()?,
-            code: {
-                // Read the code data.
-                let code_len = self.read_u30()?;
-                self.read_slice(code_len as usize)?.into()
-            },
+            method,
+            max_stack,
+            num_locals,
+            init_scope_depth,
+            max_scope_depth,
+            code,
+            code_range,
             exceptions: self.read_vec_with_len(Self::read_exception)?,
             traits: self.read_vec_with_len(Self::read_trait)?,
         })

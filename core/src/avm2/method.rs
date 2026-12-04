@@ -303,6 +303,14 @@ impl<'gc> Method<'gc> {
         }
     }
 
+    /// The bytecode of this method's body (empty without one).
+    pub fn code(&self) -> &[u8] {
+        match self.body() {
+            Some(body) => self.0.txunit.body_code(body),
+            None => &[],
+        }
+    }
+
     #[inline]
     pub fn verify(self, activation: &mut Activation<'_, 'gc>) -> Result<(), Error<'gc>> {
         // TODO: avmplus seems to eagerly verify some methods

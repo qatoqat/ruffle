@@ -81,6 +81,11 @@ struct TranslationUnitData<'gc> {
 
     /// The movie that this TranslationUnit was loaded from.
     movie: SwfMovie<'gc>,
+
+    /// The ABC bytes, when `abc` was read with `Reader::new_ranged`: method bodies' code is a
+    /// range into them instead of a copy.
+    #[collect(require_static)]
+    abc_bytes: Option<crate::tag_utils::SwfBytes>,
 }
 
 impl<'gc> TranslationUnit<'gc> {
@@ -91,6 +96,7 @@ impl<'gc> TranslationUnit<'gc> {
         domain: Domain<'gc>,
         name: Option<AvmString<'gc>>,
         movie: SwfMovie<'gc>,
+        abc_bytes: Option<crate::tag_utils::SwfBytes>,
         mc: &Mutation<'gc>,
     ) -> Self {
         use std::iter::repeat_n;
@@ -105,6 +111,7 @@ impl<'gc> TranslationUnit<'gc> {
             multinames: repeat_n(OnceLock::new(), abc.constant_pool.multinames.len() + 1).collect(),
             movie,
             abc,
+            abc_bytes,
         };
 
         Self(Gc::new(mc, this))
@@ -166,6 +173,14 @@ impl<'gc> TranslationUnit<'gc> {
 
     pub fn abc_ref(&self) -> &AbcFile {
         &self.0.abc
+    }
+
+    /// The bytecode of a method body of this unit's ABC file.
+    pub fn body_code<'a>(&'a self, body: &'a swf::avm2::types::MethodBody) -> &'a [u8] {
+        match (body.code_range, &self.0.abc_bytes) {
+            (Some((start, end)), Some(bytes)) => bytes.get(start as usize..end as usize).unwrap_or_default(),
+            _ => &body.code,
+        }
     }
 
     /// Determines whether this `TranslationUnit` and the provided
