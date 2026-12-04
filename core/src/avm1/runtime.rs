@@ -123,16 +123,14 @@ pub struct Avm1<'gc> {
 
     /// `ConstantPool` actions already turned into interned strings, by the address of their
     /// first string and their string count: frame scripts and clip events run theirs every
-    /// time. Each entry keeps the pool's bytes (strings joined by NUL, which a SWF string
-    /// can't contain) and encoding, so a different pool at a reused address is rebuilt.
+    /// time. A hit is checked against the cached strings and encoding, so a different pool at a
+    /// reused address is rebuilt.
     pub(crate) constant_pools: HashMap<(usize, usize), CachedConstantPool<'gc>>,
 }
 
 #[derive(Collect)]
 #[collect(no_drop)]
 pub(crate) struct CachedConstantPool<'gc> {
-    #[collect(require_static)]
-    pub bytes: Box<[u8]>,
     #[collect(require_static)]
     pub encoding: &'static swf::Encoding,
     pub pool: Gc<'gc, Vec<Value<'gc>>>,

@@ -941,20 +941,16 @@ impl<'a, 'gc> Activation<'a, 'gc> {
             action.strings.first().map_or(0, |s| s.as_bytes().as_ptr() as usize),
             action.strings.len(),
         );
-        let same = |bytes: &[u8]| {
-            let mut rest = bytes;
-            action.strings.iter().enumerate().all(|(i, s)| {
-                let s = s.as_bytes();
-                let sep = usize::from(i + 1 < action.strings.len());
-                let ok = rest.len() >= s.len() + sep
-                    && &rest[..s.len()] == s
-                    && (sep == 0 || rest[s.len()] == 0);
-                rest = rest.get(s.len() + sep..).unwrap_or(&[]);
-                ok
-            }) && rest.is_empty()
+        // A hit needs the same strings, compared as the miss path below decodes them.
+        let same = |pool: &[Value<'gc>]| {
+            pool.len() == action.strings.len()
+                && action.strings.iter().zip(pool).all(|(s, v)| match v {
+                    Value::String(cached) => **cached == *s.decode(encoding),
+                    _ => false,
+                })
         };
         let cached = self.context.avm1.constant_pools.get(&key).and_then(|c| {
-            (std::ptr::eq(c.encoding, encoding) && same(&c.bytes)).then_some(c.pool)
+            (std::ptr::eq(c.encoding, encoding) && same(&c.pool)).then_some(c.pool)
         });
         let pool = match cached {
             Some(pool) => pool,
@@ -965,13 +961,6 @@ impl<'a, 'gc> Activation<'a, 'gc> {
                     .map(|s| self.strings().intern_wstr(s.decode(encoding)).into())
                     .collect();
                 let pool = Gc::new(self.gc(), constants);
-                let mut bytes = Vec::new();
-                for (i, s) in action.strings.iter().enumerate() {
-                    if i > 0 {
-                        bytes.push(0);
-                    }
-                    bytes.extend_from_slice(s.as_bytes());
-                }
                 let cache = &mut self.context.avm1.constant_pools;
                 if cache.len() >= 4096 {
                     cache.clear();
@@ -979,7 +968,6 @@ impl<'a, 'gc> Activation<'a, 'gc> {
                 cache.insert(
                     key,
                     crate::avm1::runtime::CachedConstantPool {
-                        bytes: bytes.into_boxed_slice(),
                         encoding,
                         pool,
                     },

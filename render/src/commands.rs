@@ -81,7 +81,9 @@ impl CommandList {
     }
 
     pub fn execute(mut self, handler: &mut impl CommandHandler) {
-        for command in self.commands.drain(..) {
+        let used = self.commands.len();
+        let mut commands = std::mem::take(&mut self.commands);
+        for command in commands.drain(..) {
             match command {
                 Command::RenderBitmap {
                     bitmap,
@@ -108,6 +110,7 @@ impl CommandList {
                 } => handler.render_alpha_mask(maskee_commands, mask_commands),
             }
         }
+        let _ = COMMANDS.try_with(|pool| pool.give_used(commands, used));
     }
 
     #[inline]
