@@ -22,7 +22,8 @@ const DONE_QUEUE: usize = 32;
 
 struct Job {
     id: u64,
-    tag: Vec<u8>,
+    /// The DefineShape tag, sharing its movie's bytes (was a copy per job).
+    tag: crate::tag_utils::SwfSlice,
     swf_version: u8,
     shape_version: u8,
     scale: f32,
@@ -67,7 +68,7 @@ impl BitmapSource for NoBitmaps {
 }
 
 fn work(job: Job) -> Outcome {
-    let Ok(shape) = swf::read::Reader::new(&job.tag, job.swf_version)
+    let Ok(shape) = swf::read::Reader::new(job.tag.data(), job.swf_version)
         .read_define_shape(job.shape_version)
     else {
         return Outcome::Fallback;
@@ -136,7 +137,7 @@ pub fn request(data: &Rc<ShapeData>, shape_id: u16, scale: f32) -> bool {
     };
     let job = Job {
         id: 0,
-        tag: slice.data().to_vec(),
+        tag: slice.clone(),
         swf_version: slice.swf_version(),
         shape_version: *shape_version,
         scale,
