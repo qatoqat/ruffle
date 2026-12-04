@@ -394,6 +394,7 @@ impl<'gc> Font<'gc> {
             (0, 0, 0)
         };
 
+        let tag_bytes = tag_bytes.map(|t| std::rc::Rc::new(t.clone()));
         let glyphs: Vec<Glyph> = tag
             .glyphs
             .into_iter()
@@ -405,7 +406,7 @@ impl<'gc> Font<'gc> {
                 let character = char::from_u32(code as u32).unwrap_or(char::REPLACEMENT_CHARACTER);
                 code_point_to_glyph.push((code, index as u16));
 
-                let glyph = Glyph::from_swf_in(character, swf_glyph, tag_bytes);
+                let glyph = Glyph::from_swf_in(character, swf_glyph, tag_bytes.as_ref());
 
                 // Eager-load ASCII characters.
                 if code < 128 {

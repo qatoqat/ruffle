@@ -25,20 +25,29 @@ struct SwfGlyph {
 
 #[derive(Debug, Clone)]
 enum SwfGlyphSource {
-    Glyph(swf::Glyph),
-    /// The glyph's shape in its movie's data, when the tag was read with
-    /// `read_define_font_2_ranges`, with the font's bounds for it.
-    Bytes(crate::tag_utils::SwfSlice, Option<swf::Rectangle<Twips>>),
+    Glyph(Box<swf::Glyph>),
+    /// The glyph's shape at `start..end` of its font tag (shared by the font's glyphs), when
+    /// the tag was read with `read_define_font_2_ranges`, with the font's bounds for it.
+    /// Offsets instead of a `SwfSlice` each: ~25k glyphs live at Town.
+    Bytes {
+        tag: std::rc::Rc<crate::tag_utils::SwfSlice>,
+        start: u32,
+        end: u32,
+        bounds: Option<swf::Rectangle<Twips>>,
+    },
 }
 
 impl SwfGlyphSource {
     /// The glyph's outline.
     fn records(&self) -> std::borrow::Cow<'_, [swf::ShapeRecord]> {
         match self {
-            Self::Bytes(bytes, _) => swf::read::Reader::new(bytes.data(), bytes.swf_version())
-                .read_glyph_shape()
-                .unwrap_or_default()
-                .into(),
+            Self::Bytes { tag, start, end, .. } => {
+                let bytes = tag.data().get(*start as usize..*end as usize).unwrap_or_default();
+                swf::read::Reader::new(bytes, tag.swf_version())
+                    .read_glyph_shape()
+                    .unwrap_or_default()
+                    .into()
+            }
             Self::Glyph(glyph) => glyph.records(),
         }
     }
@@ -47,8 +56,8 @@ impl SwfGlyphSource {
 impl SwfGlyph {
     fn shape(&self) -> swf::Shape {
         let glyph = match &self.source {
-            SwfGlyphSource::Glyph(glyph) => glyph.clone(),
-            SwfGlyphSource::Bytes(_, bounds) => swf::Glyph {
+            SwfGlyphSource::Glyph(glyph) => (**glyph).clone(),
+            SwfGlyphSource::Bytes { bounds, .. } => swf::Glyph {
                 shape_records: self.source.records().into_owned(),
                 raw_shape: None,
                 code: 0,
@@ -177,23 +186,28 @@ impl Glyph {
     pub fn from_swf_in(
         character: char,
         mut swf_glyph: swf::Glyph,
-        tag: Option<&crate::tag_utils::SwfSlice>,
+        tag: Option<&std::rc::Rc<crate::tag_utils::SwfSlice>>,
     ) -> Self {
-        let bytes = match (tag, swf_glyph.raw_shape.as_ref().and_then(|r| r.range)) {
-            (Some(tag), Some((start, end))) => {
+        let range = match (tag, swf_glyph.raw_shape.as_ref().and_then(|r| r.range)) {
+            (Some(tag), Some((start, end)))
+                if tag.data().get(start as usize..end as usize).is_some() =>
+            {
                 swf_glyph.raw_shape = None;
-                tag.data()
-                    .get(start as usize..end as usize)
-                    .map(|bytes| tag.to_subslice(bytes))
+                Some((tag, start, end))
             }
             _ => None,
         };
         Self {
             advance: Twips::new(swf_glyph.advance.into()),
             shape: GlyphShape::Swf(Box::new(RefCell::new(SwfGlyph {
-                source: match bytes {
-                    Some(bytes) => SwfGlyphSource::Bytes(bytes, swf_glyph.bounds),
-                    None => SwfGlyphSource::Glyph(swf_glyph),
+                source: match range {
+                    Some((tag, start, end)) => SwfGlyphSource::Bytes {
+                        tag: tag.clone(),
+                        start,
+                        end,
+                        bounds: swf_glyph.bounds,
+                    },
+                    None => SwfGlyphSource::Glyph(Box::new(swf_glyph)),
                 },
                 bounds: None,
                 handle: None,
