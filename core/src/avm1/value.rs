@@ -172,7 +172,17 @@ impl<'gc> Value<'gc> {
     }
 
     /// ECMA-262 2nd edition s. 9.3 ToNumber
+    #[inline]
     pub fn coerce_to_f64(&self, activation: &mut Activation<'_, 'gc>) -> Result<f64, Error<'gc>> {
+        // Most operands of arithmetic are numbers already: no call for those.
+        if let Value::Number(n) = self {
+            return Ok(*n);
+        }
+        self.coerce_to_f64_slow(activation)
+    }
+
+    #[inline(never)]
+    fn coerce_to_f64_slow(&self, activation: &mut Activation<'_, 'gc>) -> Result<f64, Error<'gc>> {
         Ok(match self {
             Value::Object(_) => self
                 .to_primitive_num(activation)?
@@ -218,7 +228,20 @@ impl<'gc> Value<'gc> {
     /// * `valueOf`/`toString` are called even if they aren't functions, resulting in `undefined`.
     /// * Date objects will not fall back to `valueOf` if `toString` does not return a primitive.
     /// * Date objects coerce to Number in SWFv5.
+    #[inline]
     pub fn to_primitive(
+        self,
+        activation: &mut Activation<'_, 'gc>,
+    ) -> Result<Value<'gc>, Error<'gc>> {
+        // A primitive is its own primitive value: no call for those.
+        if !matches!(self, Value::Object(_) | Value::MovieClip(_)) {
+            return Ok(self);
+        }
+        self.to_primitive_slow(activation)
+    }
+
+    #[inline(never)]
+    fn to_primitive_slow(
         self,
         activation: &mut Activation<'_, 'gc>,
     ) -> Result<Value<'gc>, Error<'gc>> {
@@ -351,6 +374,7 @@ impl<'gc> Value<'gc> {
         })
     }
 
+    #[inline]
     pub fn as_bool(&self, swf_version: u8) -> bool {
         match self {
             Value::Bool(v) => *v,
