@@ -15,7 +15,7 @@ use crate::string::{AvmString, StringContext, SwfStrExt as _};
 use crate::tag_utils::SwfSlice;
 use gc_arena::{Collect, Gc, Mutation};
 use ruffle_macros::istr;
-use std::{borrow::Cow, cell::Cell, num::NonZeroU8};
+use std::{borrow::Cow, num::NonZeroU8};
 use swf::{SwfStr, avm1::types::FunctionFlags};
 
 /// Represents a function defined in Ruffle's code.
@@ -357,9 +357,7 @@ impl<'gc> Avm1Function<'gc> {
             this
         };
 
-        let local_registers: Box<[_]> = (0..self.register_count())
-            .map(|_| Cell::new(Value::Undefined))
-            .collect();
+        let local_registers = super::scratch::Registers::new(usize::from(self.register_count()));
 
         let max_recursion_depth = activation.context.avm1.max_recursion_depth();
         let mut frame = Activation::from_action(

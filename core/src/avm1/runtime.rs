@@ -120,6 +120,22 @@ pub struct Avm1<'gc> {
     /// `arguments`.
     #[collect(require_static)]
     pub(crate) arguments_scans: HashMap<(usize, usize), (Box<[u8]>, Option<Vec<u16>>)>,
+
+    /// `ConstantPool` actions already turned into interned strings, by the address of their
+    /// first string and their string count: frame scripts and clip events run theirs every
+    /// time. Each entry keeps the pool's bytes (strings joined by NUL, which a SWF string
+    /// can't contain) and encoding, so a different pool at a reused address is rebuilt.
+    pub(crate) constant_pools: HashMap<(usize, usize), CachedConstantPool<'gc>>,
+}
+
+#[derive(Collect)]
+#[collect(no_drop)]
+pub(crate) struct CachedConstantPool<'gc> {
+    #[collect(require_static)]
+    pub bytes: Box<[u8]>,
+    #[collect(require_static)]
+    pub encoding: &'static swf::Encoding,
+    pub pool: Gc<'gc, Vec<Value<'gc>>>,
 }
 
 impl<'gc> Avm1<'gc> {
@@ -130,6 +146,7 @@ impl<'gc> Avm1<'gc> {
             player_version,
             has_pending_removals: false,
             arguments_scans: HashMap::new(),
+            constant_pools: HashMap::new(),
             constant_pool: Gc::new(gc_context, vec![]),
             env_case_insensitive: GlobalEnv::create(context),
             env_case_sensitive: GlobalEnv::create(context),

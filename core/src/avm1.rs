@@ -25,6 +25,7 @@ mod property;
 pub(crate) mod property_map;
 mod runtime;
 mod scope;
+mod scratch;
 mod value;
 mod xml;
 

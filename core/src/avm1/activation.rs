@@ -672,14 +672,14 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         self.context.avm1.push(value);
     }
 
-    fn pop_call_args(&mut self, num_args: usize) -> Vec<Value<'gc>> {
-        (0..num_args.min(self.context.avm1.stack_len()))
-            .map(|_| {
-                let arg = self.context.avm1.pop();
-                // Unwrap MovieClipReferences, if possible.
-                arg.as_object(self).map(Value::from).unwrap_or(arg)
-            })
-            .collect()
+    fn pop_call_args(&mut self, num_args: usize) -> super::scratch::Args<'gc> {
+        let mut args = super::scratch::Args::take();
+        for _ in 0..num_args.min(self.context.avm1.stack_len()) {
+            let arg = self.context.avm1.pop();
+            // Unwrap MovieClipReferences, if possible.
+            args.push(arg.as_object(self).map(Value::from).unwrap_or(arg));
+        }
+        args
     }
 
     fn action_add(&mut self) -> Result<FrameControl<'gc>, Error<'gc>> {
@@ -937,15 +937,58 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         action: ConstantPool,
     ) -> Result<FrameControl<'gc>, Error<'gc>> {
         let encoding = self.encoding();
-        let constants = action
-            .strings
-            .iter()
-            .map(|s| self.strings().intern_wstr(s.decode(encoding)).into())
-            .collect();
+        let key = (
+            action.strings.first().map_or(0, |s| s.as_bytes().as_ptr() as usize),
+            action.strings.len(),
+        );
+        let same = |bytes: &[u8]| {
+            let mut rest = bytes;
+            action.strings.iter().enumerate().all(|(i, s)| {
+                let s = s.as_bytes();
+                let sep = usize::from(i + 1 < action.strings.len());
+                let ok = rest.len() >= s.len() + sep
+                    && &rest[..s.len()] == s
+                    && (sep == 0 || rest[s.len()] == 0);
+                rest = rest.get(s.len() + sep..).unwrap_or(&[]);
+                ok
+            }) && rest.is_empty()
+        };
+        let cached = self.context.avm1.constant_pools.get(&key).and_then(|c| {
+            (std::ptr::eq(c.encoding, encoding) && same(&c.bytes)).then_some(c.pool)
+        });
+        let pool = match cached {
+            Some(pool) => pool,
+            None => {
+                let constants = action
+                    .strings
+                    .iter()
+                    .map(|s| self.strings().intern_wstr(s.decode(encoding)).into())
+                    .collect();
+                let pool = Gc::new(self.gc(), constants);
+                let mut bytes = Vec::new();
+                for (i, s) in action.strings.iter().enumerate() {
+                    if i > 0 {
+                        bytes.push(0);
+                    }
+                    bytes.extend_from_slice(s.as_bytes());
+                }
+                let cache = &mut self.context.avm1.constant_pools;
+                if cache.len() >= 4096 {
+                    cache.clear();
+                }
+                cache.insert(
+                    key,
+                    crate::avm1::runtime::CachedConstantPool {
+                        bytes: bytes.into_boxed_slice(),
+                        encoding,
+                        pool,
+                    },
+                );
+                pool
+            }
+        };
 
-        self.context
-            .avm1
-            .set_constant_pool(Gc::new(self.gc(), constants));
+        self.context.avm1.set_constant_pool(pool);
         self.set_constant_pool(self.context.avm1.constant_pool());
 
         Ok(FrameControl::Continue)
