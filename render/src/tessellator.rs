@@ -387,7 +387,22 @@ fn ruffle_path_to_lyon_path(commands: &[DrawCommand], is_closed: bool) -> Path {
         lyon::math::Point::new(point.x.to_pixels() as f32, point.y.to_pixels() as f32)
     }
 
-    let mut builder = Path::builder();
+    // Sized up front: growing a path's point and verb lists one push at a time was a few
+    // allocations per path for every shape tessellated.
+    let (mut points, mut verbs) = (1, 2);
+    for command in commands {
+        let (p, v) = match command {
+            DrawCommand::MoveTo(_) => (1, 2),
+            DrawCommand::LineTo(_) => (1, 1),
+            DrawCommand::QuadraticCurveTo { .. } => (2, 1),
+            DrawCommand::CubicCurveTo { .. } => (3, 1),
+        };
+        points += p;
+        verbs += v;
+    }
+    let mut builder = lyon::path::builder::NoAttributes::wrap(
+        lyon::path::path::BuilderImpl::with_capacity(points, verbs),
+    );
     let mut cursor = Some(swf::Point::ZERO);
     for command in commands {
         match command {

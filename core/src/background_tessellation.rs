@@ -71,7 +71,15 @@ fn work(job: Job) -> Outcome {
         return Outcome::Empty;
     }
     let bitmaps = NoBitmaps(Cell::new(false));
-    let mesh = ShapeTessellator::new().tessellate_shape_with_scale((&shape).into(), &bitmaps, job.scale);
+    thread_local! {
+        /// One per worker: its fill and stroke tessellators keep their working buffers.
+        static TESSELLATOR: std::cell::RefCell<ShapeTessellator> =
+            std::cell::RefCell::new(ShapeTessellator::new());
+    }
+    let mesh = TESSELLATOR.with(|t| {
+        t.borrow_mut()
+            .tessellate_shape_with_scale((&shape).into(), &bitmaps, job.scale)
+    });
     if bitmaps.0.get() {
         Outcome::Fallback
     } else {

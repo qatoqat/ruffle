@@ -194,20 +194,50 @@ impl From<Point> for swf::Point<Twips> {
 /// A continuous series of edges in a path.
 /// Fill segments are directed, because the winding determines the fill-rule.
 /// Stroke segments are undirected.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct PathSegment {
     pub points: Vec<Point>,
 }
 
+thread_local! {
+    /// Emptied point lists of dropped segments: distilling a shape makes a list per edge run,
+    /// and the background tessellation workers distill shape after shape.
+    static SEGMENT_POINTS: crate::recycle::VecPool<Point> = const { crate::recycle::VecPool::new() };
+}
+
+impl Clone for PathSegment {
+    fn clone(&self) -> Self {
+        let mut points = SEGMENT_POINTS
+            .try_with(|pool| pool.take())
+            .unwrap_or_default();
+        points.extend_from_slice(&self.points);
+        Self { points }
+    }
+}
+
+impl Drop for PathSegment {
+    fn drop(&mut self) {
+        let points = std::mem::take(&mut self.points);
+        let _ = SEGMENT_POINTS.try_with(|pool| pool.give(points));
+    }
+}
+
 impl PathSegment {
     fn new(start: swf::Point<Twips>) -> Self {
-        Self {
-            points: vec![Point {
-                x: start.x,
-                y: start.y,
-                is_bezier_control: false,
-            }],
-        }
+        let mut points = SEGMENT_POINTS
+            .try_with(|pool| pool.take())
+            .unwrap_or_default();
+        points.push(Point {
+            x: start.x,
+            y: start.y,
+            is_bezier_control: false,
+        });
+        Self { points }
+    }
+
+    /// Hands this segment's points over as a new segment, leaving this one starting at `start`.
+    fn take_and_reset(&mut self, start: swf::Point<Twips>) -> Self {
+        std::mem::replace(self, Self::new(start))
     }
 
     fn reset(&mut self, start: swf::Point<Twips>) {
@@ -358,16 +388,18 @@ impl ActivePath {
             if flip {
                 self.segment.flip();
             }
-            pending[self.style_id as usize - 1].add_segment(self.segment.clone());
+            pending[self.style_id as usize - 1].add_segment(self.segment.take_and_reset(start));
+        } else {
+            self.segment.reset(start);
         }
-        self.segment.reset(start);
     }
 
     fn flush_stroke(&mut self, start: swf::Point<Twips>, pending: &mut [PendingPath]) {
         if self.style_id > 0 && !self.segment.is_empty() {
-            pending[self.style_id as usize - 1].push_path(self.segment.clone());
+            pending[self.style_id as usize - 1].push_path(self.segment.take_and_reset(start));
+        } else {
+            self.segment.reset(start);
         }
-        self.segment.reset(start);
     }
 }
 
