@@ -5,12 +5,21 @@ use crate::avm2::value::Value;
 
 use gc_arena::collect::Trace;
 use gc_arena::{Collect, Gc, Mutation};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::mem::MaybeUninit;
+use std::ptr::NonNull;
 
-const PREALLOCATED_STACK_SIZE: usize = 200000;
+/// The most values all live frames may hold together (as the old preallocated stack).
+const MAX_STACK_SIZE: usize = 200000;
 
-/// The global, preallocated value stack. This has little use directly due to
+/// Values per stack chunk (16 bytes each). A chunk is allocated the first time the frames
+/// reach it, so a player that runs little or shallow AVM2 code holds one 32 KiB chunk
+/// instead of a 3.2 MB reservation.
+const CHUNK_SIZE: usize = 2048;
+
+type Slot<'gc> = Cell<MaybeUninit<Value<'gc>>>;
+
+/// The global value stack. This has little use directly due to
 /// the way AVM2 works; to do anything with it, an StackFrame must be
 /// obtained first through the `get_stack_slice` method.
 ///
@@ -21,28 +30,55 @@ const PREALLOCATED_STACK_SIZE: usize = 200000;
 #[collect(no_drop)]
 pub struct Stack<'gc>(Gc<'gc, StackData<'gc>>);
 
-struct StackData<'gc> {
-    /// Stack data; uninitialized so untouched pages are never committed. get_frame
-    /// initializes every slot before handing it out.
-    stack: Box<[Cell<MaybeUninit<Value<'gc>>>]>,
+/// One chunk: a leaked `Box<[Slot]>`, freed in `StackData::drop`. Kept as a raw pointer so
+/// that growing `chunks` never moves or retags memory that live frames point into.
+struct Chunk<'gc>(NonNull<[Slot<'gc>]>);
 
-    /// The number of values currently stored on the stack
-    stack_pointer: Cell<usize>,
+struct StackData<'gc> {
+    /// Chunks of stack slots, allocated on demand and kept for reuse. Slots are
+    /// uninitialized until get_frame initializes them before handing them out.
+    /// A frame is always contiguous within one chunk.
+    chunks: RefCell<Vec<Chunk<'gc>>>,
+
+    /// The chunk the next frame goes into.
+    chunk: Cell<usize>,
+
+    /// The number of slots of `chunk` currently in use by frames.
+    offset: Cell<usize>,
+
+    /// For each chunk below `chunk`: its `offset` when frames moved on to the next chunk.
+    resume: RefCell<Vec<usize>>,
+
+    /// The number of values currently stored on the stack, over all chunks.
+    used: Cell<usize>,
+}
+
+impl Drop for StackData<'_> {
+    fn drop(&mut self) {
+        for chunk in self.chunks.get_mut().drain(..) {
+            // SAFETY: made by Box::into_raw in `alloc_chunk`, freed only here.
+            drop(unsafe { Box::from_raw(chunk.0.as_ptr()) });
+        }
+    }
+}
+
+fn alloc_chunk<'gc>(len: usize) -> Chunk<'gc> {
+    let chunk = Box::<[Slot<'gc>]>::new_uninit_slice(len);
+    // SAFETY: Cell<MaybeUninit<T>> is valid uninitialized (Cell is repr(transparent)).
+    let chunk = unsafe { chunk.assume_init() };
+    Chunk(NonNull::from(Box::leak(chunk)))
 }
 
 impl<'gc> Stack<'gc> {
     pub fn new(mc: &Mutation<'gc>) -> Self {
-        let stack = Box::<[Cell<MaybeUninit<Value<'gc>>>]>::new_uninit_slice(
-            PREALLOCATED_STACK_SIZE,
-        );
-        // SAFETY: Cell<MaybeUninit<T>> is valid uninitialized (Cell is repr(transparent)).
-        let stack = unsafe { stack.assume_init() };
-
         Stack(Gc::new(
             mc,
             StackData {
-                stack,
-                stack_pointer: Cell::new(0),
+                chunks: RefCell::new(Vec::new()),
+                chunk: Cell::new(0),
+                offset: Cell::new(0),
+                resume: RefCell::new(Vec::new()),
+                used: Cell::new(0),
             },
         ))
     }
@@ -62,13 +98,43 @@ impl<'gc> Stack<'gc> {
     /// current stack pointer. Stack frames obtained from this method must be
     /// properly disposed of by using the `dispose_stack_frame` method.
     pub fn get_frame(&self, frame_size: usize) -> StackFrame<'_, 'gc> {
-        // Create the stack frame
-        let stack_data = &self.0.stack;
-        let stack_pointer = &self.0.stack_pointer;
+        let data = &self.0;
+        let used = data.used.get() + frame_size;
+        assert!(used <= MAX_STACK_SIZE, "AVM2 value stack overflow");
+        data.used.set(used);
 
-        let subslice = &stack_data[stack_pointer.get()..stack_pointer.get() + frame_size];
+        let mut chunks = data.chunks.borrow_mut();
+        let mut chunk = data.chunk.get();
+        let mut offset = data.offset.get();
+        if chunks.is_empty() {
+            chunks.push(alloc_chunk(CHUNK_SIZE.max(frame_size)));
+        }
+        // SAFETY: chunks are only freed in drop (or below, when above every live frame).
+        if offset + frame_size > unsafe { chunks[chunk].0.as_ref() }.len() {
+            // Move on to the next chunk; the frames in this one stay where they are.
+            data.resume.borrow_mut().push(offset);
+            chunk += 1;
+            offset = 0;
+            // SAFETY: as above.
+            if chunks.len() > chunk && unsafe { chunks[chunk].0.as_ref() }.len() < frame_size {
+                // Too small for this frame; it and the chunks after it hold no live frame.
+                for stale in chunks.drain(chunk..) {
+                    // SAFETY: made by Box::into_raw in `alloc_chunk`; no frame points into it.
+                    drop(unsafe { Box::from_raw(stale.0.as_ptr()) });
+                }
+            }
+            if chunks.len() == chunk {
+                chunks.push(alloc_chunk(CHUNK_SIZE.max(frame_size)));
+            }
+            data.chunk.set(chunk);
+        }
+        data.offset.set(offset + frame_size);
 
-        stack_pointer.set(stack_pointer.get() + frame_size);
+        // SAFETY: the chunk stays allocated (and never moves) for as long as `self`'s Gc
+        // lives, and a chunk with live frames is never freed above.
+        let chunk_slots: &[Slot<'gc>] = unsafe { &*chunks[chunk].0.as_ptr() };
+        drop(chunks);
+        let subslice = &chunk_slots[offset..offset + frame_size];
 
         // Ensure the StackFrame returned to the caller does not have any
         // old values on it, as these may contain Gc pointers that have already
@@ -78,17 +144,26 @@ impl<'gc> Stack<'gc> {
         }
 
         // SAFETY: every slot was just initialized; MaybeUninit<T> and Cell<T> share T's layout.
-        let subslice = unsafe {
-            &*(subslice as *const [Cell<MaybeUninit<Value<'gc>>>] as *const [Cell<Value<'gc>>])
-        };
+        let subslice = unsafe { &*(subslice as *const [Slot<'gc>] as *const [Cell<Value<'gc>>]) };
 
         StackFrame::for_data(subslice)
     }
 
     pub fn dispose_stack_frame(self, stack_frame: StackFrame<'_, 'gc>) {
-        self.0
-            .stack_pointer
-            .set(self.0.stack_pointer.get() - stack_frame.data.len());
+        // Frames are disposed in the reverse order they were obtained.
+        let data = &self.0;
+        let len = stack_frame.data.len();
+        data.used.set(data.used.get() - len);
+        let offset = data.offset.get() - len;
+        let chunk = data.chunk.get();
+        if offset == 0 && len > 0 && chunk > 0 {
+            // This frame opened its chunk: go back to where the previous chunk left off.
+            let resume = data.resume.borrow_mut().pop();
+            data.chunk.set(chunk - 1);
+            data.offset.set(resume.expect("AVM2 stack chunk without a resume point"));
+        } else {
+            data.offset.set(offset);
+        }
     }
 }
 
@@ -98,7 +173,7 @@ unsafe impl<'gc> Collect<'gc> for StackData<'gc> {
     // StackFrames from before a collection can't be accessed after the collection.
     fn trace<C: Trace<'gc>>(&self, _cc: &mut C) {
         // There should be no values on the value stack when collection is triggered
-        assert_eq!(self.stack_pointer.get(), 0);
+        assert_eq!(self.used.get(), 0);
     }
 }
 
