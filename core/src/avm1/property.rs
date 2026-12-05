@@ -1,6 +1,8 @@
 //! User-defined properties
 
+use crate::avm1::MovieClipReference;
 use crate::avm1::{Object, Value};
+use crate::string::AvmString;
 use bitflags::bitflags;
 use core::fmt;
 use gc_arena::Collect;
@@ -45,30 +47,50 @@ const VERSION_MASKS: [u16; 10] = [
 
 static NEXT_PROPERTY_ID: AtomicU32 = AtomicU32::new(1);
 
+/// A property: its value (or getter/setter), attributes and id in 16 bytes. Each variant
+/// repeats the attribute bits and the id so they sit in the padding after the tag that a separate
+/// `Value` field would waste (24 bytes with `id`, `attributes` and a `Value` side by side).
+/// `#[repr(u8)]` fixes every variant's layout to `{tag, attributes: u16, id: u32, payload}`.
 #[derive(Clone, Collect)]
 #[collect(no_drop)]
-pub struct Property<'gc> {
-    id: u32,
-    slot: Slot<'gc>,
-    #[collect(require_static)]
-    attributes: Attribute,
+pub struct Property<'gc>(Slot<'gc>);
+
+#[derive(Clone, Collect)]
+#[collect(no_drop)]
+#[repr(u8)]
+enum Slot<'gc> {
+    Undefined(u16, u32),
+    Null(u16, u32),
+    Bool(u16, u32, bool),
+    Number(u16, u32, f64),
+    String(u16, u32, AvmString<'gc>),
+    Object(u16, u32, Object<'gc>),
+    MovieClip(u16, u32, MovieClipReference<'gc>),
+    /// Virtual properties (rare) are boxed, still carrying their stored data.
+    Virtual(u16, u32, Box<(Object<'gc>, Option<Object<'gc>>, Value<'gc>)>),
 }
 
-/// Virtual properties (rare) are boxed, still carrying their stored data, so stored ones stay small.
-#[derive(Clone, Collect)]
-#[collect(no_drop)]
-enum Slot<'gc> {
-    Data(Value<'gc>),
-    Virtual(Box<(Object<'gc>, Option<Object<'gc>>, Value<'gc>)>),
+const _: () = assert!(size_of::<Property<'_>>() == 16);
+
+impl<'gc> Slot<'gc> {
+    #[inline(always)]
+    fn stored(value: Value<'gc>, attributes: u16, id: u32) -> Self {
+        match value {
+            Value::Undefined => Slot::Undefined(attributes, id),
+            Value::Null => Slot::Null(attributes, id),
+            Value::Bool(b) => Slot::Bool(attributes, id, b),
+            Value::Number(n) => Slot::Number(attributes, id, n),
+            Value::String(s) => Slot::String(attributes, id, s),
+            Value::Object(o) => Slot::Object(attributes, id, o),
+            Value::MovieClip(m) => Slot::MovieClip(attributes, id, m),
+        }
+    }
 }
 
 impl<'gc> Property<'gc> {
     pub fn new_stored(data: Value<'gc>, attributes: Attribute) -> Self {
-        Self {
-            id: NEXT_PROPERTY_ID.fetch_add(1, Ordering::Relaxed),
-            slot: Slot::Data(data),
-            attributes,
-        }
+        let id = NEXT_PROPERTY_ID.fetch_add(1, Ordering::Relaxed);
+        Self(Slot::stored(data, attributes.bits(), id))
     }
 
     pub fn new_virtual(
@@ -76,36 +98,73 @@ impl<'gc> Property<'gc> {
         setter: Option<Object<'gc>>,
         attributes: Attribute,
     ) -> Self {
-        Self {
-            id: NEXT_PROPERTY_ID.fetch_add(1, Ordering::Relaxed),
-            slot: Slot::Virtual(Box::new((getter, setter, Value::Undefined))),
-            attributes,
+        let id = NEXT_PROPERTY_ID.fetch_add(1, Ordering::Relaxed);
+        Self(Slot::Virtual(
+            attributes.bits(),
+            id,
+            Box::new((getter, setter, Value::Undefined)),
+        ))
+    }
+
+    /// The attribute bits and id, the same in every variant.
+    #[inline(always)]
+    fn head(&self) -> (u16, u32) {
+        match self.0 {
+            Slot::Undefined(a, id)
+            | Slot::Null(a, id)
+            | Slot::Bool(a, id, _)
+            | Slot::Number(a, id, _)
+            | Slot::String(a, id, _)
+            | Slot::Object(a, id, _)
+            | Slot::MovieClip(a, id, _)
+            | Slot::Virtual(a, id, _) => (a, id),
+        }
+    }
+
+    #[inline(always)]
+    fn attributes_mut(&mut self) -> &mut u16 {
+        match &mut self.0 {
+            Slot::Undefined(a, _)
+            | Slot::Null(a, _)
+            | Slot::Bool(a, _, _)
+            | Slot::Number(a, _, _)
+            | Slot::String(a, _, _)
+            | Slot::Object(a, _, _)
+            | Slot::MovieClip(a, _, _)
+            | Slot::Virtual(a, _, _) => a,
         }
     }
 
     /// A number uniquely identifying the property.
     pub fn id(&self) -> u32 {
-        self.id
+        self.head().1
     }
 
+    #[inline]
     pub fn data(&self) -> Value<'gc> {
-        match &self.slot {
-            Slot::Data(v) => *v,
-            Slot::Virtual(a) => a.2,
+        match &self.0 {
+            Slot::Undefined(..) => Value::Undefined,
+            Slot::Null(..) => Value::Null,
+            Slot::Bool(_, _, b) => Value::Bool(*b),
+            Slot::Number(_, _, n) => Value::Number(*n),
+            Slot::String(_, _, s) => Value::String(*s),
+            Slot::Object(_, _, o) => Value::Object(*o),
+            Slot::MovieClip(_, _, m) => Value::MovieClip(*m),
+            Slot::Virtual(_, _, v) => v.2,
         }
     }
 
     pub fn getter(&self) -> Option<Object<'gc>> {
-        match &self.slot {
-            Slot::Data(_) => None,
-            Slot::Virtual(a) => Some(a.0),
+        match &self.0 {
+            Slot::Virtual(_, _, v) => Some(v.0),
+            _ => None,
         }
     }
 
     pub fn setter(&self) -> Option<Object<'gc>> {
-        match &self.slot {
-            Slot::Data(_) => None,
-            Slot::Virtual(a) => a.1,
+        match &self.0 {
+            Slot::Virtual(_, _, v) => v.1,
+            _ => None,
         }
     }
 
@@ -114,45 +173,50 @@ impl<'gc> Property<'gc> {
     /// Read-only properties are not affected.
     pub fn set_data(&mut self, data: Value<'gc>) {
         if self.is_overwritable() {
-            match &mut self.slot {
-                Slot::Data(v) => *v = data,
-                Slot::Virtual(a) => a.2 = data,
-            }
             // Overwriting a property also clears SWF version requirements.
-            self.attributes.remove(Attribute::VERSION_MASK);
+            let (a, id) = self.head();
+            let a = a & !Attribute::VERSION_MASK.bits();
+            match &mut self.0 {
+                Slot::Virtual(attributes, _, v) => {
+                    v.2 = data;
+                    *attributes = a;
+                }
+                slot => *slot = Slot::stored(data, a, id),
+            }
         }
     }
 
     /// Make this property virtual by attaching a getter/setter to it.
     pub fn set_virtual(&mut self, getter: Object<'gc>, setter: Option<Object<'gc>>) {
         let data = self.data();
-        self.slot = Slot::Virtual(Box::new((getter, setter, data)));
+        let (a, id) = self.head();
+        self.0 = Slot::Virtual(a, id, Box::new((getter, setter, data)));
     }
 
     /// List this property's attributes.
     pub fn attributes(&self) -> Attribute {
-        self.attributes
+        Attribute::from_bits_retain(self.head().0)
     }
 
     /// Re-define this property's attributes.
     pub fn set_attributes(&mut self, attributes: Attribute) {
-        self.attributes = attributes;
+        *self.attributes_mut() = attributes.bits();
     }
 
     pub fn is_enumerable(&self) -> bool {
-        !self.attributes.contains(Attribute::DONT_ENUM)
+        !self.attributes().contains(Attribute::DONT_ENUM)
     }
 
     pub fn can_delete(&self) -> bool {
-        !self.attributes.contains(Attribute::DONT_DELETE)
+        !self.attributes().contains(Attribute::DONT_DELETE)
     }
 
     pub fn is_overwritable(&self) -> bool {
-        !self.attributes.contains(Attribute::READ_ONLY)
+        !self.attributes().contains(Attribute::READ_ONLY)
     }
 
     pub fn is_virtual(&self) -> bool {
-        matches!(self.slot, Slot::Virtual(_))
+        matches!(self.0, Slot::Virtual(..))
     }
 
     /// Checks if this property is accessible in the given SWF version.
@@ -162,7 +226,7 @@ impl<'gc> Property<'gc> {
             .get(usize::from(swf_version))
             .copied()
             .unwrap_or_default();
-        (self.attributes.bits() & mask) == 0
+        (self.head().0 & mask) == 0
     }
 }
 
@@ -172,7 +236,7 @@ impl fmt::Debug for Property<'_> {
             .field("data", &self.data())
             .field("getter", &self.getter())
             .field("setter", &self.setter())
-            .field("attributes", &self.attributes)
+            .field("attributes", &self.attributes())
             .finish()
     }
 }

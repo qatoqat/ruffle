@@ -11,9 +11,9 @@ use crate::display_object::{
     DisplayObject, MovieClip, TDisplayObject, TDisplayObjectContainer, TInteractiveObject,
 };
 use crate::frame_lifecycle::FramePhase;
-use crate::string::{AvmString, StringContext};
+use crate::string::{AvmAtom, AvmString, StringContext};
 use crate::tag_utils::SwfSlice;
-use gc_arena::{Collect, Gc, Mutation};
+use gc_arena::{Collect, Gc, GcWeak, Mutation};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use swf::avm1::read::Reader;
@@ -62,7 +62,7 @@ pub struct Avm1<'gc> {
 
     /// The constant pool to use for new activations from code sources that
     /// don't close over the constant pool they were defined with.
-    constant_pool: Gc<'gc, Vec<Value<'gc>>>,
+    constant_pool: Avm1ConstantPool<'gc>,
 
     /// The global environment, dependent on the ambient SWF version.
     env_case_sensitive: GlobalEnv<'gc>,
@@ -125,15 +125,20 @@ pub struct Avm1<'gc> {
     /// first string and their string count: frame scripts and clip events run theirs every
     /// time. A hit is checked against the cached strings and encoding, so a different pool at a
     /// reused address is rebuilt.
-    pub(crate) constant_pools: HashMap<(usize, usize), CachedConstantPool<'gc>>,
+    pub(crate) constant_pools: HashMap<(u64, usize), CachedConstantPool<'gc>>,
 }
+
+/// The strings of a `ConstantPool` action, interned. Pools are immutable, so pools with the same
+/// strings (the same class or script compiled into several movies) share one.
+pub type Avm1ConstantPool<'gc> = Gc<'gc, Box<[AvmAtom<'gc>]>>;
 
 #[derive(Collect)]
 #[collect(no_drop)]
 pub(crate) struct CachedConstantPool<'gc> {
     #[collect(require_static)]
     pub encoding: &'static swf::Encoding,
-    pub pool: Gc<'gc, Vec<Value<'gc>>>,
+    /// Weak: the functions and activations using a pool keep it alive, the cache does not.
+    pub pool: GcWeak<'gc, Box<[AvmAtom<'gc>]>>,
 }
 
 impl<'gc> Avm1<'gc> {
@@ -145,7 +150,7 @@ impl<'gc> Avm1<'gc> {
             has_pending_removals: false,
             arguments_scans: HashMap::new(),
             constant_pools: HashMap::new(),
-            constant_pool: Gc::new(gc_context, vec![]),
+            constant_pool: Gc::new(gc_context, Box::new([])),
             env_case_insensitive: GlobalEnv::create(context),
             env_case_sensitive: GlobalEnv::create(context),
             display_properties: stage_object::DisplayPropertyMap::new(context),
@@ -438,13 +443,13 @@ impl<'gc> Avm1<'gc> {
 
     /// Obtains the constant pool to use for new activations from code sources that
     /// don't close over the constant pool they were defined with.
-    pub fn constant_pool(&self) -> Gc<'gc, Vec<Value<'gc>>> {
+    pub fn constant_pool(&self) -> Avm1ConstantPool<'gc> {
         self.constant_pool
     }
 
     /// Sets the constant pool to use for new activations from code sources that
     /// don't close over the constant pool they were defined with.
-    pub fn set_constant_pool(&mut self, constant_pool: Gc<'gc, Vec<Value<'gc>>>) {
+    pub fn set_constant_pool(&mut self, constant_pool: Avm1ConstantPool<'gc>) {
         self.constant_pool = constant_pool;
     }
 

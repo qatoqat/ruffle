@@ -2,7 +2,7 @@ use crate::avm1::callable_value::CallableValue;
 use crate::avm1::error::Error;
 use crate::avm1::function::{Avm1Function, ExecutionReason, FunctionObject};
 use crate::avm1::property::Attribute;
-use crate::avm1::runtime::skip_actions;
+use crate::avm1::runtime::{Avm1ConstantPool, skip_actions};
 use crate::avm1::scope::{Scope, ScopeClass};
 use crate::avm1::{ArrayBuilder, Object, Value, fscommand, globals, scope};
 use crate::backend::navigator::{NavigationMethod, Request};
@@ -13,7 +13,7 @@ use crate::display_object::{
 };
 use crate::ecma_conversions::{f64_to_wrapping_i32, f64_to_wrapping_u32};
 use crate::loader::MovieLoaderVMData;
-use crate::string::{AvmString, HasStringContext, StringContext, SwfStrExt as _, WStr, WString};
+use crate::string::{AvmAtom, AvmString, HasStringContext, StringContext, SwfStrExt as _, WStr, WString};
 use crate::tag_utils::SwfSlice;
 use crate::vminterface::Instantiator;
 use crate::{avm_error, avm_warn};
@@ -181,7 +181,7 @@ pub struct Activation<'a, 'gc: 'a> {
     scope: Gc<'gc, Scope<'gc>>,
 
     /// The currently in use constant pool.
-    constant_pool: Gc<'gc, Vec<Value<'gc>>>,
+    constant_pool: Avm1ConstantPool<'gc>,
 
     /// The value of `this`.
     ///
@@ -308,7 +308,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         id: ActivationIdentifier<'a>,
         swf_version: u8,
         scope: Gc<'gc, Scope<'gc>>,
-        constant_pool: Gc<'gc, Vec<Value<'gc>>>,
+        constant_pool: Avm1ConstantPool<'gc>,
         base_clip: DisplayObject<'gc>,
         this: Value<'gc>,
         callee: Option<Object<'gc>>,
@@ -937,39 +937,53 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         action: ConstantPool,
     ) -> Result<FrameControl<'gc>, Error<'gc>> {
         let encoding = self.encoding();
-        let key = (
-            action.strings.first().map_or(0, |s| s.as_bytes().as_ptr() as usize),
-            action.strings.len(),
-        );
-        // A hit needs the same strings, compared as the miss path below decodes them.
-        let same = |pool: &[Value<'gc>]| {
-            pool.len() == action.strings.len()
-                && action.strings.iter().zip(pool).all(|(s, v)| match v {
-                    Value::String(cached) => **cached == *s.decode(encoding),
-                    _ => false,
-                })
+        // Keyed by the strings' bytes, so the same pool in another script or movie is shared.
+        let key = {
+            use std::hash::{BuildHasher, Hasher};
+            let mut h = foldhash::fast::FixedState::with_seed(0).build_hasher();
+            for s in &action.strings {
+                h.write(s.as_bytes());
+                h.write_u8(0xff);
+            }
+            (h.finish(), action.strings.len())
         };
+        // A hit needs the same strings, compared as the miss path below decodes them.
+        let same = |pool: &[AvmAtom<'gc>]| {
+            pool.len() == action.strings.len()
+                && action
+                    .strings
+                    .iter()
+                    .zip(pool)
+                    .all(|(s, cached)| *cached.as_wstr() == *s.decode(encoding))
+        };
+        let mc = self.gc();
         let cached = self.context.avm1.constant_pools.get(&key).and_then(|c| {
-            (std::ptr::eq(c.encoding, encoding) && same(&c.pool)).then_some(c.pool)
+            if !std::ptr::eq(c.encoding, encoding) {
+                return None;
+            }
+            c.pool.upgrade(mc).filter(|pool| same(pool))
         });
         let pool = match cached {
             Some(pool) => pool,
             None => {
-                let constants = action
+                let constants: Box<[AvmAtom<'gc>]> = action
                     .strings
                     .iter()
-                    .map(|s| self.strings().intern_wstr(s.decode(encoding)).into())
+                    .map(|s| self.strings().intern_wstr(s.decode(encoding)))
                     .collect();
                 let pool = Gc::new(self.gc(), constants);
                 let cache = &mut self.context.avm1.constant_pools;
                 if cache.len() >= 4096 {
-                    cache.clear();
+                    cache.retain(|_, c| c.pool.upgrade(mc).is_some());
+                    if cache.len() >= 2048 {
+                        cache.clear();
+                    }
                 }
                 cache.insert(
                     key,
                     crate::avm1::runtime::CachedConstantPool {
                         encoding,
-                        pool,
+                        pool: Gc::downgrade(pool),
                     },
                 );
                 pool
@@ -1007,8 +1021,8 @@ impl<'a, 'gc> Activation<'a, 'gc> {
             }
             let unused = scans[&key].1.as_ref().is_some_and(|indices| {
                 indices.iter().all(|&i| match constant_pool.get(i as usize) {
-                    Some(Value::String(s)) => !s.to_utf8_lossy().to_ascii_lowercase().contains("arguments"),
-                    _ => true,
+                    Some(s) => !s.as_wstr().to_utf8_lossy().to_ascii_lowercase().contains("arguments"),
+                    None => true,
                 })
             });
             if unused {
@@ -1954,8 +1968,8 @@ impl<'a, 'gc> Activation<'a, 'gc> {
                 SwfValue::Str(v) => AvmString::new(self.gc(), v.decode(self.encoding())).into(),
                 SwfValue::Register(v) => self.current_register(v),
                 SwfValue::ConstantPool(i) => {
-                    if let Some(value) = self.constant_pool().get(i as usize) {
-                        *value
+                    if let Some(atom) = self.constant_pool().get(i as usize) {
+                        Value::String((*atom).into())
                     } else {
                         avm_warn!(
                             self,
@@ -3182,11 +3196,11 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         self.this
     }
 
-    pub fn constant_pool(&self) -> Gc<'gc, Vec<Value<'gc>>> {
+    pub fn constant_pool(&self) -> Avm1ConstantPool<'gc> {
         self.constant_pool
     }
 
-    pub fn set_constant_pool(&mut self, constant_pool: Gc<'gc, Vec<Value<'gc>>>) {
+    pub fn set_constant_pool(&mut self, constant_pool: Avm1ConstantPool<'gc>) {
         self.constant_pool = constant_pool;
     }
 

@@ -10,6 +10,7 @@ use crate::avm1::property_decl::PropertyOrder;
 use crate::avm1::scope::Scope;
 use crate::avm1::value::Value;
 use crate::avm1::{ArrayBuilder, Object};
+use crate::avm1::runtime::Avm1ConstantPool;
 use crate::display_object::TDisplayObject;
 use crate::string::{AvmString, StringContext, SwfStrExt as _};
 use crate::tag_utils::SwfSlice;
@@ -76,7 +77,7 @@ pub struct Avm1Function<'gc> {
     scope: Gc<'gc, Scope<'gc>>,
 
     /// The constant pool the function executes with.
-    constant_pool: Gc<'gc, Vec<Value<'gc>>>,
+    constant_pool: Avm1ConstantPool<'gc>,
 
     /// The base movie clip that the function was defined on.
     /// This is the movie clip that contains the bytecode.
@@ -95,7 +96,7 @@ impl<'gc> Avm1Function<'gc> {
         actions: SwfSlice,
         swf_function: swf::avm1::types::DefineFunction2,
         scope: Gc<'gc, Scope<'gc>>,
-        constant_pool: Gc<'gc, Vec<Value<'gc>>>,
+        constant_pool: Avm1ConstantPool<'gc>,
         base_clip: MovieClipReference<'gc>,
     ) -> Self {
         let encoding = SwfStr::encoding_for_version(swf_version);
