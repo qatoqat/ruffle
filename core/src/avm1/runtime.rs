@@ -126,6 +126,9 @@ pub struct Avm1<'gc> {
     /// time. A hit is checked against the cached strings and encoding, so a different pool at a
     /// reused address is rebuilt.
     pub(crate) constant_pools: HashMap<(u64, usize), CachedConstantPool<'gc>>,
+
+    /// Counts `ConstantPool` actions run, to age `constant_pools` entries.
+    pub(crate) constant_pool_tick: u32,
 }
 
 /// The strings of a `ConstantPool` action, interned. Pools are immutable, so pools with the same
@@ -137,8 +140,14 @@ pub type Avm1ConstantPool<'gc> = Gc<'gc, Box<[AvmAtom<'gc>]>>;
 pub(crate) struct CachedConstantPool<'gc> {
     #[collect(require_static)]
     pub encoding: &'static swf::Encoding,
-    /// Weak: the functions and activations using a pool keep it alive, the cache does not.
+    /// Every pool still alive (held by a function or a running script) is found here, so a pool
+    /// with the same strings is shared rather than built again.
     pub pool: GcWeak<'gc, Box<[AvmAtom<'gc>]>>,
+    /// Kept alive by the cache only while recently used, so scripts that run again and again
+    /// (frame scripts, clip events) don't rebuild theirs after every collection.
+    pub recent: Option<Avm1ConstantPool<'gc>>,
+    /// `constant_pool_tick` when last used.
+    pub used: u32,
 }
 
 impl<'gc> Avm1<'gc> {
@@ -150,6 +159,7 @@ impl<'gc> Avm1<'gc> {
             has_pending_removals: false,
             arguments_scans: HashMap::new(),
             constant_pools: HashMap::new(),
+            constant_pool_tick: 0,
             constant_pool: Gc::new(gc_context, Box::new([])),
             env_case_insensitive: GlobalEnv::create(context),
             env_case_sensitive: GlobalEnv::create(context),

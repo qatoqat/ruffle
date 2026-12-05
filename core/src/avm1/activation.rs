@@ -957,11 +957,27 @@ impl<'a, 'gc> Activation<'a, 'gc> {
                     .all(|(s, cached)| *cached.as_wstr() == *s.decode(encoding))
         };
         let mc = self.gc();
-        let cached = self.context.avm1.constant_pools.get(&key).and_then(|c| {
+        let avm1 = &mut *self.context.avm1;
+        avm1.constant_pool_tick = avm1.constant_pool_tick.wrapping_add(1);
+        let tick = avm1.constant_pool_tick;
+        // Every so often, stop holding pools not used for a while and forget dead ones.
+        const AGE: u32 = 1 << 16;
+        if tick % (AGE / 4) == 0 {
+            avm1.constant_pools.retain(|_, c| {
+                if tick.wrapping_sub(c.used) > AGE {
+                    c.recent = None;
+                }
+                c.recent.is_some() || c.pool.upgrade(mc).is_some()
+            });
+        }
+        let cached = avm1.constant_pools.get_mut(&key).and_then(|c| {
             if !std::ptr::eq(c.encoding, encoding) {
                 return None;
             }
-            c.pool.upgrade(mc).filter(|pool| same(pool))
+            let pool = c.pool.upgrade(mc).filter(|pool| same(pool))?;
+            c.used = tick;
+            c.recent = Some(pool);
+            Some(pool)
         });
         let pool = match cached {
             Some(pool) => pool,
@@ -984,6 +1000,8 @@ impl<'a, 'gc> Activation<'a, 'gc> {
                     crate::avm1::runtime::CachedConstantPool {
                         encoding,
                         pool: Gc::downgrade(pool),
+                        recent: Some(pool),
+                        used: tick,
                     },
                 );
                 pool
