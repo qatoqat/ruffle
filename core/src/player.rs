@@ -2223,6 +2223,16 @@ impl Player {
         let (cache_draws, commands) = self.enter_arena_mut(|gc_context, gc_root, this| {
             let stage = gc_root.stage;
 
+            // Finished background meshes go to the GPU now, not when a shape next misses its
+            // cache: a mesh of a shape placed but not drawn since sat in the queue (vertex and
+            // index lists, ~1-2 MB in Town) for as long as no other shape missed.
+            if crate::inexact::on(crate::inexact::BACKGROUND_TESSELLATION) {
+                crate::background_tessellation::drain(
+                    this.renderer.deref_mut(),
+                    &mut gc_root.library,
+                );
+            }
+
             let mut cache_draws = vec![];
             let mut render_context = RenderContext {
                 renderer: this.renderer.deref_mut(),

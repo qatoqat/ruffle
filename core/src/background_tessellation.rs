@@ -10,7 +10,7 @@ use ruffle_render::bitmap::{BitmapHandle, BitmapSize, BitmapSource};
 use ruffle_render::tessellator::{Mesh, ShapeTessellator};
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
-use std::sync::mpsc::{Receiver, Sender, channel, sync_channel};
+use std::sync::mpsc::{Receiver, Sender, SyncSender, TryRecvError, channel, sync_channel};
 use std::sync::{Arc, Mutex};
 
 const WORKERS: usize = 2;
@@ -67,6 +67,41 @@ impl BitmapSource for NoBitmaps {
     }
 }
 
+thread_local! {
+    /// One per worker: its fill and stroke tessellators keep their working buffers while
+    /// jobs keep coming, and are let go when the worker runs out of jobs (see `worker`).
+    static TESSELLATOR: RefCell<Option<ShapeTessellator>> = const { RefCell::new(None) };
+}
+
+/// A worker's loop: takes jobs until the main thread is gone.
+fn worker(jobs: Arc<Mutex<Receiver<Job>>>, done: SyncSender<Done>) {
+    loop {
+        let job = {
+            let Ok(rx) = jobs.lock() else {
+                return;
+            };
+            match rx.try_recv() {
+                Ok(job) => Ok(job),
+                Err(TryRecvError::Disconnected) => return,
+                Err(TryRecvError::Empty) => {
+                    // Idle (the room has loaded): the tessellator's working buffers, sized by
+                    // the biggest shape seen (~1 MB a worker), aren't needed until the next
+                    // load.
+                    TESSELLATOR.with(|t| t.borrow_mut().take());
+                    rx.recv()
+                }
+            }
+        };
+        let Ok(job) = job else {
+            return;
+        };
+        let (id, scale) = (job.id, job.scale);
+        if done.send(Done { id, scale, outcome: work(job) }).is_err() {
+            return;
+        }
+    }
+}
+
 fn work(job: Job) -> Outcome {
     let Ok(shape) = swf::read::Reader::new(job.tag.data(), job.swf_version)
         .read_define_shape(job.shape_version)
@@ -77,13 +112,9 @@ fn work(job: Job) -> Outcome {
         return Outcome::Empty;
     }
     let bitmaps = NoBitmaps(Cell::new(false));
-    thread_local! {
-        /// One per worker: its fill and stroke tessellators keep their working buffers.
-        static TESSELLATOR: std::cell::RefCell<ShapeTessellator> =
-            std::cell::RefCell::new(ShapeTessellator::new());
-    }
     let mesh = TESSELLATOR.with(|t| {
         t.borrow_mut()
+            .get_or_insert_with(ShapeTessellator::new)
             .tessellate_shape_with_scale((&shape).into(), &bitmaps, job.scale)
     });
     if bitmaps.0.get() {
@@ -104,20 +135,7 @@ fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> R {
                 let (job_rx, done_tx) = (job_rx.clone(), done_tx.clone());
                 let _ = std::thread::Builder::new()
                     .name(format!("tessellate-{i}"))
-                    .spawn(move || {
-                        loop {
-                            let Ok(job) = job_rx.lock().map(|rx| rx.recv()) else {
-                                return;
-                            };
-                            let Ok(job) = job else {
-                                return;
-                            };
-                            let (id, scale) = (job.id, job.scale);
-                            if done_tx.send(Done { id, scale, outcome: work(job) }).is_err() {
-                                return;
-                            }
-                        }
-                    });
+                    .spawn(move || worker(job_rx, done_tx));
             }
             State {
                 jobs,

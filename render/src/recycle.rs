@@ -16,6 +16,13 @@ const MAX_TOTAL_BYTES: usize = 12 << 20;
 /// last two windows filled in the lists it gave back (plus a quarter): what a heavy load frame left behind is freed
 /// once the room settles, steady frames still find everything they need.
 const TRIM_FRAMES: u64 = 120;
+/// A list given back is let go if it holds more than twice what the busiest recent frame
+/// filled in all (but never one under this): the lists a frame takes come back to the pool
+/// before the next trim and are taken again, so a list grown once by a big load (a 4 MB shape
+/// upload) otherwise kept circulating through steady frames that fill a few KB of it, out of
+/// reach of the trim. A list holds at most about twice what it was filled with, so steady
+/// frames' own lists stay.
+const MIN_LIMIT: usize = 64 << 10;
 
 static FRAME: AtomicU64 = AtomicU64::new(0);
 
@@ -33,6 +40,8 @@ struct Pool<T> {
     /// Busiest frame's bytes in this window and the last one, and when this window began.
     busiest: [usize; 2],
     window: u64,
+    /// Most bytes one kept list may hold (see `MIN_LIMIT`); none before the first trim.
+    limit: usize,
 }
 
 /// A thread's emptied `Vec`s of one element type; declare one in a `thread_local!`.
@@ -47,6 +56,7 @@ impl<T> VecPool<T> {
             given: 0,
             busiest: [0; 2],
             window: 0,
+            limit: usize::MAX,
         }))
     }
 
@@ -108,12 +118,13 @@ impl<T> VecPool<T> {
                     pool.vecs.truncate(n);
                     pool.bytes = pool.vecs.iter().map(|v| v.capacity() * size).sum();
                 }
+                pool.limit = keep.saturating_mul(2).max(MIN_LIMIT);
                 pool.busiest = [0, pool.busiest[0]];
                 pool.window = now;
             }
         }
         pool.given += used;
-        if pool.vecs.len() < KEEP && pool.bytes + bytes <= MAX_TOTAL_BYTES {
+        if bytes <= pool.limit && pool.vecs.len() < KEEP && pool.bytes + bytes <= MAX_TOTAL_BYTES {
             pool.bytes += bytes;
             pool.vecs.push(vec);
         }
