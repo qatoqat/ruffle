@@ -2629,6 +2629,11 @@ impl Player {
     /// Runs whole collection cycles until everything unreachable now is freed (for measuring
     /// live memory; the `inspect` feature).
     #[cfg(feature = "inspect")]
+    /// Garbage-collected objects alive now (AVM1, AVM2 and display objects).
+    pub fn gc_object_count(&self) -> usize {
+        self.gc_arena.borrow().metrics().total_gc_count()
+    }
+
     pub fn collect_all(&mut self) {
         let mut arena = self.gc_arena.borrow_mut();
         // The cycle under way keeps what was allocated during it; the next one frees that too.
