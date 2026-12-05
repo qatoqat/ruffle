@@ -32,7 +32,7 @@ impl<'gc> AvmString<'gc> {
             Cow::Owned(utf8) => WString::from_utf8_owned(utf8),
             Cow::Borrowed(utf8) => WString::from_utf8(utf8),
         };
-        let repr = AvmStringRepr::from_raw(buf, false);
+        let repr = AvmStringRepr::from_raw_exact(buf, false);
         Self(Gc::new(gc_context, repr))
     }
 
@@ -42,13 +42,18 @@ impl<'gc> AvmString<'gc> {
     }
 
     pub fn new<S: Into<WString>>(gc_context: &Mutation<'gc>, string: S) -> Self {
-        let repr = AvmStringRepr::from_raw(string.into(), false);
+        let repr = AvmStringRepr::from_raw_exact(string.into(), false);
         Self(Gc::new(gc_context, repr))
     }
 
     pub fn substring(mc: &Mutation<'gc>, string: AvmString<'gc>, start: usize, end: usize) -> Self {
         let repr = AvmStringRepr::new_dependent(string.0, start, end);
         Self(Gc::new(mc, repr))
+    }
+
+    /// The length of the string whose buffer this one's chars live in (its own if not dependent).
+    pub fn owner_len(&self) -> usize {
+        self.0.owner().map_or(self.0.len(), |o| o.len())
     }
 
     pub fn is_dependent(&self) -> bool {
@@ -94,9 +99,9 @@ impl<'gc> AvmString<'gc> {
 
     fn concat_wstr(mc: &Mutation<'gc>, s: AvmString<'gc>, other: &WStr, other_first: bool) -> Self {
         let (left, right): (&WStr, &WStr) = if other_first { (other, &s) } else { (&s, other) };
-        let inline = if other_first { None } else { AvmStringRepr::try_append_inline(s.0, other) };
+        let inline = if other_first { None } else { AvmStringRepr::try_append_inline(mc, s.0, other) };
         if let Some(repr) = inline {
-            Self(Gc::new(mc, repr))
+            Self(repr)
         } else {
             // When doing a non-in-place append,
             // Overallocate a bit so that further appends can be in-place.
@@ -115,7 +120,8 @@ impl<'gc> AvmString<'gc> {
             let mut out = WString::with_capacity(new_capacity, left.is_wide() || right.is_wide());
             out.push_str(left);
             out.push_str(right);
-            Self::new(mc, out)
+            // Keeps the spare capacity, for in-place appends.
+            Self(Gc::new(mc, AvmStringRepr::from_raw(out, false)))
         }
     }
 

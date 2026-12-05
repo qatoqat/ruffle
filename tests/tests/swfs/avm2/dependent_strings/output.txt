@@ -1,10 +1,10 @@
 --- substrings ---
 abcd
-true
+false
 bcd
-true
+false
 cd
-true
+false
 d
 false
 
@@ -19,40 +19,40 @@ false
 aaaaaaaaaaaaaaaaaaaa
 false
 aaaaaaaaaaaaaaaaaaaaaaaaa
-true
+false
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-true
+false
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 false
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-true
+false
 --- pure concat, wide ---
 ąąaaaa
 false
 ąąaaaaąaaaa
-true
+false
 ąąaaaaąaaaaąaaaa
-true
+false
 ąąaaaaąaaaaąaaaaąaaaa
-true
+false
 ąąaaaaąaaaaąaaaaąaaaaąaaaa
-true
+false
 ąąaaaaąaaaaąaaaaąaaaaąaaaaąaaaa
-true
+false
 ąąaaaaąaaaaąaaaaąaaaaąaaaaąaaaaąaaaa
 false
 ąąaaaaąaaaaąaaaaąaaaaąaaaaąaaaaąaaaaąaaaa
-true
+false
 --- wide concat, then substring ---
 ą1234ęą
-true
+false
 1234ęą
 true
 --- substring, then dependent concat ---
 12345
 false
 2345
-true
+false
 23456
 false
 23457
@@ -61,7 +61,7 @@ false
 12345
 false
 12
-true
+false
 126
 false
 --- wide substring, then dependent concat ---

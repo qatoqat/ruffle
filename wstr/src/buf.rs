@@ -157,14 +157,18 @@ impl WString {
     pub(crate) fn from_utf8_inner(ascii: &[u8], tail: &str) -> Self {
         let is_wide = tail.find(|ch| ch > u8::MAX.into()).is_some();
         if is_wide {
-            let mut buf = Vec::new();
+            // UTF-8 never has fewer bytes than the UTF-16/Latin-1 units it decodes to.
+            let mut buf = Vec::with_capacity(ascii.len() + tail.len());
             buf.extend(ascii.iter().map(|c| u16::from(*c)));
             buf.extend(tail.encode_utf16());
+            buf.shrink_to_fit();
             Self::from_buf(buf)
         } else {
-            let mut buf = Vec::new();
+            // UTF-8 never has fewer bytes than the UTF-16/Latin-1 units it decodes to.
+            let mut buf = Vec::with_capacity(ascii.len() + tail.len());
             buf.extend_from_slice(ascii);
             buf.extend(tail.chars().map(|c| c as u8));
+            buf.shrink_to_fit();
             Self::from_buf(buf)
         }
     }
@@ -173,16 +177,20 @@ impl WString {
         let ascii = ascii.as_bytes();
         let is_wide = DecodeAvmUtf8::new(tail).any(|ch| ch > u8::MAX.into());
         if is_wide {
-            let mut buf = Vec::new();
+            // UTF-8 never has fewer bytes than the UTF-16/Latin-1 units it decodes to.
+            let mut buf = Vec::with_capacity(ascii.len() + tail.len());
             buf.extend(ascii.iter().map(|c| u16::from(*c)));
             for ch in DecodeAvmUtf8::new(tail) {
                 encode_raw_utf16(ch, &mut buf);
             }
+            buf.shrink_to_fit();
             Self::from_buf(buf)
         } else {
-            let mut buf = Vec::new();
+            // UTF-8 never has fewer bytes than the UTF-16/Latin-1 units it decodes to.
+            let mut buf = Vec::with_capacity(ascii.len() + tail.len());
             buf.extend_from_slice(ascii);
             buf.extend(DecodeAvmUtf8::new(tail).map(|c| c as u8));
+            buf.shrink_to_fit();
             Self::from_buf(buf)
         }
     }
@@ -338,6 +346,23 @@ impl WString {
 
             f(units)
         })
+    }
+
+    /// The capacity of the buffer, in code units.
+    #[inline]
+    pub fn capacity(&self) -> usize {
+        self.capacity as usize
+    }
+
+    /// Shrinks the buffer's capacity to its length.
+    #[inline]
+    pub fn shrink_to_fit(&mut self) {
+        if self.capacity as usize > self.len() {
+            self.with_buf(|units| match units {
+                Units::Bytes(buf) => buf.shrink_to_fit(),
+                Units::Wide(buf) => buf.shrink_to_fit(),
+            });
+        }
     }
 
     /// Truncates this `WString`, removing all contents.

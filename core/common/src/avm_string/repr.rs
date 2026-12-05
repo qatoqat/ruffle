@@ -1,7 +1,7 @@
 use gc_arena::collect::Trace;
-use gc_arena::{Collect, Gc};
+use gc_arena::{Collect, Gc, Mutation};
 use ruffle_wstr::{WStr, WString, panic_on_invalid_length, ptr as wptr, wstr_impl_traits};
-use std::cell::Cell;
+use std::cell::{Cell, UnsafeCell};
 use std::mem::ManuallyDrop;
 use std::ops::Deref;
 
@@ -14,7 +14,9 @@ use std::ops::Deref;
 pub struct AvmStringRepr<'gc> {
     ptr: *mut (),
 
-    extra: Extra<'gc>,
+    // In an `UnsafeCell`: an owner hands its buffer over to an in-place append result and
+    // becomes dependent on it (see `try_append_inline`).
+    extra: UnsafeCell<Extra<'gc>>,
 
     // Length and is_wide bit.
     meta: wptr::WStrMetadata,
@@ -22,13 +24,13 @@ pub struct AvmStringRepr<'gc> {
     interned: Cell<bool>,
 
     // If true, `extra.owner` is active, otherwise `extra.owned`.
-    dependent: bool,
+    dependent: Cell<bool>,
 
     // If true, the chars live in the bytes of `ptr` and `extra`; neither is valid.
     inline: bool,
 }
 
-const INLINE_CAP: usize = 16;
+pub(super) const INLINE_CAP: usize = 16;
 
 union Extra<'gc> {
     owned: ManuallyDrop<Owned>,
@@ -67,9 +69,9 @@ impl<'gc> AvmStringRepr<'gc> {
                 // SAFETY: len <= INLINE_CAP is a valid length.
                 meta: unsafe { wptr::WStrMetadata::new(bytes.len(), false) },
                 interned: Cell::new(interned),
-                dependent: false,
+                dependent: Cell::new(false),
                 inline: true,
-                extra: Extra { owned: ManuallyDrop::new(Owned { capacity: 0, chars_used: Cell::new(0) }) },
+                extra: UnsafeCell::new(Extra { owned: ManuallyDrop::new(Owned { capacity: 0, chars_used: Cell::new(0) }) }),
             };
             // SAFETY: repr(C) puts 16 bytes of `ptr` + `extra` at offset 0.
             unsafe {
@@ -84,14 +86,23 @@ impl<'gc> AvmStringRepr<'gc> {
             inline: false,
             meta,
             interned: Cell::new(interned),
-            dependent: false,
-            extra: Extra {
+            dependent: Cell::new(false),
+            extra: UnsafeCell::new(Extra {
                 owned: ManuallyDrop::new(Owned {
                     capacity: cap,
                     chars_used: Cell::new(meta.len32()),
                 }),
-            },
+            }),
         }
+    }
+
+    /// Like `from_raw`, but first drops any spare capacity of `s` (unless it ends up inline):
+    /// for strings that are done being built.
+    pub fn from_raw_exact(mut s: WString, interned: bool) -> Self {
+        if s.capacity() > s.len() && (s.is_wide() || s.len() > INLINE_CAP) {
+            s.shrink_to_fit();
+        }
+        Self::from_raw(s, interned)
     }
 
     pub fn from_raw_static(s: &'static WStr, interned: bool) -> Self {
@@ -127,13 +138,13 @@ impl<'gc> AvmStringRepr<'gc> {
             // SAFETY: `&WStr` references always have valid metadata
             meta: unsafe { wptr::WStrMetadata::of(wstr) },
             interned: Cell::new(interned),
-            dependent: owner.is_some(),
+            dependent: Cell::new(owner.is_some()),
             inline: false,
-            extra,
+            extra: UnsafeCell::new(extra),
         }
     }
 
-    pub fn try_append_inline(left: Gc<'gc, Self>, right: &WStr) -> Option<Self> {
+    pub fn try_append_inline(mc: &Mutation<'gc>, left: Gc<'gc, Self>, right: &WStr) -> Option<Gc<'gc, Self>> {
         // note: we could also in-place append a byte string to a wide string
         // But it was skipped for now.
         if left.is_wide() != right.is_wide() {
@@ -202,9 +213,44 @@ impl<'gc> AvmStringRepr<'gc> {
                     left_ptr as *const (),
                     wptr::WStrMetadata::new(new_len, left.is_wide()),
                 );
+                if Gc::ptr_eq(left, left_origin) && !left.is_interned() {
+                    // `left` owns the buffer: hand it over to the result, and make `left`
+                    // depend on it instead. `left` is usually a dead intermediate (the `a + b`
+                    // of `a + b + c`), which can then be freed instead of staying as the owner.
+                    // `left`'s chars stay where they are, so `&WStr`s borrowed from it, and
+                    // strings dependent on it, stay valid (it keeps the new owner alive).
+                    let capacity = origin.capacity;
+                    let new_meta = wptr::WStrMetadata::new(new_len, left.is_wide());
+                    let owner = Gc::new(
+                        mc,
+                        Self {
+                            ptr: left.ptr,
+                            meta: new_meta,
+                            interned: Cell::new(false),
+                            dependent: Cell::new(false),
+                            inline: false,
+                            extra: UnsafeCell::new(Extra {
+                                owned: ManuallyDrop::new(Owned {
+                                    capacity,
+                                    chars_used: Cell::new(new_chars_used as u32),
+                                }),
+                            }),
+                        },
+                    );
+                    // Backward barrier: `left` may already be traced, and now points to `owner`.
+                    let _ = Gc::write(mc, left);
+                    // SAFETY: `extra` is only read through short-lived borrows (none is alive
+                    // here: `origin` is not used below), and `dependent` switches the active
+                    // variant together with it. `Owned` needs no drop (the buffer is now
+                    // `owner`'s).
+                    unsafe { *left.extra.get() = Extra { owner } };
+                    left.dependent.set(true);
+                    return Some(owner);
+                }
+
                 // Dependent strings are never interned.
                 let ret = Self::new_dependent_raw(Some(left_origin), &*new_wstr, false);
-                return Some(ret);
+                return Some(Gc::new(mc, ret));
             }
         }
 
@@ -213,19 +259,19 @@ impl<'gc> AvmStringRepr<'gc> {
 
     #[inline]
     pub fn is_dependent(&self) -> bool {
-        self.dependent
+        self.dependent.get()
     }
 
     #[inline]
     pub fn owner(&self) -> Option<Gc<'gc, Self>> {
         // SAFETY: `dependent` tells which variant is active.
-        self.dependent.then(|| unsafe { self.extra.owner })
+        self.dependent.get().then(|| unsafe { (*self.extra.get()).owner })
     }
 
     #[inline]
     fn owned(&self) -> Option<&Owned> {
         // SAFETY: `dependent` tells which variant is active.
-        (!self.dependent && !self.inline).then(|| unsafe { &*self.extra.owned })
+        (!self.dependent.get() && !self.inline).then(|| unsafe { &*(*self.extra.get()).owned })
     }
 
     #[inline]

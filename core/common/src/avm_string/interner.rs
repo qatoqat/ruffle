@@ -1,12 +1,12 @@
 use super::avm_string::AvmString;
 use super::common::CommonStrings;
-use super::repr::AvmStringRepr;
+use super::repr::{AvmStringRepr, INLINE_CAP};
 
 use core::fmt;
 use gc_arena::collect::Trace;
 use gc_arena::{Collect, Gc, GcWeak, Mutation};
 use hashbrown::HashTable;
-use ruffle_wstr::WStr;
+use ruffle_wstr::{WStr, WString};
 use std::borrow::Borrow;
 use std::cell::RefCell;
 use std::hash::{BuildHasher, Hash, Hasher};
@@ -114,10 +114,28 @@ impl<'gc> AvmStringInterner<'gc> {
         {
             (*s).into()
         } else {
-            AvmString::substring(mc, s, start_index, end_index)
+            let sub = &s[start_index..end_index];
+            let len = sub.len();
+            if !sub.is_wide() && len <= INLINE_CAP {
+                // A short Latin-1 copy fits in the string header itself, so it costs no more
+                // than a dependent string, doesn't keep a (maybe large) owner alive, and equal
+                // ones (field values parsed out of a big text) are shared through the interner.
+                AvmAtom(self.interned.get_or_insert_shared(mc, sub, || {
+                    Gc::new(mc, AvmStringRepr::from_raw(WString::from(sub), true))
+                }))
+                .into()
+            } else if len * COPY_RATIO <= s.owner_len() {
+                // A small piece of a much larger string: copy it rather than pin the owner.
+                AvmString::new(mc, WString::from(sub))
+            } else {
+                AvmString::substring(mc, s, start_index, end_index)
+            }
         }
     }
 }
+
+/// A substring at most 1/COPY_RATIO of its owner's length is copied instead of depending on it.
+const COPY_RATIO: usize = 16;
 
 /// A set holding weakly to its elements.
 ///
@@ -222,11 +240,54 @@ impl<'gc, T: Hash + 'gc> WeakSet<'gc, T> {
         key
     }
 
+    /// Like `entry` then `VacantEntry::insert` with the key made by `make`, through the
+    /// `RefCell` for callers that only have `&self` (its only other borrower is `trace`, which
+    /// never runs during a mutation).
+    fn get_or_insert_shared<Q>(
+        &self,
+        mc: &Mutation<'gc>,
+        key: &Q,
+        make: impl FnOnce() -> Gc<'gc, T>,
+    ) -> Gc<'gc, T>
+    where
+        T: Borrow<Q>,
+        Q: Hash + Eq + ?Sized,
+    {
+        let hash = Self::hash(&self.hasher, key);
+        let mut table = self.table.borrow_mut();
+        loop {
+            match table.find_entry(hash, |weak| {
+                weak.upgrade(mc).is_none_or(|s| (*s).borrow() == key)
+            }) {
+                Ok(occupied) => {
+                    if let Some(strong) = occupied.get().upgrade(mc) {
+                        return strong;
+                    }
+                    occupied.remove();
+                }
+                Err(_) => break,
+            }
+        }
+        if table.len() >= table.capacity() {
+            Self::prune_and_grow_table(&mut table, &self.hasher, mc);
+        }
+        let strong = make();
+        table.insert_unique(hash, Gc::downgrade(strong), Self::weak_hasher(&self.hasher, mc));
+        strong
+    }
+
     /// Prune stale entries and/or resize the table to ensure at least one extra entry can be added.
     #[cold]
     fn prune_and_grow(&mut self, mc: &Mutation<'gc>) {
-        let table = self.table.get_mut();
+        Self::prune_and_grow_table(self.table.get_mut(), &self.hasher, mc);
+    }
 
+    #[cold]
+    fn prune_and_grow_table(
+        table: &mut HashTable<GcWeak<'gc, T>>,
+        hasher: &fnv::FnvBuildHasher,
+        mc: &Mutation<'gc>,
+    ) {
         // We *really* don't want to reallocate, so try to prune dead references first.
         let all = table.len();
         table.retain(|weak| weak.upgrade(mc).is_some());
@@ -235,7 +296,7 @@ impl<'gc, T: Hash + 'gc> WeakSet<'gc, T> {
         // Only reallocate if few entries were pruned.
         if remaining >= all / 2 {
             let extra = all - remaining + 1;
-            table.reserve(extra, Self::weak_hasher(&self.hasher, mc));
+            table.reserve(extra, Self::weak_hasher(hasher, mc));
         }
     }
 }

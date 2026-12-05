@@ -557,7 +557,7 @@ fn deserialize_value_inner<'gc>(
         AmfValue::Null => Value::Null,
         AmfValue::Undefined => Value::Undefined,
         AmfValue::Number(f) => (*f).into(),
-        AmfValue::String(s) => Value::String(AvmString::new_utf8(activation.gc(), s)),
+        AmfValue::String(s) => Value::String(activation.strings().new_utf8_shared(s)),
         AmfValue::Bool(b) => (*b).into(),
         AmfValue::ECMAArray { data, .. } => {
             // TODO(moulins): how exactly is the Array object instantiated? this matters when

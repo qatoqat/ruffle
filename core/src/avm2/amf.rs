@@ -418,7 +418,7 @@ pub fn deserialize_value_impl<'gc>(
         AmfValue::Undefined => Value::Undefined,
         AmfValue::Number(f) => (*f).into(),
         AmfValue::Integer(num) => (*num).into(),
-        AmfValue::String(s) => Value::String(AvmString::new_utf8(activation.gc(), s)),
+        AmfValue::String(s) => Value::String(activation.strings().new_utf8_shared(s)),
         AmfValue::Bool(b) => (*b).into(),
         AmfValue::ByteArray(bytes) => {
             let storage = ByteArrayStorage::from_vec(activation.context, bytes.clone());

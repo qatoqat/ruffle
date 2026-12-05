@@ -45,9 +45,20 @@ impl<'gc> StringContext<'gc> {
         let s = s.into();
         let mc = self.gc();
         self.interner.intern_inner(mc, s, |s| {
-            let repr = AvmStringRepr::from_raw(s.into_owned(), true);
+            let repr = AvmStringRepr::from_raw_exact(s.into_owned(), true);
             Gc::new(mc, repr)
         })
+    }
+
+    /// A string from UTF-8 for bulk data (deserialized values): short ASCII ones are interned,
+    /// so the many equal small values of a big message share one string.
+    #[must_use]
+    pub fn new_utf8_shared(&mut self, s: &str) -> AvmString<'gc> {
+        if s.len() <= 16 && s.is_ascii() {
+            self.intern_wstr(WStr::from_units(s.as_bytes())).into()
+        } else {
+            AvmString::new_utf8(self.gc(), s)
+        }
     }
 
     #[must_use]
