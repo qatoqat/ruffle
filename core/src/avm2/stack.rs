@@ -160,7 +160,8 @@ impl<'gc> Stack<'gc> {
             // This frame opened its chunk: go back to where the previous chunk left off.
             let resume = data.resume.borrow_mut().pop();
             data.chunk.set(chunk - 1);
-            data.offset.set(resume.expect("AVM2 stack chunk without a resume point"));
+            data.offset
+                .set(resume.expect("AVM2 stack chunk without a resume point"));
         } else {
             data.offset.set(offset);
         }
