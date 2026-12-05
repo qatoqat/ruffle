@@ -89,8 +89,14 @@ fn bump_events() {
 
 type FastIndexMap<K, V> = IndexMap<K, V, FixedState>;
 
-/// Up to this many properties are kept in a plain `Vec`, scanned in order; more go to a hash map.
-const SMALL_MAX: usize = 8;
+/// Up to this many properties are kept in a thin map, found by scanning its packed 4-byte
+/// hashes; more go to a hash map. A thin entry is 28 B, an `IndexMap` one ~45 B (bucket with a
+/// full hash, index table at its load factor) plus a boxed 56 B map, so mid-sized objects
+/// (prototypes, class instances, short arrays) stay thin.
+const SMALL_MAX: usize = 32;
+
+/// Thin maps up to this size grow one entry at a time; bigger ones by a quarter.
+const SMALL_EXACT: usize = 8;
 
 /// A map from property names to values.
 #[derive(Clone, Debug, Collect)]
@@ -553,7 +559,11 @@ impl<V> VacantEntry<'_, '_, V> {
         }
         match &mut self.map.0 {
             // Most objects keep a few properties for good: grow one at a time, with no slack.
-            Repr::Small(v) => v.reserve_exact(1),
+            Repr::Small(v) if v.len() < SMALL_EXACT => v.reserve_exact(1),
+            Repr::Small(v) if v.len() == v.cap() => {
+                v.reserve_exact((v.len() / 4).min(SMALL_MAX - v.len()).max(1))
+            }
+            Repr::Small(_) => {}
             // Bigger ones (and arrays) still grow geometrically, by a quarter instead of doubling.
             Repr::Large(m) if m.len() == m.capacity() => m.reserve_exact(m.len() / 4 + 1),
             Repr::Large(_) => {}
