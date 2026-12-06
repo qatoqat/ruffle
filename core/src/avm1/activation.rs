@@ -179,6 +179,18 @@ impl<'a> ActivationIdentifier<'a> {
     }
 }
 
+/// What a frame runs with: everything in an [`Activation`] that differs by who makes it.
+pub struct FrameSpec<'gc> {
+    pub swf_version: u8,
+    pub scope: Gc<'gc, Scope<'gc>>,
+    pub constant_pool: Avm1ConstantPool<'gc>,
+    /// The clip that contains the bytecode; the frame targets it until a `tellTarget`.
+    pub base_clip: DisplayObject<'gc>,
+    pub this: Value<'gc>,
+    /// The function being called, if any.
+    pub callee: Option<Object<'gc>>,
+}
+
 /// Represents a single activation of a given AVM1 function or keyframe.
 pub struct Activation<'a, 'gc: 'a> {
     /// Represents the SWF version of a given function.
@@ -313,34 +325,32 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         self.id.reason == ExecutionReason::ConstructorCall
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "a frame needs all of these; Stage D folds them into one FrameSpec"
-    )]
-    pub fn from_action(
+    /// Make a frame. With no `local_registers` it runs out of the global register set.
+    pub fn new(
         context: &'a mut UpdateContext<'gc>,
         id: ActivationIdentifier<'a>,
-        swf_version: u8,
-        scope: Gc<'gc, Scope<'gc>>,
-        constant_pool: Avm1ConstantPool<'gc>,
-        base_clip: DisplayObject<'gc>,
-        this: Value<'gc>,
-        callee: Option<Object<'gc>>,
+        spec: FrameSpec<'gc>,
         local_registers: &'a [Cell<Value<'gc>>],
     ) -> Self {
+        let FrameSpec {
+            swf_version,
+            scope,
+            constant_pool,
+            base_clip,
+            this,
+            callee,
+        } = spec;
         debug_assert!(swf_version > 0, "cannot execute code with SWF version 0");
 
-        #[cfg(feature = "tracy_avm")]
-        let tracy_span = {
-            let span = tracy_client::Client::running()
-                .expect("tracy_client should be running")
-                .span_alloc(None, id.name, base_clip.movie().url(), 0, 0);
-            span.emit_color(0x49802c);
-            span
-        };
         Self {
             #[cfg(feature = "tracy_avm")]
-            _tracy_span: tracy_span,
+            _tracy_span: {
+                let span = tracy_client::Client::running()
+                    .expect("tracy_client should be running")
+                    .span_alloc(None, id.name, base_clip.movie().url(), 0, 0);
+                span.emit_color(0x49802c);
+                span
+            },
             context,
             id,
             swf_version,
@@ -354,36 +364,38 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         }
     }
 
+    /// What this frame runs with, for a frame that goes on in its place (a `with` or `catch`
+    /// block).
+    fn spec(&self) -> FrameSpec<'gc> {
+        FrameSpec {
+            swf_version: self.swf_version,
+            scope: self.scope,
+            constant_pool: self.constant_pool,
+            base_clip: self.base_clip,
+            this: self.this,
+            callee: self.callee,
+        }
+    }
+
     /// Create a new activation to run a block of code with a given scope.
     pub fn with_new_scope<'b>(
         &'b mut self,
         name: &'b str,
         scope: Gc<'gc, Scope<'gc>>,
     ) -> Activation<'b, 'gc> {
-        let id = self.id.child(name);
-
-        #[cfg(feature = "tracy_avm")]
-        let tracy_span = {
-            let span = tracy_client::Client::running()
-                .expect("tracy_client should be running")
-                .span_alloc(None, name, self.base_clip.movie().url(), 0, 0);
-            span.emit_color(0x49802c);
-            span
-        };
-        Activation {
-            #[cfg(feature = "tracy_avm")]
-            _tracy_span: tracy_span,
-            id,
-            context: self.context,
-            swf_version: self.swf_version,
+        let spec = FrameSpec {
             scope,
-            constant_pool: self.constant_pool,
-            base_clip: self.base_clip,
-            target_clip: self.target_clip,
-            this: self.this,
-            callee: self.callee,
-            local_registers: self.local_registers,
-        }
+            ..self.spec()
+        };
+        let target_clip = self.target_clip;
+        let mut activation = Activation::new(
+            self.context,
+            self.id.child(name),
+            spec,
+            self.local_registers,
+        );
+        activation.target_clip = target_clip;
+        activation
     }
 
     /// Construct an empty stack frame with no code.
@@ -399,30 +411,40 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         base_clip: DisplayObject<'gc>,
     ) -> Self {
         let swf_version = base_clip.swf_version();
-        debug_assert!(swf_version > 0, "cannot execute code with SWF version 0");
         let scope = context.avm1.global_scope(swf_version);
-        #[cfg(feature = "tracy_avm")]
-        let tracy_span = {
-            let span = tracy_client::Client::running()
-                .expect("tracy_client should be running")
-                .span_alloc(None, id.name, "rust", 0, 0);
-            span.emit_color(0x49802c);
-            span
-        };
-        Self {
-            #[cfg(feature = "tracy_avm")]
-            _tracy_span: tracy_span,
-            id,
+        let spec = FrameSpec {
             swf_version,
             scope,
             constant_pool: context.avm1.constant_pool(),
             base_clip,
-            target_clip: Some(base_clip),
             this: Scope::locals_cell(scope, context.gc()).into(),
             callee: None,
-            local_registers: &[],
-            context,
-        }
+        };
+        Self::new(context, id, spec, &[])
+    }
+
+    /// Run `f` in a new frame on the timeline of `clip`, whose script object is `clip_obj`.
+    pub fn run_on_timeline<R>(
+        context: &mut UpdateContext<'gc>,
+        id: ActivationIdentifier<'_>,
+        clip: DisplayObject<'gc>,
+        clip_obj: Object<'gc>,
+        swf_version: u8,
+        f: impl FnOnce(&mut Activation<'_, 'gc>) -> R,
+    ) -> R {
+        let global_scope = context.avm1.global_scope(swf_version);
+        let spec = FrameSpec {
+            swf_version,
+            scope: Gc::new(
+                context.gc(),
+                Scope::new(global_scope, ScopeClass::Target, clip_obj),
+            ),
+            constant_pool: context.avm1.constant_pool(),
+            base_clip: clip,
+            this: clip_obj.into(),
+            callee: None,
+        };
+        f(&mut Activation::new(context, id, spec, &[]))
     }
 
     /// Construct an empty stack frame with no code running on the root movie in
@@ -463,28 +485,14 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         code: SwfSlice,
     ) -> Result<ReturnType<'gc>, Error<'gc>> {
         let clip_obj = active_clip.object1_or_bare(self.gc());
-        let child_scope = Gc::new(
-            self.gc(),
-            Scope::new(
-                self.context.avm1.global_scope(active_clip.swf_version()),
-                scope::ScopeClass::Target,
-                clip_obj,
-            ),
-        );
-        let constant_pool = self.context.avm1.constant_pool();
-        let child_name = self.id.child(name);
-        let mut child_activation = Activation::from_action(
+        Self::run_on_timeline(
             self.context,
-            child_name,
-            active_clip.swf_version(),
-            child_scope,
-            constant_pool,
+            self.id.child(name),
             active_clip,
-            clip_obj.into(),
-            None,
-            &[],
-        );
-        child_activation.run_actions(code)
+            clip_obj,
+            active_clip.swf_version(),
+            |activation| activation.run_actions(code),
+        )
     }
 
     /// Add a stack frame that executes code in initializer scope.
@@ -501,27 +509,14 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         let clip_obj = active_clip
             .object1()
             .expect("No script object for display object");
-        let child_scope = Gc::new(
-            self.gc(),
-            Scope::new(
-                self.context.avm1.global_scope(swf_version),
-                scope::ScopeClass::Target,
-                clip_obj,
-            ),
-        );
-        let constant_pool = self.context.avm1.constant_pool();
-        let mut activation = Activation::from_action(
+        Self::run_on_timeline(
             self.context,
             self.id.child(name),
-            swf_version,
-            child_scope,
-            constant_pool,
             active_clip,
-            clip_obj.into(),
-            None,
-            &[],
-        );
-        function(&mut activation)
+            clip_obj,
+            swf_version,
+            function,
+        )
     }
 
     // The interpreter loop: one copy, with `do_action` and the small action handlers inlined
@@ -2497,19 +2492,13 @@ impl<'a, 'gc> Activation<'a, 'gc> {
             && let Err(Error::ThrownValue(value)) = &result
         {
             self.context.avm1.truncate_stack(original_stack_size);
-            let mut activation = Activation::from_action(
+            let spec = self.spec();
+            let mut activation = Activation::new(
                 self.context,
                 self.id.child("[Catch]"),
-                self.swf_version(),
-                self.scope,
-                self.constant_pool,
-                self.base_clip,
-                self.this,
-                self.callee,
-                &[],
+                spec,
+                self.local_registers,
             );
-
-            activation.local_registers = self.local_registers;
 
             match catch_vars {
                 CatchVar::Var(name) => {

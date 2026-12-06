@@ -1,7 +1,7 @@
 //! Code relating to executable functions + calling conventions.
 
 use super::NativeObject;
-use crate::avm1::activation::Activation;
+use crate::avm1::activation::{Activation, FrameSpec};
 use crate::avm1::error::Error;
 use crate::avm1::object::super_object::SuperObject;
 use crate::avm1::object_reference::MovieClipReference;
@@ -362,17 +362,16 @@ impl<'gc> Avm1Function<'gc> {
         let local_registers = super::scratch::Registers::new(usize::from(self.register_count()));
 
         let max_recursion_depth = activation.context.avm1.max_recursion_depth();
-        let mut frame = Activation::from_action(
-            activation.context,
-            activation.id.function(&name, reason, max_recursion_depth)?,
+        let id = activation.id.function(&name, reason, max_recursion_depth)?;
+        let spec = FrameSpec {
             swf_version,
-            child_scope,
-            self.constant_pool,
+            scope: child_scope,
+            constant_pool: self.constant_pool,
             base_clip,
-            local_this,
-            Some(callee),
-            &local_registers,
-        );
+            this: local_this,
+            callee: Some(callee),
+        };
+        let mut frame = Activation::new(activation.context, id, spec, &local_registers);
 
         // Local register #0 is always left free.
         let mut preload_r = 1;

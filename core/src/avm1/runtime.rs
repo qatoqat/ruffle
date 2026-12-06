@@ -1,12 +1,12 @@
 use crate::avm1;
-use crate::avm1::activation::BodyScan;
+use crate::avm1::activation::{BodyScan, FrameSpec};
 use crate::avm1::function::ExecutionReason;
 use crate::avm1::globals::create_globals;
 use crate::avm1::globals::object::broadcast_internal;
 use crate::avm1::object::{ObjectWeak, stage_object};
 use crate::avm1::property_map::PropertyMap;
 use crate::avm1::scope::Scope;
-use crate::avm1::{Activation, ActivationIdentifier, Error, Object, Value, scope};
+use crate::avm1::{Activation, ActivationIdentifier, Error, Object, Value};
 use crate::context::UpdateContext;
 use crate::display_object::{
     DisplayObject, MovieClip, TDisplayObject, TDisplayObjectContainer, TInteractiveObject,
@@ -213,29 +213,18 @@ impl<'gc> Avm1<'gc> {
         }
 
         let clip_obj = active_clip.object1_or_bare(context.gc());
-        let child_scope = Gc::new(
-            context.gc(),
-            Scope::new(
-                context.avm1.global_scope(active_clip.swf_version()),
-                scope::ScopeClass::Target,
-                clip_obj,
-            ),
-        );
-        let constant_pool = context.avm1.constant_pool;
-        let mut child_activation = Activation::from_action(
+        Activation::run_on_timeline(
             context,
             ActivationIdentifier::root(name),
-            active_clip.swf_version(),
-            child_scope,
-            constant_pool,
             active_clip,
-            clip_obj.into(),
-            None,
-            &[],
+            clip_obj,
+            active_clip.swf_version(),
+            |activation| {
+                if let Err(e) = activation.run_actions(code) {
+                    Self::handle_error(activation, e);
+                }
+            },
         );
-        if let Err(e) = child_activation.run_actions(code) {
-            Self::handle_error(&mut child_activation, e);
-        }
     }
 
     /// Add a stack frame that executes code in globals scope
@@ -250,17 +239,16 @@ impl<'gc> Avm1<'gc> {
         let constant_pool = context.avm1.constant_pool;
         // Initialize the playerglobal SWF in both case-sensitive and case-insensitive environments.
         for swf_version in [6, 8] {
-            let mut child_activation = Activation::from_action(
-                context,
-                ActivationIdentifier::root("playerglobal"),
+            let spec = FrameSpec {
                 swf_version,
-                context.avm1.global_scope(swf_version),
+                scope: context.avm1.global_scope(swf_version),
                 constant_pool,
-                context.stage.as_displayobject(),
-                Value::Null,
-                None,
-                &[],
-            );
+                base_clip: context.stage.as_displayobject(),
+                this: Value::Null,
+                callee: None,
+            };
+            let id = ActivationIdentifier::root("playerglobal");
+            let mut child_activation = Activation::new(context, id, spec, &[]);
             if let Err(e) = child_activation.run_actions(code.clone()) {
                 Self::handle_error(&mut child_activation, e);
             }
@@ -281,27 +269,14 @@ impl<'gc> Avm1<'gc> {
         let clip_obj = active_clip
             .object1()
             .expect("No script object for display object");
-        let child_scope = Gc::new(
-            action_context.gc(),
-            Scope::new(
-                action_context.avm1.global_scope(active_clip.swf_version()),
-                scope::ScopeClass::Target,
-                clip_obj,
-            ),
-        );
-        let constant_pool = action_context.avm1.constant_pool;
-        let mut activation = Activation::from_action(
+        Activation::run_on_timeline(
             action_context,
             ActivationIdentifier::root("[Display Object]"),
-            active_clip.swf_version(),
-            child_scope,
-            constant_pool,
             active_clip,
-            clip_obj.into(),
-            None,
-            &[],
-        );
-        function(&mut activation)
+            clip_obj,
+            active_clip.swf_version(),
+            function,
+        )
     }
 
     /// Add a stack frame that executes code in initializer scope.
@@ -318,30 +293,19 @@ impl<'gc> Avm1<'gc> {
         }
 
         let clip_obj = active_clip.object1_or_bare(context.gc());
-        let child_scope = Gc::new(
-            context.gc(),
-            Scope::new(
-                context.avm1.global_scope(active_clip.swf_version()),
-                scope::ScopeClass::Target,
-                clip_obj,
-            ),
-        );
         context.avm1.push(Value::Undefined);
-        let constant_pool = context.avm1.constant_pool;
-        let mut child_activation = Activation::from_action(
+        Activation::run_on_timeline(
             context,
             ActivationIdentifier::root("[Init]"),
-            active_clip.swf_version(),
-            child_scope,
-            constant_pool,
             active_clip,
-            clip_obj.into(),
-            None,
-            &[],
+            clip_obj,
+            active_clip.swf_version(),
+            |activation| {
+                if let Err(e) = activation.run_actions(code) {
+                    Self::handle_error(activation, e);
+                }
+            },
         );
-        if let Err(e) = child_activation.run_actions(code) {
-            Self::handle_error(&mut child_activation, e);
-        }
     }
 
     /// Run code the host calls into (an event handler, a load callback, a timer) in a new
