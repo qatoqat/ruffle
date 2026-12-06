@@ -8,7 +8,7 @@ use crate::avm1::parameters::ParametersExt;
 use crate::avm1::property_decl::{DeclContext, StaticDeclarations};
 use crate::avm1::{Object, Value};
 use crate::display_object::StageDisplayState;
-use crate::string::{AvmString, WStr, WString};
+use crate::string::{AvmString, WString};
 use ruffle_macros::istr;
 
 const OBJECT_DECLS: StaticDeclarations = declare_static_properties! {
@@ -100,6 +100,14 @@ fn set_scale_mode<'gc>(
     Ok(Value::Undefined)
 }
 
+str_enum! {
+    /// The names `Stage.displayState` accepts. Case-insensitive; the setter ignores others.
+    DisplayStateNames: StageDisplayState, Insensitive {
+        "fullScreen" => StageDisplayState::FullScreen,
+        "normal" => StageDisplayState::Normal,
+    }
+}
+
 fn display_state<'gc>(
     activation: &mut Activation<'_, 'gc>,
     _this: Object<'gc>,
@@ -121,16 +129,11 @@ fn set_display_state<'gc>(
 ) -> Result<Value<'gc>, Error<'gc>> {
     let display_state = args.get_string(activation, 0)?;
 
-    if display_state.eq_ignore_case(WStr::from_units(b"fullscreen")) {
+    if let Some(display_state) = DisplayStateNames::parse(&display_state) {
         activation
             .context
             .stage
-            .set_display_state(activation.context, StageDisplayState::FullScreen);
-    } else if display_state.eq_ignore_case(WStr::from_units(b"normal")) {
-        activation
-            .context
-            .stage
-            .set_display_state(activation.context, StageDisplayState::Normal);
+            .set_display_state(activation.context, display_state);
     }
 
     Ok(Value::Undefined)

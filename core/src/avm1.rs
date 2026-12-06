@@ -24,6 +24,8 @@ mod test_utils;
 mod function;
 #[macro_use]
 mod property_decl;
+#[macro_use]
+mod str_enum;
 
 mod activation;
 mod amf;

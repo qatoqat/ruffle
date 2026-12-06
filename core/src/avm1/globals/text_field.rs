@@ -9,7 +9,7 @@ use crate::display_object::{
     AutoSizeMode, EditText, TDisplayObject, TInteractiveObject, TextSelection,
 };
 use crate::html::TextFormat;
-use crate::string::{AvmString, WStr};
+use crate::string::AvmString;
 use gc_arena::Gc;
 use ruffle_macros::istr;
 use swf::Color;
@@ -582,18 +582,21 @@ pub fn set_word_wrap<'gc>(
     Ok(())
 }
 
+str_enum! {
+    /// `TextField.autoSize`. Case-insensitive; the setter treats an unknown name as "none".
+    AutoSizeNames: AutoSizeMode, Insensitive, names {
+        "none" => AutoSizeMode::None,
+        "left" => AutoSizeMode::Left,
+        "center" => AutoSizeMode::Center,
+        "right" => AutoSizeMode::Right,
+    }
+}
+
 pub fn auto_size<'gc>(
     this: EditText<'gc>,
     activation: &mut Activation<'_, 'gc>,
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let autosize = match this.autosize() {
-        AutoSizeMode::None => istr!("none"),
-        AutoSizeMode::Left => istr!("left"),
-        AutoSizeMode::Center => istr!("center"),
-        AutoSizeMode::Right => istr!("right"),
-    };
-
-    Ok(autosize.into())
+    Ok(AutoSizeNames::name(this.autosize(), activation).into())
 }
 
 pub fn set_auto_size<'gc>(
@@ -609,30 +612,26 @@ pub fn set_auto_size<'gc>(
         }
     } else {
         let mode = value.coerce_to_string(activation)?;
-        if mode.eq_ignore_case(WStr::from_units(b"left")) {
-            AutoSizeMode::Left
-        } else if mode.eq_ignore_case(WStr::from_units(b"center")) {
-            AutoSizeMode::Center
-        } else if mode.eq_ignore_case(WStr::from_units(b"right")) {
-            AutoSizeMode::Right
-        } else {
-            AutoSizeMode::None
-        }
+        AutoSizeNames::parse(&mode).unwrap_or(AutoSizeMode::None)
     };
     this.set_autosize(mode, activation.context);
 
     Ok(())
 }
 
+str_enum! {
+    /// `TextField.type`, as whether the field is editable. Case-insensitive.
+    TypeNames: bool, Insensitive, names {
+        "input" => true,
+        "dynamic" => false,
+    }
+}
+
 pub fn get_type<'gc>(
     this: EditText<'gc>,
     activation: &mut Activation<'_, 'gc>,
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let tf_type = match this.is_editable() {
-        true => istr!("input"),
-        false => istr!("dynamic"),
-    };
-    Ok(tf_type.into())
+    Ok(TypeNames::name(this.is_editable(), activation).into())
 }
 
 pub fn set_type<'gc>(
@@ -642,12 +641,9 @@ pub fn set_type<'gc>(
 ) -> Result<(), Error<'gc>> {
     let value = value.coerce_to_string(activation)?;
 
-    if value.eq_ignore_case(WStr::from_units(b"input")) {
-        this.set_editable(true);
-    } else if value.eq_ignore_case(WStr::from_units(b"dynamic")) {
-        this.set_editable(false)
-    } else {
-        tracing::warn!("Invalid TextField.type: {}", value);
+    match TypeNames::parse(&value) {
+        Some(editable) => this.set_editable(editable),
+        None => tracing::warn!("Invalid TextField.type: {}", value),
     }
 
     Ok(())
@@ -760,17 +756,20 @@ pub fn set_anti_alias_type<'gc>(
     Ok(())
 }
 
+str_enum! {
+    /// `TextField.gridFitType`. Case-sensitive; the setter ignores an unknown name.
+    GridFitNames: swf::TextGridFit, Sensitive, names {
+        "none" => swf::TextGridFit::None,
+        "pixel" => swf::TextGridFit::Pixel,
+        "subpixel" => swf::TextGridFit::SubPixel,
+    }
+}
+
 pub fn grid_fit_type<'gc>(
     this: EditText<'gc>,
     activation: &mut Activation<'_, 'gc>,
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let grid_fit_type = match this.render_settings().grid_fit() {
-        swf::TextGridFit::None => istr!("none"),
-        swf::TextGridFit::Pixel => istr!("pixel"),
-        swf::TextGridFit::SubPixel => istr!("subpixel"),
-    };
-
-    Ok(grid_fit_type.into())
+    Ok(GridFitNames::name(this.render_settings().grid_fit(), activation).into())
 }
 
 pub fn set_grid_fit_type<'gc>(
@@ -781,13 +780,10 @@ pub fn set_grid_fit_type<'gc>(
     let old_settings = this.render_settings();
     let new_type = value.coerce_to_string(activation)?;
 
-    if &new_type == b"pixel" {
-        this.set_render_settings(old_settings.with_grid_fit(swf::TextGridFit::Pixel));
-    } else if &new_type == b"subpixel" {
-        this.set_render_settings(old_settings.with_grid_fit(swf::TextGridFit::SubPixel));
-    } else if &new_type == b"none" {
-        this.set_render_settings(old_settings.with_grid_fit(swf::TextGridFit::None));
-    } // NOTE: In AS2 invalid values do nothing.
+    // NOTE: In AS2 invalid values do nothing.
+    if let Some(grid_fit) = GridFitNames::parse(&new_type) {
+        this.set_render_settings(old_settings.with_grid_fit(grid_fit));
+    }
 
     Ok(())
 }

@@ -344,15 +344,11 @@ fn line_style<'gc>(
             Some(v) if v == b"horizontal" => (false, true),
             _ => (true, true),
         };
-        let cap_style = match args
+        let cap_style = args
             .get(5)
             .and_then(|v| v.coerce_to_string(activation).ok())
-            .as_deref()
-        {
-            Some(v) if v == b"square" => LineCapStyle::Square,
-            Some(v) if v == b"none" => LineCapStyle::None,
-            _ => LineCapStyle::Round,
-        };
+            .and_then(|v| CapStyleNames::parse(&v))
+            .unwrap_or(LineCapStyle::Round);
         let join_style = match args
             .get(6)
             .and_then(|v| v.coerce_to_string(activation).ok())
@@ -508,29 +504,54 @@ fn build_gradient_records<'gc>(
     Ok(Some(records))
 }
 
-fn parse_gradient_type(gradient_type: AvmString) -> Option<GradientType> {
-    if &gradient_type == b"linear" {
-        Some(GradientType::Linear)
-    } else if &gradient_type == b"radial" {
-        Some(GradientType::Radial)
-    } else {
-        None
+str_enum! {
+    /// The `lineStyle` caps. Case-sensitive; an unknown name means "round".
+    CapStyleNames: LineCapStyle, Sensitive {
+        "round" => LineCapStyle::Round,
+        "square" => LineCapStyle::Square,
+        "none" => LineCapStyle::None,
     }
+}
+
+str_enum! {
+    /// The `beginGradientFill`/`lineGradientStyle` fill type. Case-sensitive.
+    GradientTypeNames: GradientType, Sensitive {
+        "linear" => GradientType::Linear,
+        "radial" => GradientType::Radial,
+    }
+}
+
+str_enum! {
+    /// The gradient spread method. Case-sensitive; an unknown name means "pad".
+    SpreadNames: GradientSpread, Sensitive {
+        "pad" => GradientSpread::Pad,
+        "reflect" => GradientSpread::Reflect,
+        "repeat" => GradientSpread::Repeat,
+    }
+}
+
+str_enum! {
+    /// The gradient interpolation method. Case-sensitive; an unknown name means "rgb".
+    InterpolationNames: GradientInterpolation, Sensitive {
+        "rgb" => GradientInterpolation::Rgb,
+        "linearRGB" => GradientInterpolation::LinearRgb,
+    }
+}
+
+fn parse_gradient_type(gradient_type: AvmString) -> Option<GradientType> {
+    GradientTypeNames::parse(&gradient_type)
 }
 
 fn parse_spread_method(spread_method: Option<AvmString>) -> GradientSpread {
-    match spread_method.as_deref() {
-        Some(v) if v == b"reflect" => GradientSpread::Reflect,
-        Some(v) if v == b"repeat" => GradientSpread::Repeat,
-        _ => GradientSpread::Pad,
-    }
+    spread_method
+        .and_then(|v| SpreadNames::parse(&v))
+        .unwrap_or(GradientSpread::Pad)
 }
 
 fn parse_interpolation_method(interpolation_method: Option<AvmString>) -> GradientInterpolation {
-    match interpolation_method.as_deref() {
-        Some(v) if v == b"linearRGB" => GradientInterpolation::LinearRgb,
-        _ => GradientInterpolation::Rgb,
-    }
+    interpolation_method
+        .and_then(|v| InterpolationNames::parse(&v))
+        .unwrap_or(GradientInterpolation::Rgb)
 }
 
 fn begin_fill<'gc>(

@@ -9,7 +9,7 @@ use crate::avm1::{Activation, ArrayBuilder, Error, Object, Value};
 use crate::display_object::{AutoSizeMode, EditText, TDisplayObject};
 use crate::ecma_conversions::round_to_even;
 use crate::html::TextFormat;
-use crate::string::{AvmString, WStr};
+use crate::string::AvmString;
 use gc_arena::Gc;
 use ruffle_macros::istr;
 
@@ -242,16 +242,20 @@ fn set_underline<'gc>(
     Ok(())
 }
 
+str_enum! {
+    /// `TextFormat.align`. Case-insensitive; the setter ignores an unknown name.
+    AlignNames: swf::TextAlign, Insensitive, names {
+        "left" => swf::TextAlign::Left,
+        "center" => swf::TextAlign::Center,
+        "right" => swf::TextAlign::Right,
+        "justify" => swf::TextAlign::Justify,
+    }
+}
+
 fn align<'gc>(activation: &mut Activation<'_, 'gc>, text_format: &TextFormat) -> Value<'gc> {
-    text_format
-        .align
-        .as_ref()
-        .map_or(Value::Null, |align| match align {
-            swf::TextAlign::Left => istr!("left").into(),
-            swf::TextAlign::Center => istr!("center").into(),
-            swf::TextAlign::Right => istr!("right").into(),
-            swf::TextAlign::Justify => istr!("justify").into(),
-        })
+    text_format.align.map_or(Value::Null, |align| {
+        AlignNames::name(align, activation).into()
+    })
 }
 
 fn set_align<'gc>(
@@ -264,15 +268,7 @@ fn set_align<'gc>(
     }
 
     let value = value.coerce_to_string(activation)?;
-    let align = if value.eq_ignore_case(WStr::from_units(b"left")) {
-        swf::TextAlign::Left
-    } else if value.eq_ignore_case(WStr::from_units(b"center")) {
-        swf::TextAlign::Center
-    } else if value.eq_ignore_case(WStr::from_units(b"right")) {
-        swf::TextAlign::Right
-    } else if value.eq_ignore_case(WStr::from_units(b"justify")) {
-        swf::TextAlign::Justify
-    } else {
+    let Some(align) = AlignNames::parse(&value) else {
         return Ok(());
     };
     text_format.align = Some(align);
@@ -446,15 +442,19 @@ fn set_bullet<'gc>(
     Ok(())
 }
 
+str_enum! {
+    /// `TextFormat.display`. Case-sensitive; the setter treats an unknown name as "block".
+    DisplayNames: crate::html::TextDisplay, Sensitive, names {
+        "block" => crate::html::TextDisplay::Block,
+        "inline" => crate::html::TextDisplay::Inline,
+        "none" => crate::html::TextDisplay::None,
+    }
+}
+
 fn display<'gc>(activation: &mut Activation<'_, 'gc>, text_format: &TextFormat) -> Value<'gc> {
-    text_format
-        .display
-        .as_ref()
-        .map_or(Value::Null, |align| match align {
-            crate::html::TextDisplay::Block => istr!("block").into(),
-            crate::html::TextDisplay::Inline => istr!("inline").into(),
-            crate::html::TextDisplay::None => istr!("none").into(),
-        })
+    text_format.display.map_or(Value::Null, |display| {
+        DisplayNames::name(display, activation).into()
+    })
 }
 
 fn set_display<'gc>(
@@ -468,13 +468,7 @@ fn set_display<'gc>(
     }
 
     let value = value.coerce_to_string(activation)?;
-    let display = if &value == b"inline" {
-        crate::html::TextDisplay::Inline
-    } else if &value == b"none" {
-        crate::html::TextDisplay::None
-    } else {
-        crate::html::TextDisplay::Block
-    };
+    let display = DisplayNames::parse(&value).unwrap_or(crate::html::TextDisplay::Block);
     text_format.display = Some(display);
     Ok(())
 }
