@@ -110,15 +110,12 @@ To add versioning to an API:
 
 ## Compiling
 
-Java must be installed for the build process to complete.
-
 ActionScript classes are processed by the `core/build_playerglobal`
 
-The tool first uses 'asc.jar'
-from the Flex SDK to compile these ActionScript files into
-ABC (bytecode). This tool is entirely self-contained, so we can
-include in our repository without requiring the entire Flex SDK
-to be installed.
+The tool first uses asc-rs (`tools/asc_rs`), a Rust port of 'asc.jar'
+from the Flex SDK, to compile these ActionScript files into
+ABC (bytecode). It runs in-process as part of the build: neither Java
+nor the Flex SDK is needed.
 
 The produced ABC files are then combined into the final
 `playerglobal_avm2.swf` (which is written out into the build directory,

@@ -12,10 +12,6 @@ use vfs::VfsPath;
 pub struct SwfasmOptions {
     pub target: String,
     pub source: String,
-    /// SHA-256 of the sources the committed `target` was built from, for tests whose
-    /// ActionScript needs asc (Java); see `SwfCompilerOptions::source_sha256`.
-    #[serde(default)]
-    pub source_sha256: Option<String>,
 }
 
 impl SwfasmOptions {
@@ -44,8 +40,8 @@ impl SwfCompiler for SwfasmCompiler {
 
         // Paths in the source are relative to the directory of the source.
         let files = VfsFileProvider(source_path.parent());
+        // ActionScript 3 tags are compiled by asc-rs, in-process (vendor/swfasm).
         let asc = AscConfig {
-            jar: AscFile::Path(asc::jar_path()),
             playerglobal: AscFile::Path(PLAYERGLOBAL_ABC_PATH.into()),
         };
         let swf = Compiler::new()

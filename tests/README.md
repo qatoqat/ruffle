@@ -324,8 +324,9 @@ optimize = true
 # Whether to include debug info in the bytecode.
 debug = false
 
-# SHA-256 of the options and sources the committed `target` was built from (see "Running without
-# Java" below). Written by the test runner; don't edit by hand.
+# Provenance of the committed `target`, not read by the test runner (see "The AS3 compiler" below):
+# SHA-256 of the options and sources asc.jar built it from. Only tests from before asc-rs have it;
+# don't add or edit it.
 source_sha256 = "..."
 
 [[compilers]]
@@ -343,23 +344,21 @@ target = "test.swf"
 
 # The swfasm source file. Paths of files referenced in it are relative to its directory.
 source = "test.swfasm"
-
-# As in "Asc", for swfasm sources with ActionScript 3 tags (which go through asc).
-source_sha256 = "..."
 ```
 
-## Running without Java
+## The AS3 compiler
 
-asc (AS3) needs Java; Rascal and swfasm without AS3 tags are native. Every test's compiled SWF is
-committed, so when Java is missing, an Asc or Swfasm step that needs it uses the committed `target`
-instead, if `source_sha256` matches the current options and sources. The whole suite then runs
-without Java:
-- sources unchanged: the committed SWF is used;
-- sources changed: the test fails, saying the SWF must be rebuilt with asc (Java);
-- no `source_sha256` yet: the test fails; `RUFFLE_RECORD_PRECOMPILED=1 cargo test -p tests` records
-  it, for tests whose committed SWF is known to match its sources (e.g. on a clean checkout).
+AS3 (an `Asc` compiler, or ActionScript 3 tags in a `Swfasm` source) is compiled by asc-rs
+(`tools/asc_rs`), a Rust port of asc 1.0 that runs in-process; no Java is needed. Its output is
+byte-identical to that of `asc.jar`, the Java compiler the tests used before, so the committed
+SWFs don't change when they are rebuilt. Like Rascal, it runs whenever a test runs, and the
+committed `target` is rewritten with its output.
 
-Whenever asc does run (Java installed) and succeeds, a recorded `source_sha256` is refreshed.
+`source_sha256` in an `Asc` entry dates from `asc.jar`: it is the SHA-256 of the options and
+sources `asc.jar` built the committed `target` from. The test runner ignores it. asc-rs's
+`asc-corpus` (see `tools/asc_rs/CORPUS.md`) uses the committed SWFs whose hash still matches their
+sources as references for its byte-for-byte comparison; once the sources change, the SWF is no
+longer an `asc.jar` reference.
 
 ## Multiple tests
 

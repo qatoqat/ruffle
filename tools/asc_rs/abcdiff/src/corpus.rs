@@ -173,7 +173,7 @@ pub struct Outcome {
 pub fn discover(repo: &Path) -> Vec<Item> {
     let mut items = Vec::new();
     let swfs = repo.join("tests/tests/swfs");
-    let import = repo.join("core/playerglobal_cache/playerglobal_avm2.abc");
+    let import = repo.join("tools/asc_rs/reference/playerglobal_avm2.abc");
     let mut tomls: Vec<PathBuf> = walkdir::WalkDir::new(&swfs)
         .into_iter()
         .filter_map(Result::ok)
@@ -269,8 +269,9 @@ fn asc_test_item(name: String, dir: &Path, c: &toml::Table, import: &Path) -> It
     }
 }
 
-/// `source_sha256` exactly as `tests/framework/src/compiler/precompiled.rs`
-/// computes it for an Asc compiler (the `{:?}` renderings of its options).
+/// `source_sha256` as the test runner recorded it for asc.jar builds (until
+/// asc-rs replaced asc.jar; see `tests/README.md`): SHA-256 over the `{:?}`
+/// renderings of an Asc compiler's options, then each script.
 fn asc_source_sha256(dir: &Path, c: &toml::Table, scripts: &[String]) -> Result<String, String> {
     let opt_str = |k: &str| c.get(k).and_then(toml::Value::as_str).map(str::to_owned);
     let opt_bool = |k: &str| c.get(k).and_then(toml::Value::as_bool);
@@ -316,8 +317,9 @@ fn abc_from_swf(path: &Path) -> Result<Vec<u8>, String> {
     extract::abc_from_file(path, 0)
 }
 
-/// Playerglobal as `core/build_playerglobal` compiles it, against the
-/// cached raw ABC (valid only while its key matches the sources).
+/// Playerglobal as `core/build_playerglobal` compiles it, against asc.jar's
+/// raw ABC in `tools/asc_rs/reference/` (valid only while its key matches the
+/// sources).
 fn playerglobal_item(repo: &Path, cache_abc: &Path) -> Item {
     let classes = repo.join("core/src/avm2/globals");
     let opts = Options {
@@ -328,7 +330,7 @@ fn playerglobal_item(repo: &Path, cache_abc: &Path) -> Item {
         out: Some("playerglobal_avm2".into()),
         ..Options::default()
     };
-    let key_file = repo.join("core/playerglobal_cache/playerglobal_avm2.key");
+    let key_file = repo.join("tools/asc_rs/reference/playerglobal_avm2.key");
     let reference = match (
         playerglobal_key(&classes),
         std::fs::read_to_string(&key_file),
@@ -354,7 +356,8 @@ fn playerglobal_item(repo: &Path, cache_abc: &Path) -> Item {
     }
 }
 
-/// `sources_key` of `core/build_playerglobal/src/avm2.rs` (FNV-1a 64).
+/// The key of `tools/asc_rs/reference/playerglobal_avm2.key`: FNV-1a 64 of every
+/// file under `dir` (relative path, NUL, length, contents), in sorted order.
 fn playerglobal_key(dir: &Path) -> Result<u64, String> {
     let mut files: Vec<PathBuf> = walkdir::WalkDir::new(dir)
         .into_iter()

@@ -478,7 +478,7 @@ fn a_bad_index_gives_null_and_pops_the_scopes_down_to_the_global() {
 fn imports_playerglobal() {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../../core/playerglobal_cache/playerglobal_avm2.abc"
+        "/../reference/playerglobal_avm2.abc"
     );
     let bytes = std::fs::read(path).expect("playerglobal_avm2.abc");
     let (mut sess, import) = session();

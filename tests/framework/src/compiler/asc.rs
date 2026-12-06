@@ -2,13 +2,14 @@ use crate::compiler::SwfCompiler;
 use crate::util::read_bytes;
 use crate::util::write_bytes_and_verify_if_changed;
 use anyhow::anyhow;
+use asc_compiler::{Options, Source, SourceLoader, panic_message, run_on_compiler_stack};
 use ruffle_core::Color;
 use ruffle_core::swf::{
     Compression, DoAbc2, DoAbc2Flag, FileAttributes, Fixed8, Header, Rectangle, SwfStr,
     SymbolClassLink, Tag, Twips,
 };
 use serde::Deserialize;
-use tempfile::TempDir;
+use std::path::Path;
 use vfs::VfsPath;
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -35,8 +36,9 @@ pub struct AscOptions {
     pub use_network: Option<bool>,
     pub optimize: Option<bool>,
     pub debug: Option<bool>,
-    /// SHA-256 of the sources the committed `target` was built from (see
-    /// `SwfCompilerOptions::source_sha256`): lets the tests run without Java.
+    /// Provenance, not read by the test runner: SHA-256 of the options and sources that asc.jar
+    /// (the Java compiler asc-rs replaced) built the committed `target` from. asc-rs's
+    /// `asc-corpus` uses the SWFs whose hash still matches as references; see `tests/README.md`.
     pub source_sha256: Option<String>,
 }
 
@@ -105,47 +107,65 @@ pub struct AscCompiler {
 
 impl SwfCompiler for AscCompiler {
     fn compile(self: Box<Self>, root_dir: &VfsPath, verify_if_changed: bool) -> anyhow::Result<()> {
-        let tmp_dir = TempDir::new().unwrap();
-        let tmp_dir = tmp_dir.as_ref();
-
-        let mut java_args = vec!["-AS3", "-md", "-import", ruffle_core::PLAYERGLOBAL_ABC_PATH];
+        // The command line the tests have always given asc.jar's `Main` (which ignores
+        // `-optimize`), compiled in-process by asc-rs with the scripts read from `root_dir`.
+        let mut args = vec!["-AS3", "-md", "-import", ruffle_core::PLAYERGLOBAL_ABC_PATH];
 
         if self.optimize {
-            java_args.push("-optimize");
+            args.push("-optimize");
         }
 
         if self.debug {
-            java_args.push("-d");
+            args.push("-d");
         }
 
         let class_script = format!("{}.as", self.class);
 
         for script in &self.scripts {
-            let src = root_dir.join(script)?;
-            let dest = tmp_dir.join(script);
-            if let Some(parent) = dest.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            std::fs::write(&dest, read_bytes(&src)?)?;
-
             if script != &class_script {
-                java_args.push("-in");
-                java_args.push(script);
+                args.push("-in");
+                args.push(script);
             }
         }
 
-        java_args.push(&class_script);
+        args.push(&class_script);
 
-        let mut asc_config = asc::AscConfig::new(java_args);
-        asc_config.working_directory(tmp_dir);
-        asc::run_asc(asc_config)?;
-
-        let abc_bytes = std::fs::read(tmp_dir.join(format!("{}.abc", self.class)))?;
+        let args: Vec<String> = args.into_iter().map(str::to_owned).collect();
+        let opts = Options::from_main_args(&args).map_err(|e| anyhow!("asc: {e}"))?;
+        let loader = VfsLoader(root_dir);
+        let abc_bytes = match run_on_compiler_stack(|| {
+            asc_compiler::compile(&opts, Source::new(&class_script), &loader)
+        }) {
+            Ok(Ok(output)) => output.abc,
+            Ok(Err(failure)) => return Err(anyhow!("Compiling failed:\n{failure}")),
+            Err(panic) => {
+                return Err(anyhow!("asc: internal error: {}", panic_message(&*panic)));
+            }
+        };
         let swf_bytes = self.build_swf(&abc_bytes)?;
 
         let output_path = root_dir.join(&self.target)?;
 
         write_bytes_and_verify_if_changed(&output_path, &swf_bytes, verify_if_changed)
+    }
+}
+
+/// Reads the scripts (relative paths) from the test's directory, and playerglobal (an absolute
+/// path) from the file system.
+struct VfsLoader<'a>(&'a VfsPath);
+
+impl SourceLoader for VfsLoader<'_> {
+    fn load(&self, path: &Path) -> std::io::Result<Vec<u8>> {
+        if path.is_absolute() {
+            return std::fs::read(path);
+        }
+        let path = path
+            .to_str()
+            .ok_or_else(|| std::io::Error::other(format!("not UTF-8: {}", path.display())))?;
+        self.0
+            .join(path)
+            .and_then(|p| read_bytes(&p))
+            .map_err(std::io::Error::other)
     }
 }
 

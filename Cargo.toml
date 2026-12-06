@@ -45,6 +45,8 @@ members = [
     "tools/asc_rs/xtask",
     "tools/fuzzer",
     "tools/stub-report",
+
+    "vendor/swfasm",
 ]
 default-members = ["desktop"]
 resolver = "2"
@@ -162,6 +164,11 @@ assigning_clones = "allow"       # Sometimes useful, but more often than not it 
 byte_char_slices = "allow"       # Less expressive: Suggests `b"abc"` byte string literal instead of an explicit
                                  # `[b'a', b'b', b'c']` array. The array form is clearer when the elements
                                  # represent a set of alternatives (any-of) rather than a byte sequence.
+
+# swfasm with asc running in-process through asc-rs instead of asc.jar on Java
+# (see vendor/swfasm/RUFFLE_PATCH.md).
+[patch.crates-io]
+swfasm = { path = "vendor/swfasm" }
 
 # Don't optimize build scripts and macros.
 [profile.release.build-override]

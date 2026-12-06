@@ -12,3 +12,4 @@ workspace = true
 
 [dependencies]
 anyhow = { workspace = true }
+asc_compiler = { path = "../asc_rs/compiler" }

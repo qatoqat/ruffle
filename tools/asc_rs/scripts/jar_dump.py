@@ -3,7 +3,7 @@
 # compiler (asc 1.0, flex-sdk/modules/asc). The original is licensed to the
 # Apache Software Foundation (ASF) under the Apache License, Version 2.0;
 # see http://www.apache.org/licenses/LICENSE-2.0 and the flex-sdk NOTICE file.
-"""Jar oracle (WP0g, DESIGN.md §0.9, §5): compare tools/asc/asc.jar with the Java source.
+"""Jar oracle (WP0g, DESIGN.md §0.9, §5): compare tools/asc_rs/reference/asc.jar with the Java source.
 
 No JVM is used: the jar is read with `zipfile` and a small classfile parser, the Java
 source with a small tokenizer and member scanner. The jar was built with full debug
@@ -45,7 +45,7 @@ from collections import Counter, defaultdict
 
 HOME = os.path.expanduser("~")
 DEFAULT_REPO = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
-DEFAULT_JAR = os.path.join(DEFAULT_REPO, "tools", "asc", "asc.jar")
+DEFAULT_JAR = os.path.join(DEFAULT_REPO, "tools", "asc_rs", "reference", "asc.jar")
 DEFAULT_JAVA = os.path.join(HOME, "Code", "ref", "flex-sdk", "modules", "asc", "src", "java")
 
 # Java files (top-level class names, by binary-name prefix) that DESIGN.md §3 leaves out of
@@ -2228,7 +2228,7 @@ def source_metadata(paths):
 def cmd_metadata(args):
     repo = args.repo
     # Playerglobal.
-    pg = os.path.join(repo, "core", "playerglobal_cache", "playerglobal_avm2.abc")
+    pg = os.path.join(repo, "tools", "asc_rs", "reference", "playerglobal_avm2.abc")
     if os.path.exists(pg):
         with open(pg, "rb") as f:
             abc = parse_abc(f.read())

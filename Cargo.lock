@@ -246,6 +246,7 @@ name = "asc"
 version = "0.8.0"
 dependencies = [
  "anyhow",
+ "asc_compiler",
 ]
 
 [[package]]
@@ -5127,7 +5128,7 @@ version = "0.8.0"
 dependencies = [
  "anyhow",
  "approx",
- "asc",
+ "asc_compiler",
  "async-channel",
  "cfg-expr",
  "chrono",
@@ -5874,15 +5875,15 @@ dependencies = [
 [[package]]
 name = "swfasm"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c8d0e8bfd6b9045fdda3afdf04e9c717917cd6df199f5710728da715f756f8b3"
 dependencies = [
  "anyhow",
+ "asc_compiler",
+ "libtest-mimic",
  "rascal",
  "ron",
  "serde",
  "swf 0.4.0 (registry+https://github.com/rust-lang/crates.io-index)",
- "tempfile",
+ "walkdir",
 ]
 
 [[package]]

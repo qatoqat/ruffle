@@ -32,7 +32,7 @@ python3 -I scripts/hello_path.py --core   # §4 tables
 python3 -I scripts/hello_path.py          # §5
 ```
 
-The script reads `tools/asc/asc.jar` with `scripts/jar_dump.py` (no JVM is needed) and the
+The script reads `tools/asc_rs/reference/asc.jar` with `scripts/jar_dump.py` (no JVM is needed) and the
 `// java:` tags of the crates. If you add a stub, its `@line` appears the next time the
 script runs.
 

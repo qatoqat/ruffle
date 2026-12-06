@@ -1,0 +1,43 @@
+# swfasm 0.2.0 (https://github.com/kjarosh/swfasm, commit f2b543e922c5), vendored with a Ruffle
+# patch: asc runs in-process through asc-rs instead of asc.jar on Java. See RUFFLE_PATCH.md.
+
+[package]
+name = "swfasm"
+version = "0.2.0"
+authors = ["Kamil Jarosz <kjarosh256@gmail.com>"]
+edition = "2024"
+rust-version = "1.95"
+description = "A compiler that turns a textual representation into SWF files"
+readme = "README.md"
+keywords = ["swf", "flash", "assembler", "compiler", "ron"]
+categories = ["compilers", "encoding"]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/kjarosh/swfasm"
+publish = false
+
+[dependencies]
+anyhow = "1.0"
+# RUFFLE PATCH: asc-rs instead of tempfile (and Java).
+asc_compiler = { path = "../../tools/asc_rs/compiler", optional = true }
+rascal = { version = "0.3.6", optional = true }
+ron = "0.12.2"
+serde = { version = "1.0.228", features = ["derive"] }
+swf = "0.4.0"
+
+[features]
+default = ["asc", "rascal"]
+# Utilities for reading files from the file system. Without it, the library
+# doesn't use paths at all.
+fs = []
+# Compiling ActionScript with Rascal, enabled by default. Without it, sources
+# that use Rascal fail to compile.
+rascal = ["dep:rascal"]
+# Compiling ActionScript 3 with asc (RUFFLE PATCH: asc-rs, no Java). Without
+# it, sources that use asc fail to compile.
+asc = ["fs", "dep:asc_compiler"]
+# Includes the vendored playerglobal (RUFFLE PATCH: no asc.jar).
+asc-vendored = ["asc"]
+
+[dev-dependencies]
+libtest-mimic = "0.8.2"
+walkdir = "2.5.0"

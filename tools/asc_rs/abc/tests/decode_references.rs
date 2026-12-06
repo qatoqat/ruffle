@@ -6,7 +6,7 @@
 //! WP A1 acceptance: the Decoder (with its Scanner and ConstantPool) reads
 //! every reference ABC without error — each `DoAbc`/`DoAbc2` of the
 //! `test.swf` of every test compiled by Asc, and
-//! `core/playerglobal_cache/playerglobal_avm2.abc` — and visits every
+//! `tools/asc_rs/reference/playerglobal_avm2.abc` — and visits every
 //! section the way the Encoder does (two opcode passes). It also merges each
 //! ABC's constant pool through `IndexHistory`, numbers every entry, and
 //! checks that the written pool reads back with the same strings.
@@ -238,7 +238,7 @@ fn check_pool(name: &str, pool: &ConstantPool) {
 
 #[test]
 fn decodes_playerglobal() {
-    let path = ruffle_root().join("core/playerglobal_cache/playerglobal_avm2.abc");
+    let path = ruffle_root().join("tools/asc_rs/reference/playerglobal_avm2.abc");
     let abc = std::fs::read(&path).expect("read playerglobal_avm2.abc");
     let c = check_abc("playerglobal_avm2.abc", &abc);
     // PORTING.md §5.5: 474 classes and 40 metadata entries.

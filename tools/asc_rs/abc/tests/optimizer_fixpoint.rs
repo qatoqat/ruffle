@@ -34,7 +34,7 @@ fn first_difference(expected: &[u8], actual: &[u8]) -> Option<String> {
 
 #[test]
 fn playerglobal_is_a_fixpoint() {
-    let path = ruffle_root().join("core/playerglobal_cache/playerglobal_avm2.abc");
+    let path = ruffle_root().join("tools/asc_rs/reference/playerglobal_avm2.abc");
     let reference = std::fs::read(&path).expect("read playerglobal_avm2.abc");
     let optimized = optimize(&reference).expect("optimize playerglobal");
     if let Some(diff) = first_difference(&reference, &optimized) {

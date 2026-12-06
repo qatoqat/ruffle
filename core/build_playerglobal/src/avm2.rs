@@ -81,41 +81,13 @@ pub fn build_avm2_playerglobal(
 
     asc_config.custom_main_class("macromedia.asc.embedding.ScriptCompiler");
 
+    // asc (asc-rs, in-process) writes 'playerglobal_avm2.abc' into `out_dir`.
+    asc::run_asc(asc_config)?;
     let playerglobal = out_dir.join("playerglobal_avm2");
-
-    // asc.jar needs Java. Its output depends only on the AS3 sources, so it is kept in the
-    // repository with a key of those sources: a build whose key matches reuses it, and only a
-    // change to `core/src/avm2/globals/` runs asc (and refreshes the cache).
-    let cache_dir = repo_root.join("core/playerglobal_cache");
-    let cache_abc = cache_dir.join("playerglobal_avm2.abc");
-    let cache_key = cache_dir.join("playerglobal_avm2.key");
-    let key = format!("{:016x}\n", sources_key(&classes_dir)?);
-    let cached = std::fs::read_to_string(&cache_key).is_ok_and(|k| k == key) && cache_abc.is_file();
-    if cached {
-        std::fs::copy(&cache_abc, playerglobal.with_extension("abc"))?;
-    } else {
-        // This will create 'playerglobal_avm2.abc', 'playerglobal_avm2.cpp', and
-        // 'playerglobal_avm2.h' in `out_dir`
-        asc::run_asc(asc_config).map_err(|e| {
-            format!(
-                "{e}\nThe cached playerglobal ABC in core/playerglobal_cache/ does not match the \
-                 AS3 sources in core/src/avm2/globals/, so asc.jar (Java) has to compile them once."
-            )
-        })?;
-        // Cleanup the temporary files written out by 'asc.jar'
-        std::fs::remove_file(playerglobal.with_extension("cpp"))?;
-        std::fs::remove_file(playerglobal.with_extension("h"))?;
-        // Best effort: a read-only checkout still builds, it just runs asc again next time.
-        if std::fs::create_dir_all(&cache_dir).is_ok()
-            && std::fs::copy(playerglobal.with_extension("abc"), &cache_abc).is_ok()
-        {
-            let _ = std::fs::write(&cache_key, &key);
-        }
-    }
 
     let mut bytes = std::fs::read(playerglobal.with_extension("abc"))?;
 
-    // Keep a copy of the raw ABC for use as an asc.jar import library.
+    // Keep a copy of the raw ABC for use as an asc import library.
     std::fs::rename(
         playerglobal.with_extension("abc"),
         out_dir.join("playerglobal_import.abc"),
@@ -138,35 +110,6 @@ pub fn build_avm2_playerglobal(
     swf::write_swf(&header, &tags, out_file)?;
 
     Ok(())
-}
-
-/// A stable key (FNV-1a, 64-bit) of every file under `dir`: relative paths and contents, in
-/// sorted order. `std`'s hashers are not guaranteed stable across Rust releases.
-fn sources_key(dir: &Path) -> Result<u64, Box<dyn std::error::Error>> {
-    let mut files = Vec::new();
-    for entry in WalkDir::new(dir) {
-        let entry = entry?;
-        if entry.file_type().is_file() {
-            files.push(entry.into_path());
-        }
-    }
-    files.sort();
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    let mut feed = |bytes: &[u8]| {
-        for &b in bytes {
-            hash ^= u64::from(b);
-            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-        }
-    };
-    for path in files {
-        let rel = path.strip_prefix(dir)?.to_string_lossy().replace('\\', "/");
-        let data = std::fs::read(&path)?;
-        feed(rel.as_bytes());
-        feed(&[0]);
-        feed(&(data.len() as u64).to_le_bytes());
-        feed(&data);
-    }
-    Ok(hash)
 }
 
 // Resolve the 'name' field of a `Multiname`. This only handles the cases

@@ -525,7 +525,7 @@ behaviour. `jar_dump.py dead` lists all 390 ranges. The switches involved:
 `python3 jar_dump.py metadata` decodes the `metadata_info` table and every trait's metadata
 references.
 
-- **`core/playerglobal_cache/playerglobal_avm2.abc`** (abc 46.16, 474 classes, parsed to the
+- **`tools/asc_rs/reference/playerglobal_avm2.abc`** (abc 46.16, 474 classes, parsed to the
   end). It has 40 `metadata_info` entries:
   - `API` ×32: keyless, with values `661`…`724`;
   - `Ruffle` ×8: keyless, with values `Abstract`, `CallHandler`, `ConstructOnCall`,

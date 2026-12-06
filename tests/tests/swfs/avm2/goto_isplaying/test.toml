@@ -4,5 +4,4 @@ known_failure = true
 [[compilers]]
 type = "Swfasm"
 target = "test.swf"
-source_sha256 = "5f34e4191bd1c84321a85fb74f600f3592ec61c98720d9b829f5e2525ca892a9"
 source = "test.swfasm"

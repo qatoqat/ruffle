@@ -5,7 +5,7 @@
 # see http://www.apache.org/licenses/LICENSE-2.0 and the flex-sdk NOTICE file.
 """HELLO_PATH appendix generator (WP0h, DESIGN.md §5).
 
-Computes, from the call graph of tools/asc/asc.jar (read with scripts/jar_dump.py, no
+Computes, from the call graph of tools/asc_rs/reference/asc.jar (read with scripts/jar_dump.py, no
 JVM), a *superset* of the Java methods reached when `Main` compiles the smallest Asc
 test (tests/tests/swfs/avm2/uncaught_error_basic), and maps each one to its Rust stub
 through the `// java:` tags of the crates.

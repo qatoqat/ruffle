@@ -119,7 +119,8 @@ Each fact below was checked in the source or the jar. Each one constrains a desi
   does not use them.
 - Non-English message tables. Shell, BatchCompiler, SanityCompilerHandler, CompilerPlug, profilers,
   `show_instructions`/IL listings, `.h`/`.cpp` native table output (build_playerglobal deletes it;
-  a stub flag reports "unsupported"), and SwfMaker / `-swf` (callers wrap the ABC themselves).
+  a stub flag reports "unsupported"). (SwfMaker / `-swf` was a non-goal until glacier needed it
+  without Java: ported in §9.4.)
 - Fixing asc bugs. Quirks are reproduced and marked `// QUIRK:`.
 
 ### Acceptance milestones (user-defined)
@@ -721,7 +722,8 @@ tools/asc_rs/
 | Main.java | I | `asc_compiler::options` + `bin/asc.rs` |
 | CompilerHandler.java, IncludeInfo.java, ConfigVar.java, CompilerState.java | I | `asc_compiler::loader` (`SourceLoader`), `asc_sema::session::ConfigVar`, `asc_compiler::render` |
 | ErrorConstants.java, WarningConstants.java | I (data) | `asc_syntax::diag::codes` = `asc_sema::diag::codes` (generated, EN only) |
-| LintEvaluator, BatchCompiler, Shell, SanityCompilerHandler, CompilerPlug, SwfMaker | — | out of scope |
+| SwfMaker.java, `Compiler.makeSwf` | F | `asc_compiler::swf` (§9.4) |
+| LintEvaluator, BatchCompiler, Shell, SanityCompilerHandler, CompilerPlug | — | out of scope |
 
 **asc/util**
 | Java | Z | Rust |
@@ -985,6 +987,9 @@ The **CLI** `asc` is argv-compatible with `java -jar asc.jar` (`Main`), and
 `asc --script-compiler …` matches `macromedia.asc.embedding.ScriptCompiler`.
 
 ### Callers
+*Done (M1/M2): every Java caller now runs asc-rs in-process; what was actually built differs
+from the plan below in places, see §9.5.*
+
 1. **`tools/asc`**
    - `AscConfig`, `custom_main_class`, `working_directory` and `run_asc` keep their signatures.
    - `run_asc` dispatches in-process on the main class to `asc_compiler`, and writes `<out>.abc`
@@ -1259,3 +1264,80 @@ these committed SWFs instead of failing for want of a hash (the intent of 05f814
 
 **Open, with owners.** As §9.2, except that the 18 items now have references: their L2 still
 needs a renderer-enabled test binary (WP-X/L), but they are already at L4.
+
+### 9.4 `-swf` (SwfMaker) record
+
+**Change.** `-swf classname,width,height[,fps][,-g][,-usenetwork][,-brokerLocalConnection]
+[,-brokerProductManager]` is ported (`asc_compiler::swf`, Zone F: SwfMaker.java and
+`Compiler.makeSwf`; `jar_dump.py diff --all` on SwfMaker, Compiler and Main: no findings).
+`Options::swf` holds the text; `Output::swf` the `SwfFile` (path, bytes) or `SwfError`.
+- `Main`: the ABC is still written; the `.abc, N bytes written` line is replaced by
+  `<name>.swf, N bytes written` (the blank line stays); `-swf ""` means no SWF; `-g` anywhere
+  in the value sets `-d` (Main.java:219). Version 10 for AVM2 (default), 9 for `-avmtarget 1`.
+- `ScriptCompiler`: writes the SWF instead of the ABC to `<outdir>/<out>.swf`.
+- Invalid field count: asc's `ERROR: invalid -swf options…`, compile goes on. A non-numeric
+  field is Java's uncaught `NumberFormatException`: the CLI prints its first line and exits 1,
+  skipping the remaining files (and ScriptCompiler's `Files:` line).
+- Quirks kept: `PutBits` never masks (`0xFFFFFFFF >> k` is `-1`), short tag lengths are ORed
+  into the code unchecked, `width*20` wraps.
+
+**Acceptance.** In a scratch copy of glacier/launcher, the asc-rs `asc` with build.sh's
+arguments produces `Launcher.swf` (10784 bytes) and `Ui.swf` (40669 bytes) byte-identical to
+the committed `launcher.swf` and `ui.swf`. Unit tests: `swf::tests` (layout, debug tags, bit
+quirks, option parsing), `compile::tests::swf_wraps_the_abc_next_to_it`,
+`script::tests::swf_replaces_the_abc`, `options::tests::swf_options_are_kept_as_given`.
+
+**Accepted deviations.** `Integer.parseInt`'s non-ASCII Unicode digits are rejected; a width or
+height whose `*20` wraps to `i32::MIN` encodes (Java's `CountBits` never terminates); the
+`NumberFormatException` stack trace is one line.
+
+### 9.5 Java callers replaced (§7, M1/M2)
+
+**Change.** Nothing in the build or the tests runs Java any more.
+- **`tools/asc`**: `AscConfig` and `run_asc` keep their signatures. `run_asc` runs `Main`
+  (default) or `ScriptCompiler` (`custom_main_class`) in-process through `asc_compiler` on the
+  compiler stack, resolves relative paths against `working_directory` (a `SourceLoader`, no
+  `chdir`), and writes `out_path`. Unlike asc.jar it fails on compile errors (with the rendered
+  diagnostics) instead of exiting 0. No `.h`/`.cpp` placeholders: nothing needs them. `jar_path()`
+  is gone (its only user was the swfasm config) and there is no `java` feature.
+- **`core/build_playerglobal`**: same `ScriptCompiler` arguments through `asc::run_asc`.
+  `core/playerglobal_cache` is dropped as a fast path: compiling takes 1.6 s at opt-level 0 (the
+  build-script profile; 0.2 s optimized). `playerglobal_avm2.swf` stays byte-identical
+  (sha256 `6e59e379…`), the raw ABC equals asc.jar's.
+- **Reference files**: the old cache (asc.jar's playerglobal ABC + key) and `asc.jar` (read by
+  `jar_dump.py`, never run) moved to `tools/asc_rs/reference/` with a README; corpus, the
+  `asc_abc`/`asc_sema` tests and the scripts point there. The key was recomputed once, for the
+  globals `README.md` edit (not a compiler input).
+- **`tests/framework`**: `compiler/asc.rs` calls `asc_compiler::compile` with the same `Main`
+  arguments and a VFS-backed `SourceLoader` (no temp dir). The precompiled fallback
+  (`precompiled.rs`, `RUFFLE_RECORD_PRECOMPILED`) is removed, as redundant: the compiler is
+  always there (all 312 compiled tests rebuild in 21 s serially, debug) and the planned
+  `RUFFLE_ASC_RECOMPILE` is moot. `source_sha256` stays in the `Asc` entries as asc.jar
+  provenance only (the runner ignores it; `asc-corpus` uses it to pick references); the three
+  `Swfasm` entries lost theirs (nothing reads them). `tests/README.md` "The AS3 compiler"
+  replaces "Running without Java".
+- **swfasm**: vendored at `vendor/swfasm` (not under `tools/asc_rs`: it is a Ruffle dependency),
+  a workspace member, `[patch.crates-io]`. `src/asc.rs` hands the scripts to
+  `asc_compiler::compile` in a `MemLoader` with the same `-AS3 -md -import … [-optimize] [-d]
+  -in …` line; `AscConfig` lost `jar`. `vendor/swfasm/RUFFLE_PATCH.md` lists the patch.
+- Docs: `README.md`, `web/README.md`, `core/src/avm2/globals/README.md` no longer ask for Java.
+
+**Acceptance.** `tests compile` (all 312 tests with compilers) rewrites every committed SWF
+byte-identically (`git status` clean); the vendored swfasm's own suite (85 tests, exact ABC bytes
+for `Asc` data) passes; `asc-corpus --no-write`: L4 167/167; `cargo check --workspace
+--all-targets` passes.
+
+### 9.6 M1, M2, M3 accepted
+
+- **M1** (`cargo test --release -p tests --test tests`): `--compile-mode compile-and-verify`
+  (every Asc/swfasm test recompiled by asc-rs and compared with its committed SWF), the default
+  `compile-silently` and `use-precompiled` all give 4361 passed, 0 failed, 368 ignored, with the
+  same ignored set; no committed SWF changes. Recompiling costs ~0.5 s of a 15 s run.
+- **M2**: with no playerglobal cache, `ruffle_core`'s build script compiles playerglobal from
+  source: `playerglobal_avm2.swf` byte-identical to the cache-based build of b4ad288ec (sha256
+  `6e59e379…`), `playerglobal_import.abc` == the old cached ABC. Build-script run 0.13 s → 1.43 s
+  (debug), only when `core/src/avm2/globals/` changes; a clean `build_playerglobal` build adds the
+  asc-rs crates (~7 s of CPU, on the critical path: 6.9 s → 8.2 s wall).
+- **M3**: glacier's `launcher/build.sh` (branch `asc-rs` of glacier) runs `asc` from
+  `tools/asc_rs` with its old arguments: `launcher.swf` (10784 B) and `ui.swf` (40669 B)
+  byte-identical to the committed asc.jar builds, with either Ruffle's playerglobal.
