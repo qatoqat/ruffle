@@ -1,4 +1,5 @@
 use crate::avm1;
+use crate::avm1::activation::BodyScan;
 use crate::avm1::function::ExecutionReason;
 use crate::avm1::globals::create_globals;
 use crate::avm1::globals::object::broadcast_internal;
@@ -57,10 +58,6 @@ impl<'gc> GlobalEnv<'gc> {
 /// nested natives, and a 2 MB test thread just barely. A movie asking for 65535 levels
 /// overflowed the stack instead of ending with the recursion error.
 const MAX_SAFE_RECURSION_DEPTH: u16 = 1024;
-
-/// A `DefineFunction` body checked for `inexact::SKIP_ARGUMENTS`: a copy of the body, and the
-/// constant pool indices it pushes, or `None` if it may use `arguments`.
-pub(crate) type ArgumentsScan = (Box<[u8]>, Option<Vec<u16>>);
 
 #[derive(Collect)]
 #[collect(no_drop)]
@@ -131,11 +128,10 @@ pub struct Avm1<'gc> {
     /// `avm1::property_decl::define_lazy_proto_properties`.
     lazy_initialized_prototypes: Vec<ObjectWeak<'gc>>,
 
-    /// `DefineFunction` bodies (by address and length) checked for `inexact::SKIP_ARGUMENTS`: a
-    /// copy of the body, and the constant pool indices it pushes, or `None` if it may use
-    /// `arguments`.
+    /// Function bodies, by address and length, checked for `inexact::SKIP_ARGUMENTS` and
+    /// `inexact::SKIP_SUPER`.
     #[collect(require_static)]
-    pub(crate) arguments_scans: HashMap<(usize, usize), ArgumentsScan>,
+    pub(crate) body_scans: HashMap<(usize, usize), BodyScan>,
 
     /// `ConstantPool` actions already turned into interned strings, by the address of their
     /// first string and their string count: frame scripts and clip events run theirs every
@@ -173,7 +169,7 @@ impl<'gc> Avm1<'gc> {
         Self {
             player_version,
             has_pending_removals: false,
-            arguments_scans: HashMap::new(),
+            body_scans: HashMap::new(),
             constant_pools: HashMap::new(),
             constant_pool_tick: 0,
             constant_pool: Gc::new(gc_context, Box::new([])),

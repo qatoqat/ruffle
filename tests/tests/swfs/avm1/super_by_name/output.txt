@@ -1,0 +1,12 @@
+Base(0)
+Base(2)
+direct: Base.hi direct sub
+built: object Base.hi built sub
+path: function
+nested: object undefined
+saved: Base.hi saved sub
+inWith: Base.hi with sub
+inCatch: Base.hi catch sub
+assigned: replaced
+unused: unused sub
+on the timeline: undefined

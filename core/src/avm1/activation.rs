@@ -1047,23 +1047,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         let swf_version = self.swf_version();
         let func_data = parent_data.to_unbounded_subslice(action.actions);
         let constant_pool = self.constant_pool();
-        if v1 && crate::inexact::on(crate::inexact::SKIP_ARGUMENTS) {
-            let body = action.actions;
-            let scans = &mut self.context.avm1.arguments_scans;
-            let key = (body.as_ptr() as usize, body.len());
-            if scans.get(&key).is_none_or(|(copy, _)| **copy != *body) {
-                scans.insert(key, (body.into(), arguments_unused(body)));
-            }
-            let unused = scans[&key].1.as_ref().is_some_and(|indices| {
-                indices.iter().all(|&i| match constant_pool.get(i as usize) {
-                    Some(s) => !s.as_wstr().to_utf8_lossy().to_ascii_lowercase().contains("arguments"),
-                    None => true,
-                })
-            });
-            if unused {
-                action.flags |= swf::avm1::types::FunctionFlags::SUPPRESS_ARGUMENTS;
-            }
-        }
+        action.flags |= self.unused_specials(&action, v1);
         let bc = self.base_clip.object1_or_bare(self.gc());
         let func = Avm1Function::from_swf_function(
             self.gc(),
@@ -1097,6 +1081,35 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         }
 
         Ok(FrameControl::Continue)
+    }
+
+    /// The `SUPPRESS_*` flags of the specials a new function would get as named locals but never
+    /// reads by name, as far as a scan of its body can tell (`inexact::SKIP_ARGUMENTS` and
+    /// `inexact::SKIP_SUPER`).
+    fn unused_specials(&mut self, action: &DefineFunction2, v1: bool) -> FunctionFlags {
+        let mut unused = FunctionFlags::empty();
+        if v1 && crate::inexact::on(crate::inexact::SKIP_ARGUMENTS) {
+            unused |= FunctionFlags::SUPPRESS_ARGUMENTS;
+        }
+        // A `super` in a register, or none at all, is left as it is.
+        if crate::inexact::on(crate::inexact::SKIP_SUPER)
+            && !action
+                .flags
+                .intersects(FunctionFlags::PRELOAD_SUPER | FunctionFlags::SUPPRESS_SUPER)
+        {
+            unused |= FunctionFlags::SUPPRESS_SUPER;
+        }
+        if unused.is_empty() {
+            return unused;
+        }
+
+        let body = action.actions;
+        let scans = &mut self.context.avm1.body_scans;
+        let key = (body.as_ptr() as usize, body.len());
+        if scans.get(&key).is_none_or(|scan| *scan.body != *body) {
+            scans.insert(key, BodyScan::new(body));
+        }
+        unused & scans[&key].unused_specials(&self.constant_pool)
     }
 
     fn action_define_local(&mut self) -> Result<FrameControl<'gc>, Error<'gc>> {
@@ -3354,15 +3367,60 @@ impl<'a, 'gc> Activation<'a, 'gc> {
     }
 }
 
-/// The constant pool indices a `DefineFunction` body pushes, or `None` if it may read `arguments`:
-/// the text appears in it, or a variable is looked up by a name built at run time.
-fn arguments_unused(body: &[u8]) -> Option<Vec<u16>> {
-    if body.windows(9).any(|w| w.eq_ignore_ascii_case(b"arguments")) {
-        return None;
+/// What a function body can read by name, for `inexact::SKIP_ARGUMENTS` and
+/// `inexact::SKIP_SUPER`.
+pub(crate) struct BodyScan {
+    /// A copy of the body: scans are looked up by address, which another body may reuse.
+    body: Box<[u8]>,
+
+    /// The constant pool indices the body pushes, or `None` if it looks a variable up by a name
+    /// built at run time (which could be any).
+    constants: Option<Vec<u16>>,
+
+    /// The `SUPPRESS_*` flags of the specials whose names don't appear in the body itself.
+    unmentioned: FunctionFlags,
+}
+
+impl BodyScan {
+    const SPECIALS: [(FunctionFlags, &'static [u8]); 2] = [
+        (FunctionFlags::SUPPRESS_ARGUMENTS, b"arguments"),
+        (FunctionFlags::SUPPRESS_SUPER, b"super"),
+    ];
+
+    fn new(body: &[u8]) -> Self {
+        let mut constants = vec![];
+        Self {
+            body: body.into(),
+            constants: scan_block(body, &mut constants).map(|()| constants),
+            unmentioned: Self::unmentioned_in(WStr::from_units(body)),
+        }
     }
-    let mut indices = vec![];
-    scan_block(body, &mut indices)?;
-    Some(indices)
+
+    /// The flags of the specials whose names don't appear anywhere in `text`, in any case.
+    fn unmentioned_in(text: &WStr) -> FunctionFlags {
+        Self::SPECIALS
+            .into_iter()
+            .filter(|(_, name)| {
+                let name = WStr::from_units(*name);
+                !(name.len()..=text.len())
+                    .any(|end| text[end - name.len()..end].eq_ignore_case(name))
+            })
+            .map(|(flag, _)| flag)
+            .collect()
+    }
+
+    /// The flags of the specials a function with this body and constant pool never reads.
+    fn unused_specials(&self, pool: &[AvmAtom<'_>]) -> FunctionFlags {
+        let Some(constants) = &self.constants else {
+            return FunctionFlags::empty();
+        };
+        constants
+            .iter()
+            .filter_map(|&i| pool.get(usize::from(i)))
+            .fold(self.unmentioned, |unused, name| {
+                unused & Self::unmentioned_in(name.as_wstr())
+            })
+    }
 }
 
 fn scan_block(code: &[u8], indices: &mut Vec<u16>) -> Option<()> {
@@ -3389,7 +3447,7 @@ fn scan_block(code: &[u8], indices: &mut Vec<u16>) -> Option<()> {
             A::If(swf::avm1::types::If { offset }) | A::Jump(swf::avm1::types::Jump { offset }) => {
                 targets.push(end + offset as isize)
             }
-            A::GetVariable | A::CallFunction | A::Delete2 => {
+            A::GetVariable | A::CallFunction | A::Delete2 | A::Enumerate => {
                 if !after_name {
                     return None;
                 }
@@ -3414,4 +3472,51 @@ fn scan_block(code: &[u8], indices: &mut Vec<u16>) -> Option<()> {
         usize::try_from(t).is_ok_and(|t| starts.contains(&t) && !lookups.contains(&t))
     })
     .then_some(())
+}
+
+#[cfg(test)]
+mod body_scan_tests {
+    use super::{BodyScan, FunctionFlags};
+
+    const ARGUMENTS: FunctionFlags = FunctionFlags::SUPPRESS_ARGUMENTS;
+    const SUPER: FunctionFlags = FunctionFlags::SUPPRESS_SUPER;
+    const GET_VARIABLE: u8 = 0x1C;
+    const ADD_2: u8 = 0x47;
+    const ENUMERATE: u8 = 0x46;
+
+    /// `Push` of one string.
+    fn push(s: &str) -> Vec<u8> {
+        let len = (s.len() + 2) as u8;
+        [&[0x96, len, 0, 0], s.as_bytes(), &[0]].concat()
+    }
+
+    /// An anonymous `DefineFunction` without parameters.
+    fn define_function(body: &[u8]) -> Vec<u8> {
+        [&[0x9B, 5, 0, 0, 0, 0, body.len() as u8, 0], body].concat()
+    }
+
+    fn unused(body: &[u8]) -> FunctionFlags {
+        BodyScan::new(body).unused_specials(&[])
+    }
+
+    #[test]
+    fn specials_named_in_the_body_are_kept() {
+        let get = |name| [push(name), vec![GET_VARIABLE]].concat();
+        assert_eq!(unused(&get("x")), ARGUMENTS | SUPER);
+        assert_eq!(unused(&get("super")), ARGUMENTS);
+        assert_eq!(unused(&get("SuPeR.hi")), ARGUMENTS);
+        assert_eq!(unused(&get("arguments")), SUPER);
+        assert_eq!(unused(&[get("super"), get("Arguments:0")].concat()), FunctionFlags::empty());
+        // In a nested function, which closes over the outer one's locals.
+        assert_eq!(unused(&define_function(&get("super"))), ARGUMENTS);
+    }
+
+    #[test]
+    fn names_built_at_run_time_keep_everything() {
+        for lookup in [GET_VARIABLE, ENUMERATE] {
+            let built = [push("sup"), push("er"), vec![ADD_2, lookup]].concat();
+            assert_eq!(unused(&built), FunctionFlags::empty());
+            assert_eq!(unused(&define_function(&built)), FunctionFlags::empty());
+        }
+    }
 }
