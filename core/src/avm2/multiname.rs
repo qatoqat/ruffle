@@ -267,12 +267,17 @@ impl<'gc> Multiname<'gc> {
                     .deref()
                     .clone();
 
-                if parameters.len() != 1 {
-                    return Err(make_error_1107(activation));
-                }
+                let param = match translation_unit
+                    .abc_ref()
+                    .constant_pool
+                    .type_parameters
+                    .get(*parameters as usize)
+                {
+                    Some(params) if params.len() == 1 => params[0],
+                    _ => return Err(make_error_1107(activation)),
+                };
 
-                base.param =
-                    Some(translation_unit.pool_multiname_static_any(activation, parameters[0])?);
+                base.param = Some(translation_unit.pool_multiname_static_any(activation, param)?);
                 base
             }
         };

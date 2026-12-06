@@ -636,7 +636,10 @@ impl<'gc> Avm2<'gc> {
         domain: Domain<'gc>,
         movie: SwfMovie<'gc>,
     ) {
-        let mut reader = Reader::new(data);
+        // Read ranged: the movie (kept by the translation unit) holds the bytes, so strings
+        // and method bodies are not copied.
+        let bytes = crate::tag_utils::SwfSlice::from(movie).bytes_of(data);
+        let mut reader = Reader::new_ranged(data);
         let abc = match reader.read() {
             Ok(abc) => abc,
             Err(_) => panic!("Builtin ABC should be valid"),
@@ -647,7 +650,7 @@ impl<'gc> Avm2<'gc> {
         // domain using `activation.domain()`
         activation.set_outer(ScopeChain::new(domain));
 
-        let tunit = TranslationUnit::from_abc(Rc::new(abc), domain, None, movie, None, activation.gc());
+        let tunit = TranslationUnit::from_abc(Rc::new(abc), domain, None, movie, Some(bytes), activation.gc());
 
         globals::init_early_classes(&mut activation, tunit).expect("Early classes should load");
 

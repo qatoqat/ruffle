@@ -88,7 +88,32 @@ struct TranslationUnitData<'gc> {
     abc_bytes: Option<crate::tag_utils::SwfBytes>,
 }
 
+impl TranslationUnitData<'_> {
+    /// String `i` of the ABC constant pool (which may be ranges into `abc_bytes`).
+    fn abc_string(&self, i: usize) -> Option<&[u8]> {
+        let bytes = self.abc_bytes.as_deref().unwrap_or_default();
+        self.abc.constant_pool.strings.get_in(i, bytes)
+    }
+}
+
 impl<'gc> TranslationUnit<'gc> {
+    /// The traits of an instance, class or script of this unit's ABC file (which may have to be
+    /// parsed again from `abc_bytes`).
+    pub fn abc_traits<'a>(
+        &'a self,
+        traits: &'a swf::avm2::types::Traits,
+        activation: &mut Activation<'_, 'gc>,
+    ) -> Result<std::borrow::Cow<'a, [swf::avm2::types::Trait]>, Error<'gc>> {
+        traits
+            .get_in(self.0.abc_bytes.as_deref().unwrap_or_default())
+            .map_err(|_| crate::avm2::error::make_error_1107(activation))
+    }
+
+    /// String `i` of the ABC constant pool (0-based: pool index `i + 1`).
+    pub fn abc_string(&self, i: usize) -> Option<&[u8]> {
+        self.0.abc_string(i)
+    }
+
     /// Construct a new `TranslationUnit` for a given ABC file intended to
     /// execute within a particular domain.
     pub fn from_abc(
@@ -177,10 +202,7 @@ impl<'gc> TranslationUnit<'gc> {
 
     /// The bytecode of a method body of this unit's ABC file.
     pub fn body_code<'a>(&'a self, body: &'a swf::avm2::types::MethodBody) -> &'a [u8] {
-        match (body.code_range, &self.0.abc_bytes) {
-            (Some((start, end)), Some(bytes)) => bytes.get(start as usize..end as usize).unwrap_or_default(),
-            _ => &body.code,
-        }
+        body.code.get_in(self.0.abc_bytes.as_deref().unwrap_or_default())
     }
 
     /// Determines whether this `TranslationUnit` and the provided
@@ -333,11 +355,9 @@ impl<'gc> TranslationUnit<'gc> {
         let raw = if idx == 0 {
             &[]
         } else {
-            let strings = &self.0.abc.constant_pool.strings;
-
-            strings
-                .get(idx - 1)
-                .ok_or_else(|| make_error_1032(activation, idx, strings.len()))?
+            self.0.abc_string(idx - 1).ok_or_else(|| {
+                make_error_1032(activation, idx, self.0.abc.constant_pool.strings.len())
+            })?
         };
 
         let atom = activation
@@ -626,7 +646,7 @@ impl<'gc> Script<'gc> {
 
         // Export script traits in domain now that the Script is created
         if lazy {
-            for abc_trait in &script.traits {
+            for abc_trait in unit.abc_traits(&script.traits, activation)?.iter() {
                 let name = QName::from_abc_multiname(activation, unit, abc_trait.name)?;
                 domain.export_definition(name, created_script, activation.gc());
             }
@@ -649,8 +669,8 @@ impl<'gc> Script<'gc> {
     ) -> Result<Object<'gc>, Error<'gc>> {
         let mc = activation.gc();
 
-        let traits: Box<[Trait<'_>]> = script
-            .traits
+        let traits: Box<[Trait<'_>]> = unit
+            .abc_traits(&script.traits, activation)?
             .iter()
             .map(|abc_trait| Trait::from_abc_trait(unit, abc_trait, activation))
             .collect::<Result<_, _>>()?;

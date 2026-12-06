@@ -23,35 +23,83 @@ pub struct ConstantPool {
     pub namespaces: Vec<Namespace>,
     pub namespace_sets: Vec<NamespaceSet>,
     pub multinames: Vec<Multiname>,
+    /// The parameter lists of `Multiname::TypeName`s, kept out of line so that a `Multiname`
+    /// is 12 bytes.
+    pub type_parameters: Vec<Box<[Index<Multiname>]>>,
 }
 
-/// All constant-pool strings stored in one buffer; `ends[i]` is the end offset of string `i`.
+/// All constant-pool strings: stored in one buffer, or, when read with `Reader::new_ranged`, as
+/// offsets into the ABC bytes the reader was given (the caller keeps those alive; see `get_in`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct StringPool {
+    /// The strings' bytes, back to back. Empty when ranged.
     data: Vec<u8>,
-    ends: Vec<usize>,
+    /// Owned: `offsets[i]` is the end of string `i` in `data`. Ranged: the offset of string
+    /// `i`'s u30 length prefix in the ABC bytes.
+    offsets: Vec<u32>,
+    ranged: bool,
 }
 
 impl StringPool {
+    /// A pool of strings that stay in the ABC bytes: `offsets[i]` is where string `i`'s u30
+    /// length prefix starts in them.
+    pub fn ranged(offsets: Vec<u32>) -> Self {
+        Self {
+            data: Vec::new(),
+            offsets,
+            ranged: true,
+        }
+    }
+
     pub fn len(&self) -> usize {
-        self.ends.len()
+        self.offsets.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.ends.is_empty()
+        self.offsets.is_empty()
     }
 
+    /// Whether the strings are offsets into the ABC bytes (`get_in` needs those bytes).
+    pub fn is_ranged(&self) -> bool {
+        self.ranged
+    }
+
+    /// String `i` of an owned pool; `None` for a ranged pool (use `get_in`).
     pub fn get(&self, i: usize) -> Option<&[u8]> {
-        let end = *self.ends.get(i)?;
-        let start = if i == 0 { 0 } else { self.ends[i - 1] };
+        if self.ranged {
+            return None;
+        }
+        let end = *self.offsets.get(i)? as usize;
+        let start = if i == 0 { 0 } else { self.offsets[i - 1] as usize };
         Some(&self.data[start..end])
     }
 
-    pub fn push(&mut self, s: &[u8]) {
-        self.data.extend_from_slice(s);
-        self.ends.push(self.data.len());
+    /// String `i`, given the ABC bytes a ranged pool was read from (ignored when owned).
+    pub fn get_in<'a>(&'a self, i: usize, abc: &'a [u8]) -> Option<&'a [u8]> {
+        if !self.ranged {
+            return self.get(i);
+        }
+        let mut pos = *self.offsets.get(i)? as usize;
+        // The u30 length prefix, as `ReadSwfExt::read_encoded_u32`.
+        let mut len: u32 = 0;
+        for shift in (0..35).step_by(7) {
+            let byte = u32::from(*abc.get(pos)?);
+            pos += 1;
+            len |= (byte & 0b0111_1111) << shift;
+            if byte & 0b1000_0000 == 0 {
+                break;
+            }
+        }
+        abc.get(pos..pos.checked_add(len as usize)?)
     }
 
+    pub fn push(&mut self, s: &[u8]) {
+        assert!(!self.ranged, "push to a ranged StringPool");
+        self.data.extend_from_slice(s);
+        self.offsets.push(self.data.len() as u32);
+    }
+
+    /// The strings of an owned pool.
     pub fn iter(&self) -> impl Iterator<Item = &[u8]> {
         (0..self.len()).map(|i| &self[i])
     }
@@ -71,6 +119,8 @@ impl<S: AsRef<[u8]>> FromIterator<S> for StringPool {
         for s in iter {
             pool.push(s.as_ref());
         }
+        pool.data.shrink_to_fit();
+        pool.offsets.shrink_to_fit();
         pool
     }
 }
@@ -109,7 +159,7 @@ pub enum Namespace {
     Private(Index<String>),
 }
 
-pub type NamespaceSet = Vec<Index<Namespace>>;
+pub type NamespaceSet = Box<[Index<Namespace>]>;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Multiname {
@@ -145,14 +195,15 @@ pub enum Multiname {
     },
     TypeName {
         base_type: Index<Multiname>,
-        parameters: Vec<Index<Multiname>>,
+        /// An index into `ConstantPool::type_parameters`.
+        parameters: u32,
     },
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Method {
     pub name: Index<String>,
-    pub params: Vec<MethodParam>,
+    pub params: Box<[MethodParam]>,
     pub return_type: Index<Multiname>,
     pub flags: MethodFlags,
     // not an ABC MethodInfo property; bound when parsing MethodBodies
@@ -187,12 +238,56 @@ pub struct MethodBody {
     pub num_locals: u32,
     pub init_scope_depth: u32,
     pub max_scope_depth: u32,
-    /// The bytecode, empty when read with `Reader::new_ranged`: then `code_range` says where it
-    /// is in the data read.
-    pub code: Box<[u8]>,
-    pub code_range: Option<(u32, u32)>,
-    pub exceptions: Vec<Exception>,
-    pub traits: Vec<Trait>,
+    pub code: MethodCode,
+    /// Exceptions and traits, which most bodies have none of.
+    pub rare: Option<Box<MethodBodyRare>>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MethodBodyRare {
+    pub exceptions: Box<[Exception]>,
+    pub traits: Box<[Trait]>,
+}
+
+impl MethodBody {
+    pub fn exceptions(&self) -> &[Exception] {
+        self.rare.as_ref().map_or(&[], |r| &r.exceptions)
+    }
+
+    pub fn traits(&self) -> &[Trait] {
+        self.rare.as_ref().map_or(&[], |r| &r.traits)
+    }
+
+    /// The rare parts, made if not there yet.
+    pub fn rare_mut(&mut self) -> &mut MethodBodyRare {
+        self.rare.get_or_insert_with(Default::default)
+    }
+}
+
+/// A method body's bytecode.
+#[derive(Clone, Debug, PartialEq)]
+pub enum MethodCode {
+    Owned(Box<[u8]>),
+    /// Where the code is in the data read, with `Reader::new_ranged`.
+    Range(u32, u32),
+}
+
+impl MethodCode {
+    /// The code, given the ABC bytes a ranged body was read from (ignored when owned).
+    pub fn get_in<'a>(&'a self, abc: &'a [u8]) -> &'a [u8] {
+        match self {
+            Self::Owned(code) => code,
+            Self::Range(start, end) => abc.get(*start as usize..*end as usize).unwrap_or_default(),
+        }
+    }
+
+    /// The code of an owned body (empty for a ranged one).
+    pub fn owned(&self) -> &[u8] {
+        match self {
+            Self::Owned(code) => code,
+            Self::Range(..) => &[],
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -247,14 +342,70 @@ pub struct Instance {
     pub protected_namespace: Option<Index<Namespace>>,
     pub interfaces: Vec<Index<Multiname>>,
     pub init_method: Index<Method>,
-    pub traits: Vec<Trait>,
+    pub traits: Traits,
+}
+
+/// The traits of an instance, class or script: parsed, or, when read with `Reader::new_ranged`,
+/// where the list is in the data read (it was checked then), parsed again by `get_in` when
+/// wanted: a class's traits are read once, when it is built, and many never are.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Traits {
+    Owned(Box<[Trait]>),
+    /// The offset of the list's u30 count in the data read.
+    At(u32),
+}
+
+impl Default for Traits {
+    fn default() -> Self {
+        Self::Owned(Box::default())
+    }
+}
+
+impl From<Vec<Trait>> for Traits {
+    fn from(traits: Vec<Trait>) -> Self {
+        Self::Owned(traits.into_boxed_slice())
+    }
+}
+
+impl Traits {
+    /// The traits, given the ABC bytes a ranged list was read from (ignored when owned).
+    pub fn get_in<'a>(
+        &'a self,
+        abc: &[u8],
+    ) -> Result<std::borrow::Cow<'a, [Trait]>, crate::error::AbcParseError> {
+        match self {
+            Self::Owned(traits) => Ok(std::borrow::Cow::Borrowed(traits)),
+            Self::At(pos) => {
+                let data = abc.get(*pos as usize..).unwrap_or_default();
+                crate::avm2::read::Reader::new(data)
+                    .read_traits()
+                    .map(std::borrow::Cow::Owned)
+            }
+        }
+    }
+
+    /// The traits of an owned list (empty for a ranged one).
+    pub fn owned(&self) -> &[Trait] {
+        match self {
+            Self::Owned(traits) => traits,
+            Self::At(_) => &[],
+        }
+    }
+
+    /// The traits of an owned list (empty for a ranged one).
+    pub fn owned_mut(&mut self) -> &mut [Trait] {
+        match self {
+            Self::Owned(traits) => traits,
+            Self::At(_) => &mut [],
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Trait {
     pub name: Index<Multiname>,
     pub kind: TraitKind,
-    pub metadata: Vec<Index<Metadata>>,
+    pub metadata: Box<[Index<Metadata>]>,
     pub is_final: bool,
     pub is_override: bool,
 }
@@ -296,13 +447,13 @@ pub enum TraitKind {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Class {
     pub init_method: Index<Method>,
-    pub traits: Vec<Trait>,
+    pub traits: Traits,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Script {
     pub init_method: Index<Method>,
-    pub traits: Vec<Trait>,
+    pub traits: Traits,
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -2823,18 +2823,19 @@ pub fn avm2_tests() -> Vec<Avm2TestData> {
                         name: Index::new(4),
                     },
                 ],
+                type_parameters: vec![],
             },
             methods: vec![
                 Method {
                     name: Index::new(0),
-                    params: vec![],
+                    params: Box::new([]),
                     return_type: Index::new(1),
                     flags: MethodFlags::empty(),
                     body: Some(Index::new(0)),
                 },
                 Method {
                     name: Index::new(0),
-                    params: vec![],
+                    params: Box::new([]),
                     return_type: Index::new(0),
                     flags: MethodFlags::empty(),
                     body: Some(Index::new(1)),
@@ -2845,16 +2846,16 @@ pub fn avm2_tests() -> Vec<Avm2TestData> {
             classes: vec![],
             scripts: vec![Script {
                 init_method: Index::new(1),
-                traits: vec![Trait {
+                traits: Traits::Owned(Box::new([Trait {
                     name: Index::new(2),
                     kind: TraitKind::Method {
                         disp_id: 1,
                         method: Index::new(0),
                     },
-                    metadata: vec![],
+                    metadata: Box::new([]),
                     is_final: false,
                     is_override: false,
-                }],
+                }])),
             }],
             method_bodies: vec![
                 MethodBody {
@@ -2863,10 +2864,8 @@ pub fn avm2_tests() -> Vec<Avm2TestData> {
                     num_locals: 1,
                     init_scope_depth: 1,
                     max_scope_depth: 2,
-                    code: Box::new([208, 48, 93, 3, 44, 5, 79, 3, 1, 71]),
-                    code_range: None,
-                    exceptions: vec![],
-                    traits: vec![],
+                    code: MethodCode::Owned(Box::new([208, 48, 93, 3, 44, 5, 79, 3, 1, 71])),
+                    rare: None,
                 },
                 MethodBody {
                     method: Index::new(1),
@@ -2874,10 +2873,8 @@ pub fn avm2_tests() -> Vec<Avm2TestData> {
                     num_locals: 2,
                     init_scope_depth: 1,
                     max_scope_depth: 2,
-                    code: Box::new([208, 48, 93, 2, 70, 2, 0, 130, 213, 209, 72]),
-                    code_range: None,
-                    exceptions: vec![],
-                    traits: vec![],
+                    code: MethodCode::Owned(Box::new([208, 48, 93, 2, 70, 2, 0, 130, 213, 209, 72])),
+                    rare: None,
                 },
             ],
         },

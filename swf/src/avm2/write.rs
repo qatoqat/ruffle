@@ -154,7 +154,7 @@ impl<W: Write> Writer<W> {
         if !constant_pool.multinames.is_empty() {
             self.write_u30(constant_pool.multinames.len() as u32 + 1)?;
             for multiname in &constant_pool.multinames {
-                self.write_multiname(multiname)?;
+                self.write_multiname(multiname, &constant_pool.type_parameters)?;
             }
         } else {
             self.write_u32(0)?;
@@ -205,7 +205,11 @@ impl<W: Write> Writer<W> {
         Ok(())
     }
 
-    fn write_multiname(&mut self, multiname: &Multiname) -> Result<()> {
+    fn write_multiname(
+        &mut self,
+        multiname: &Multiname,
+        type_parameters: &[Box<[Index<Multiname>]>],
+    ) -> Result<()> {
         match *multiname {
             Multiname::QName { namespace, name } => {
                 self.write_u8(0x07)?;
@@ -257,8 +261,11 @@ impl<W: Write> Writer<W> {
             }
             Multiname::TypeName {
                 base_type,
-                ref parameters,
+                parameters,
             } => {
+                let parameters = type_parameters
+                    .get(parameters as usize)
+                    .map_or(&[][..], |p| &p[..]);
                 self.write_u8(0x1d)?;
                 self.write_index(base_type)?;
                 self.write_u30(parameters.len() as u32)?;
@@ -396,8 +403,8 @@ impl<W: Write> Writer<W> {
 
         self.write_index(instance.init_method)?;
 
-        self.write_u30(instance.traits.len() as u32)?;
-        for t in &instance.traits {
+        self.write_u30(instance.traits.owned().len() as u32)?;
+        for t in instance.traits.owned() {
             self.write_trait(t)?;
         }
 
@@ -406,8 +413,8 @@ impl<W: Write> Writer<W> {
 
     fn write_class(&mut self, class: &Class) -> Result<()> {
         self.write_index(class.init_method)?;
-        self.write_u30(class.traits.len() as u32)?;
-        for t in &class.traits {
+        self.write_u30(class.traits.owned().len() as u32)?;
+        for t in class.traits.owned() {
             self.write_trait(t)?;
         }
         Ok(())
@@ -415,8 +422,8 @@ impl<W: Write> Writer<W> {
 
     fn write_script(&mut self, script: &Script) -> Result<()> {
         self.write_index(script.init_method)?;
-        self.write_u30(script.traits.len() as u32)?;
-        for t in &script.traits {
+        self.write_u30(script.traits.owned().len() as u32)?;
+        for t in script.traits.owned() {
             self.write_trait(t)?;
         }
         Ok(())
@@ -496,16 +503,17 @@ impl<W: Write> Writer<W> {
         self.write_u30(method_body.init_scope_depth)?;
         self.write_u30(method_body.max_scope_depth)?;
 
-        self.write_u30(method_body.code.len() as u32)?;
-        self.output.write_all(&method_body.code)?;
+        let code = method_body.code.owned();
+        self.write_u30(code.len() as u32)?;
+        self.output.write_all(code)?;
 
-        self.write_u30(method_body.exceptions.len() as u32)?;
-        for exception in &method_body.exceptions {
+        self.write_u30(method_body.exceptions().len() as u32)?;
+        for exception in method_body.exceptions() {
             self.write_exception(exception)?;
         }
 
-        self.write_u30(method_body.traits.len() as u32)?;
-        for t in &method_body.traits {
+        self.write_u30(method_body.traits().len() as u32)?;
+        for t in method_body.traits() {
             self.write_trait(t)?;
         }
 

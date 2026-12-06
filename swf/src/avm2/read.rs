@@ -159,10 +159,13 @@ impl<'a> Reader<'a> {
     }
 
     fn read_namespace_set(&mut self) -> Result<NamespaceSet> {
-        self.read_vec_with_len(Self::read_index)
+        Ok(self.read_vec_with_len(Self::read_index)?.into_boxed_slice())
     }
 
-    fn read_multiname(&mut self) -> Result<Multiname> {
+    fn read_multiname(
+        &mut self,
+        type_parameters: &mut Vec<Box<[Index<Multiname>]>>,
+    ) -> Result<Multiname> {
         let kind = self.read_u8()?;
         Ok(match kind {
             0x07 => Multiname::QName {
@@ -197,7 +200,11 @@ impl<'a> Reader<'a> {
             },
             0x1d => Multiname::TypeName {
                 base_type: self.read_index()?,
-                parameters: self.read_vec_with_len(Self::read_index)?,
+                parameters: {
+                    let params = self.read_vec_with_len(Self::read_index)?;
+                    type_parameters.push(params.into_boxed_slice());
+                    type_parameters.len() as u32 - 1
+                },
             },
             _ => {
                 return Err(AbcParseError::InvalidMultiname { kind });
@@ -214,16 +221,37 @@ impl<'a> Reader<'a> {
             this.read_vec(len as usize, read_elem)
         }
 
-        Ok(ConstantPool {
-            ints: read_vec_with_len_sub_1(self, Self::read_i32)?,
-            uints: read_vec_with_len_sub_1(self, Self::read_u30)?,
-            doubles: read_vec_with_len_sub_1(self, |this| this.read_f64().map_err(Into::into))?,
-            strings: read_vec_with_len_sub_1(self, Self::read_string)?
+        let ints = read_vec_with_len_sub_1(self, Self::read_i32)?;
+        let uints = read_vec_with_len_sub_1(self, Self::read_u30)?;
+        let doubles = read_vec_with_len_sub_1(self, |this| this.read_f64().map_err(Into::into))?;
+        let strings = if self.ranges {
+            let base = self.base.as_ptr() as usize;
+            StringPool::ranged(read_vec_with_len_sub_1(self, |this| {
+                let start = this.input.as_ptr() as usize - base;
+                this.read_string()?;
+                Ok(start as u32)
+            })?)
+        } else {
+            read_vec_with_len_sub_1(self, Self::read_string)?
                 .into_iter()
-                .collect(),
-            namespaces: read_vec_with_len_sub_1(self, Self::read_namespace)?,
-            namespace_sets: read_vec_with_len_sub_1(self, Self::read_namespace_set)?,
-            multinames: read_vec_with_len_sub_1(self, Self::read_multiname)?,
+                .collect()
+        };
+        let namespaces = read_vec_with_len_sub_1(self, Self::read_namespace)?;
+        let namespace_sets = read_vec_with_len_sub_1(self, Self::read_namespace_set)?;
+        let mut type_parameters = Vec::new();
+        let multinames =
+            read_vec_with_len_sub_1(self, |this| this.read_multiname(&mut type_parameters))?;
+        type_parameters.shrink_to_fit();
+
+        Ok(ConstantPool {
+            ints,
+            uints,
+            doubles,
+            strings,
+            namespaces,
+            namespace_sets,
+            multinames,
+            type_parameters,
         })
     }
 
@@ -263,7 +291,7 @@ impl<'a> Reader<'a> {
 
         Ok(Method {
             name,
-            params,
+            params: params.into_boxed_slice(),
             return_type,
             flags,
             body: None,
@@ -339,7 +367,7 @@ impl<'a> Reader<'a> {
 
         let interfaces = self.read_vec_with_len(Self::read_index)?;
         let init_method = self.read_index()?;
-        let traits = self.read_vec_with_len(Self::read_trait)?;
+        let traits = self.read_traits_list()?;
 
         Ok(Instance {
             name,
@@ -357,15 +385,31 @@ impl<'a> Reader<'a> {
     fn read_class(&mut self) -> Result<Class> {
         Ok(Class {
             init_method: self.read_index()?,
-            traits: self.read_vec_with_len(Self::read_trait)?,
+            traits: self.read_traits_list()?,
         })
     }
 
     fn read_script(&mut self) -> Result<Script> {
         Ok(Script {
             init_method: self.read_index()?,
-            traits: self.read_vec_with_len(Self::read_trait)?,
+            traits: self.read_traits_list()?,
         })
+    }
+
+    /// A trait list (u30 count, then the traits), as `Traits::get_in` reads a ranged one.
+    pub fn read_traits(&mut self) -> Result<Vec<Trait>> {
+        self.read_vec_with_len(Self::read_trait)
+    }
+
+    /// A trait list: parsed, or when ranged checked and kept as its offset.
+    fn read_traits_list(&mut self) -> Result<Traits> {
+        if self.ranges {
+            let pos = self.input.as_ptr() as usize - self.base.as_ptr() as usize;
+            self.read_traits()?;
+            Ok(Traits::At(pos as u32))
+        } else {
+            Ok(self.read_traits()?.into())
+        }
     }
 
     fn read_trait(&mut self) -> Result<Trait> {
@@ -420,7 +464,7 @@ impl<'a> Reader<'a> {
         Ok(Trait {
             name,
             kind,
-            metadata,
+            metadata: metadata.into_boxed_slice(),
             is_final: flags & 0b0001_0000 != 0,
             is_override: flags & 0b0010_0000 != 0,
         })
@@ -435,11 +479,11 @@ impl<'a> Reader<'a> {
         // Read the code data.
         let code_len = self.read_u30()?;
         let code = self.read_slice(code_len as usize)?;
-        let (code, code_range) = if self.ranges {
+        let code = if self.ranges {
             let start = code.as_ptr() as usize - self.base.as_ptr() as usize;
-            (Box::default(), Some((start as u32, (start + code.len()) as u32)))
+            MethodCode::Range(start as u32, (start + code.len()) as u32)
         } else {
-            (code.into(), None)
+            MethodCode::Owned(code.into())
         };
         Ok(MethodBody {
             method,
@@ -448,9 +492,18 @@ impl<'a> Reader<'a> {
             init_scope_depth,
             max_scope_depth,
             code,
-            code_range,
-            exceptions: self.read_vec_with_len(Self::read_exception)?,
-            traits: self.read_vec_with_len(Self::read_trait)?,
+            rare: {
+                let exceptions = self.read_vec_with_len(Self::read_exception)?;
+                let traits = self.read_vec_with_len(Self::read_trait)?;
+                if exceptions.is_empty() && traits.is_empty() {
+                    None
+                } else {
+                    Some(Box::new(MethodBodyRare {
+                        exceptions: exceptions.into_boxed_slice(),
+                        traits: traits.into_boxed_slice(),
+                    }))
+                }
+            },
         })
     }
 

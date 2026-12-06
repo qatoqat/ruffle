@@ -120,7 +120,8 @@ struct MethodData<'gc> {
     return_type: Option<Gc<'gc, Multiname<'gc>>>,
 
     /// The resolved signature and return type.
-    resolved_info: OnceLock<ResolvedMethodInfo<'gc>>,
+    /// Boxed (as `verified_info`): most loaded methods are never called.
+    resolved_info: OnceLock<Box<ResolvedMethodInfo<'gc>>>,
 
     /// The class that this method is bound to.
     association: OnceLock<MethodAssociation<'gc>>,
@@ -323,7 +324,7 @@ impl<'gc> Method<'gc> {
 
                 // SAFETY: We just triggered a write barrier on the Gc.
                 let verified_info = unsafe { Write::assume(verified_info) };
-                let _ = verified_info.unlock().set(info);
+                let _ = verified_info.unlock().set(Box::new(info));
 
                 Ok(())
             }
@@ -361,10 +362,10 @@ impl<'gc> Method<'gc> {
         let param_config = resolve_param_config(activation, self.signature())?;
         let return_type = resolve_return_type(activation, self.return_type())?;
 
-        let resolved_info = ResolvedMethodInfo {
-            param_config,
+        let resolved_info = Box::new(ResolvedMethodInfo {
+            param_config: param_config.into_boxed_slice(),
             return_type,
-        };
+        });
 
         let _ = unlock!(
             Gc::write(activation.gc(), self.0),
@@ -386,10 +387,7 @@ impl<'gc> Method<'gc> {
         Some(
             self.0
                 .txunit
-                .abc_ref()
-                .constant_pool
-                .strings
-                .get(name_index - 1)
+                .abc_string(name_index - 1)
                 .map(|s| String::from_utf8_lossy(s))
                 .unwrap_or(Cow::Borrowed("")),
         )
@@ -535,7 +533,8 @@ impl<'gc> Method<'gc> {
 #[collect(no_drop)]
 pub enum MethodKind<'gc> {
     Bytecode {
-        verified_info: OnceLock<VerifiedMethodInfo<'gc>>,
+        /// Boxed: most loaded methods are never called, so never verified.
+        verified_info: OnceLock<Box<VerifiedMethodInfo<'gc>>>,
     },
     Native {
         #[collect(require_static)]
@@ -614,7 +613,7 @@ impl<'gc> MethodAssociation<'gc> {
 #[derive(Collect)]
 #[collect(no_drop)]
 struct ResolvedMethodInfo<'gc> {
-    param_config: Vec<ResolvedParamConfig<'gc>>,
+    param_config: Box<[ResolvedParamConfig<'gc>]>,
     return_type: Option<Class<'gc>>,
 }
 

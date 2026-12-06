@@ -603,7 +603,8 @@ impl<'gc> Class<'gc> {
             .instances
             .get(class_index as usize)
             .ok_or_else(|| make_error_1060(activation, class_index, abc.instances.len()))?;
-        self.load_abc_traits(activation, unit, &abc_instance.traits)
+        let traits = unit.abc_traits(&abc_instance.traits, activation)?;
+        self.load_abc_traits(activation, unit, &traits)
     }
 
     /// Loads traits for a c_class from the class traits declared in the ABC file.
@@ -618,7 +619,8 @@ impl<'gc> Class<'gc> {
             .classes
             .get(class_index as usize)
             .ok_or_else(|| make_error_1060(activation, class_index, abc.classes.len()))?;
-        self.load_abc_traits(activation, unit, &abc_class.traits)
+        let traits = unit.abc_traits(&abc_class.traits, activation)?;
+        self.load_abc_traits(activation, unit, &traits)
     }
 
     fn load_abc_traits(
@@ -961,7 +963,7 @@ impl<'gc> Class<'gc> {
         };
 
         let traits: Box<[Trait<'gc>]> = body
-            .traits
+            .traits()
             .iter()
             .map(load_trait)
             .collect::<Result<_, _>>()?;

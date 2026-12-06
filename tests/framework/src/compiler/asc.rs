@@ -208,7 +208,7 @@ fn read_swf_metadata(abc_bytes: &[u8], class: &str) -> anyhow::Result<SwfMetadat
     let Some(class_trait) = abc
         .scripts
         .iter()
-        .flat_map(|s| &s.traits)
+        .flat_map(|s| s.traits.owned())
         .filter(|t| t.name.0 != 0)
         .find(|t| {
             matches!(

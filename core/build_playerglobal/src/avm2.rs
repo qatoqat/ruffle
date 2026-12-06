@@ -403,23 +403,23 @@ fn fix_anonymous_methods(abc: &mut AbcFile) {
 fn strip_metadata(abc: &mut AbcFile) {
     abc.metadata.clear();
     for instance in &mut abc.instances {
-        for trait_ in &mut instance.traits {
-            trait_.metadata.clear();
+        for trait_ in instance.traits.owned_mut() {
+            trait_.metadata = Box::default();
         }
     }
     for class in &mut abc.classes {
-        for trait_ in &mut class.traits {
-            trait_.metadata.clear();
+        for trait_ in class.traits.owned_mut() {
+            trait_.metadata = Box::default();
         }
     }
     for script in &mut abc.scripts {
-        for trait_ in &mut script.traits {
-            trait_.metadata.clear();
+        for trait_ in script.traits.owned_mut() {
+            trait_.metadata = Box::default();
         }
     }
     for body in &mut abc.method_bodies {
-        for trait_ in &mut body.traits {
-            trait_.metadata.clear();
+        for trait_ in body.rare_mut().traits.iter_mut() {
+            trait_.metadata = Box::default();
         }
     }
 }
@@ -440,8 +440,9 @@ fn strip_metadata(abc: &mut AbcFile) {
 /// We detect this case by looking for the weird 'getlex AS3', which should never happen normally.
 fn check_weird_namespace_lookup(abc: &AbcFile) -> Result<(), Box<dyn std::error::Error>> {
     for body in &abc.method_bodies {
-        let mut reader = Reader::new(&body.code);
-        while reader.pos(&body.code) != body.code.len() {
+        let code = body.code.owned();
+        let mut reader = Reader::new(code);
+        while reader.pos(code) != code.len() {
             let op: Op = reader.read_op()?;
             if let Op::GetLex { index } = op {
                 let multiname = &abc.constant_pool.multinames[index.0 as usize - 1];
@@ -625,18 +626,18 @@ fn write_native_table(data: &[u8], out_dir: &Path) -> Result<Vec<u8>, Box<dyn st
     // so it doesn't matter what order we visit them in.
     for (i, instance) in abc.instances.iter().enumerate() {
         // Look for native instance methods
-        for trait_ in &instance.traits {
+        for trait_ in instance.traits.owned() {
             check_trait(trait_, Some(instance.name), false);
         }
         // Look for native class methods (in the corresponding
         // `Class` definition)
-        for trait_ in &abc.classes[i].traits {
+        for trait_ in abc.classes[i].traits.owned() {
             check_trait(trait_, Some(instance.name), true);
         }
     }
     // Look for freestanding methods
     for script in &abc.scripts {
-        for trait_ in &script.traits {
+        for trait_ in script.traits.owned() {
             check_trait(trait_, None, false);
         }
     }
@@ -675,7 +676,7 @@ fn write_native_table(data: &[u8], out_dir: &Path) -> Result<Vec<u8>, Box<dyn st
                     disp_id: 0, // unused
                     method: abc.classes[class_id as usize].init_method,
                 },
-                metadata: vec![],   // unused
+                metadata: Box::default(),   // unused
                 is_final: true,     // unused
                 is_override: false, // unused
             };
@@ -751,7 +752,7 @@ fn write_native_table(data: &[u8], out_dir: &Path) -> Result<Vec<u8>, Box<dyn st
 
     // Handle classes
     for script in &abc.scripts {
-        for trait_ in &script.traits {
+        for trait_ in script.traits.owned() {
             check_class(trait_);
         }
     }

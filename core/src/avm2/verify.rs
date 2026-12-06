@@ -132,7 +132,7 @@ pub fn verify_method<'gc>(
             let previous_position = previous_position as i32;
 
             if op_can_throw_error(&op) {
-                for (exception_index, exception) in body.exceptions.iter().enumerate() {
+                for (exception_index, exception) in body.exceptions().iter().enumerate() {
                     // If this op is in the to..from and it can throw an error,
                     // add the exception's target to the worklist.
                     if exception.from_offset as i32 <= previous_position
@@ -303,7 +303,7 @@ pub fn verify_method<'gc>(
 
     // Handle exceptions
     let mut new_exceptions = Vec::new();
-    for (exception_index, exception) in body.exceptions.iter().enumerate() {
+    for (exception_index, exception) in body.exceptions().iter().enumerate() {
         // Resolve the variable name and target class.
 
         let target_class = if exception.type_name.0 == 0 {
