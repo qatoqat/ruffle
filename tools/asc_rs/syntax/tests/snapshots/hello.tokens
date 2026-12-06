@@ -1,0 +1,32 @@
+1:1 Package
+1:9 LeftBrace
+!2:2 Import
+2:9 Identifier "flash"
+2:14 Dot
+2:15 Identifier "display"
+2:22 Dot
+2:23 Mult
+2:24 SemiColon
+!4:2 Public
+4:9 Class
+4:15 Identifier "Test"
+4:20 Extends
+4:28 Identifier "Sprite"
+4:35 LeftBrace
+!5:3 Public
+5:10 Function
+5:19 Identifier "Test"
+5:23 LeftParen
+5:24 RightParen
+5:26 LeftBrace
+!6:4 Throw
+6:10 New
+6:14 Identifier "Error"
+6:19 LeftParen
+6:20 StringLiteral "\"hello\""
+6:27 RightParen
+6:28 SemiColon
+!7:3 RightBrace
+!8:2 RightBrace
+!9:1 RightBrace
+!10:1 Eos

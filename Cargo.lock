@@ -253,6 +253,7 @@ name = "asc_abc"
 version = "0.8.0"
 dependencies = [
  "indexmap",
+ "swf 0.4.0",
 ]
 
 [[package]]
@@ -261,6 +262,7 @@ version = "0.8.0"
 dependencies = [
  "asc_abc",
  "asc_compiler",
+ "asc_syntax",
  "sha2",
  "swf 0.4.0",
  "toml",

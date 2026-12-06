@@ -1,0 +1,84 @@
+ProgramNode@137
+  StatementListNode@11
+    ConfigNamespaceDefinitionNode@0
+      IdentifierNode@0 "CONFIG"
+    ImportDirectiveNode@0
+      PackageNameNode@0
+        PackageIdentifiersNode@0
+          IdentifierNode@0 "__AS3__"
+          IdentifierNode@0 "vec"
+          IdentifierNode@0 "Vector"
+    UseDirectiveNode@0
+      MemberExpressionNode@0
+        GetExpressionNode@0 mode=Empty
+          IdentifierNode@0 "AS3"
+    PackageDefinitionNode@0
+      PackageNameNode@0
+        PackageIdentifiersNode@0
+          IdentifierNode@0 ""
+    ImportDirectiveNode@0
+      PackageNameNode@0
+        PackageIdentifiersNode@0
+          IdentifierNode@0 "__AS3__"
+          IdentifierNode@0 "vec"
+          IdentifierNode@0 "Vector"
+    UseDirectiveNode@0
+      MemberExpressionNode@0
+        GetExpressionNode@0 mode=Empty
+          IdentifierNode@0 "AS3"
+    ImportDirectiveNode@11
+      PackageNameNode@31
+        PackageIdentifiersNode@18
+          IdentifierNode@18 "flash"
+          IdentifierNode@23 "display"
+          IdentifierNode@31 any "*"
+    ClassDefinitionNode@50
+      AttributeListNode@37
+        ListNode@37
+          MemberExpressionNode@37
+            GetExpressionNode@37 mode=Empty
+              IdentifierNode@37 "public"
+      QualifiedIdentifierNode@50 "Test"
+        AttributeListNode@37
+          ListNode@37
+            MemberExpressionNode@37
+              GetExpressionNode@37 mode=Empty
+                IdentifierNode@37 "public"
+      MemberExpressionNode@63
+        GetExpressionNode@63 mode=Empty
+          IdentifierNode@63 "Sprite"
+      StatementListNode@90
+        FunctionDefinitionNode@90
+          AttributeListNode@74
+            ListNode@74
+              MemberExpressionNode@74
+                GetExpressionNode@74 mode=Empty
+                  IdentifierNode@74 "public"
+          FunctionNameNode@90
+            QualifiedIdentifierNode@90 "Test"
+              AttributeListNode@74
+                ListNode@74
+                  MemberExpressionNode@74
+                    GetExpressionNode@74 mode=Empty
+                      IdentifierNode@74 "public"
+          FunctionCommonNode@90 "Test$0"
+            QualifiedIdentifierNode@90 "Test"
+              AttributeListNode@74
+                ListNode@74
+                  MemberExpressionNode@74
+                    GetExpressionNode@74 mode=Empty
+                      IdentifierNode@74 "public"
+            FunctionSignatureNode@97
+            StatementListNode@102
+              ThrowStatementNode@102
+                ListNode@112
+                  MemberExpressionNode@112
+                    CallExpressionNode@112 mode=Empty new
+                      IdentifierNode@112 "Error"
+                      ArgumentListNode@118
+                        LiteralStringNode@118 "hello" dq
+              ReturnStatementNode@130
+    PackageDefinitionNode@0
+      PackageNameNode@0
+        PackageIdentifiersNode@0
+          IdentifierNode@0 ""

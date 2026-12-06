@@ -5,7 +5,7 @@
 
 //! ZONE F: faithful port of ActivationBuilder.java
 //!
-//! `ActivationBuilder`: function activations (methods become variables).
+//! `ActivationBuilder`: function activations (nested functions become variables).
 //! Owner of the bodies: WP D2.
 
 use super::{Builder, BuilderKind};
@@ -21,8 +21,12 @@ pub fn new() -> Builder {
 
 // java: ActivationBuilder.java:34 build(Context,ObjectValue)
 pub fn build(cx: &mut Cx, bui: BuilderId, ob: ObjId) {
-    let _ = (cx, bui, ob);
-    asc_abc::unported_panic!("ActivationBuilder.java:34 build(Context,ObjectValue)")
+    let file = cx.get_id();
+    let c = &mut cx.sema.builders[bui].c;
+    c.object_value = Some(ob);
+    c.context_id = Some(file);
+    c.var_offset = 0;
+    c.reg_offset = 1; // this
 }
 
 // java: ActivationBuilder.java:53 ExplicitCall(Context,ObjectValue,String,Namespaces,TypeValue,boolean,boolean,int,int,int)
@@ -39,21 +43,32 @@ pub fn explicit_call(
     method_id: Option<i32>,
     var_id: Option<i32>,
 ) -> i32 {
-    let _ = (
+    let _ = (is_final, is_override);
+    // Do the frontend binding
+    let mut var_id = var_id;
+    // this is secret code for: it is a real method (not intrinsic) that
+    // doesn't have an implementation yet
+    if super::base::id_or_minus_one(method_id) >= 0 || super::base::id_or_minus_one(var_id) < 0 {
+        // allocate a new var
+        var_id = super::variable(cx, bui, ob);
+    }
+    // otherwise, reuse the one passed in
+
+    let function_type = if cx.use_static_semantics() {
+        Some(cx.function_type())
+    } else {
+        ty
+    };
+    super::base::explicit_var(
         cx,
         bui,
         ob,
         name,
         nss,
-        ty,
-        is_final,
-        is_override,
+        function_type,
         expected_id,
-        method_id,
+        None,
         var_id,
-    );
-    asc_abc::unported_panic!(
-        "ActivationBuilder.java:53 ExplicitCall(Context,ObjectValue,String,Namespaces,TypeValue,boolean,boolean,int,int,int)"
     )
 }
 
@@ -66,8 +81,10 @@ pub fn method(
     nss: &[NsId],
     is_intrinsic: bool,
 ) -> Option<i32> {
-    let _ = (cx, bui, ob, name, nss, is_intrinsic);
-    asc_abc::unported_panic!(
-        "ActivationBuilder.java:42 Method(Context,ObjectValue,String,Namespaces,boolean)"
-    )
+    let _ = ob;
+    // If building an intrinsic instance, then do nothing here
+    if cx.sema.builders[bui].c.is_intrinsic || is_intrinsic {
+        return None;
+    }
+    Some(super::get_method_id(cx, bui, name, nss))
 }

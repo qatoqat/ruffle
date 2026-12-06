@@ -1,0 +1,532 @@
+ProgramNode@1767
+  StatementListNode@24
+    ConfigNamespaceDefinitionNode@0
+      IdentifierNode@0 "CONFIG"
+    ImportDirectiveNode@0
+      PackageNameNode@0
+        PackageIdentifiersNode@0
+          IdentifierNode@0 "__AS3__"
+          IdentifierNode@0 "vec"
+          IdentifierNode@0 "Vector"
+    UseDirectiveNode@0
+      MemberExpressionNode@0
+        GetExpressionNode@0 mode=Empty
+          IdentifierNode@0 "AS3"
+    PackageDefinitionNode@0
+      PackageNameNode@0
+        PackageIdentifiersNode@0
+          IdentifierNode@0 ""
+    ImportDirectiveNode@0
+      PackageNameNode@0
+        PackageIdentifiersNode@0
+          IdentifierNode@0 "__AS3__"
+          IdentifierNode@0 "vec"
+          IdentifierNode@0 "Vector"
+    UseDirectiveNode@0
+      MemberExpressionNode@0
+        GetExpressionNode@0 mode=Empty
+          IdentifierNode@0 "AS3"
+    ClassDefinitionNode@24
+      AttributeListNode@11
+        ListNode@11
+          MemberExpressionNode@11
+            GetExpressionNode@11 mode=Empty
+              IdentifierNode@11 "public"
+      QualifiedIdentifierNode@24 "Test"
+        AttributeListNode@11
+          ListNode@11
+            MemberExpressionNode@11
+              GetExpressionNode@11 mode=Empty
+                IdentifierNode@11 "public"
+      StatementListNode@0
+    PackageDefinitionNode@0
+      PackageNameNode@0
+        PackageIdentifiersNode@0
+          IdentifierNode@0 ""
+    InterfaceDefinitionNode@47
+      QualifiedIdentifierNode@47 "ITest2"
+      StatementListNode@61
+        ExpressionStatementNode@61
+          ListNode@61
+            MemberExpressionNode@61
+              CallExpressionNode@61 mode=Empty
+                IdentifierNode@61 "trace"
+                ArgumentListNode@67
+                  LiteralStringNode@67 "TEST FAIL: ITest2 class constructor should not run" dq
+        FunctionDefinitionNode@137
+          FunctionNameNode@137
+            QualifiedIdentifierNode@137 "method"
+          FunctionCommonNode@137 "method$0"
+            QualifiedIdentifierNode@137 "method"
+            FunctionSignatureNode@145
+            StatementListNode@145
+              ReturnStatementNode@145
+        FunctionDefinitionNode@157
+          FunctionNameNode@157
+            QualifiedIdentifierNode@157 "method2"
+          FunctionCommonNode@157 "method2$0"
+            QualifiedIdentifierNode@157 "method2"
+            FunctionSignatureNode@166
+            StatementListNode@166
+              ReturnStatementNode@166
+    ClassDefinitionNode@177
+      QualifiedIdentifierNode@177 "Test2"
+      ListNode@194
+        MemberExpressionNode@194
+          GetExpressionNode@194 mode=Empty
+            IdentifierNode@194 "ITest2"
+      StatementListNode@208
+        ExpressionStatementNode@208
+          ListNode@208
+            MemberExpressionNode@208
+              CallExpressionNode@208 mode=Empty
+                IdentifierNode@208 "trace"
+                ArgumentListNode@214
+                  LiteralStringNode@214 "Class constructor" dq
+        FunctionDefinitionNode@251
+          FunctionNameNode@251
+            QualifiedIdentifierNode@251 "Test2"
+          FunctionCommonNode@251 "Test2$0"
+            QualifiedIdentifierNode@251 "Test2"
+            FunctionSignatureNode@259
+            StatementListNode@263
+              ExpressionStatementNode@263
+                ListNode@263
+                  MemberExpressionNode@263
+                    CallExpressionNode@263 mode=Empty
+                      IdentifierNode@263 "trace"
+                      ArgumentListNode@269
+                        LiteralStringNode@269 "Instance constructor" dq
+              ReturnStatementNode@295
+        FunctionDefinitionNode@316
+          AttributeListNode@300
+            ListNode@300
+              MemberExpressionNode@300
+                GetExpressionNode@300 mode=Empty
+                  IdentifierNode@300 "public"
+          FunctionNameNode@316
+            QualifiedIdentifierNode@316 "method"
+              AttributeListNode@300
+                ListNode@300
+                  MemberExpressionNode@300
+                    GetExpressionNode@300 mode=Empty
+                      IdentifierNode@300 "public"
+          FunctionCommonNode@316 "method$1"
+            QualifiedIdentifierNode@316 "method"
+              AttributeListNode@300
+                ListNode@300
+                  MemberExpressionNode@300
+                    GetExpressionNode@300 mode=Empty
+                      IdentifierNode@300 "public"
+            FunctionSignatureNode@325
+            StatementListNode@329
+              ExpressionStatementNode@329
+                ListNode@329
+                  MemberExpressionNode@329
+                    CallExpressionNode@329 mode=Empty
+                      IdentifierNode@329 "trace"
+                      ArgumentListNode@335
+                        LiteralStringNode@335 "Instance method" dq
+              ReturnStatementNode@356
+        FunctionDefinitionNode@377
+          AttributeListNode@361
+            ListNode@361
+              MemberExpressionNode@361
+                GetExpressionNode@361 mode=Empty
+                  IdentifierNode@361 "public"
+          FunctionNameNode@377
+            QualifiedIdentifierNode@377 "method2"
+              AttributeListNode@361
+                ListNode@361
+                  MemberExpressionNode@361
+                    GetExpressionNode@361 mode=Empty
+                      IdentifierNode@361 "public"
+          FunctionCommonNode@377 "method2$1"
+            QualifiedIdentifierNode@377 "method2"
+              AttributeListNode@361
+                ListNode@361
+                  MemberExpressionNode@361
+                    GetExpressionNode@361 mode=Empty
+                      IdentifierNode@361 "public"
+            FunctionSignatureNode@387
+            StatementListNode@391
+              ExpressionStatementNode@391
+                ListNode@391
+                  MemberExpressionNode@391
+                    CallExpressionNode@391 mode=Empty
+                      IdentifierNode@391 "trace"
+                      ArgumentListNode@397
+                        LiteralStringNode@397 "Instance method 2" dq
+              ReturnStatementNode@420
+    InterfaceDefinitionNode@435
+      QualifiedIdentifierNode@435 "ITest3"
+      ListNode@450
+        MemberExpressionNode@450
+          GetExpressionNode@450 mode=Empty
+            IdentifierNode@450 "ITest2"
+      StatementListNode@464
+        ExpressionStatementNode@464
+          ListNode@464
+            MemberExpressionNode@464
+              CallExpressionNode@464 mode=Empty
+                IdentifierNode@464 "trace"
+                ArgumentListNode@470
+                  LiteralStringNode@470 "TEST FAIL: ITest3 class constructor should not run" dq
+        FunctionDefinitionNode@540
+          FunctionNameNode@540
+            QualifiedIdentifierNode@540 "method3"
+          FunctionCommonNode@540 "method3$0"
+            QualifiedIdentifierNode@540 "method3"
+            FunctionSignatureNode@550
+            StatementListNode@550
+              ReturnStatementNode@550
+    ClassDefinitionNode@559
+      QualifiedIdentifierNode@559 "Test3"
+      MemberExpressionNode@573
+        GetExpressionNode@573 mode=Empty
+          IdentifierNode@573 "Test2"
+      ListNode@590
+        MemberExpressionNode@590
+          GetExpressionNode@590 mode=Empty
+            IdentifierNode@590 "ITest3"
+      StatementListNode@604
+        ExpressionStatementNode@604
+          ListNode@604
+            MemberExpressionNode@604
+              CallExpressionNode@604 mode=Empty
+                IdentifierNode@604 "trace"
+                ArgumentListNode@610
+                  LiteralStringNode@610 "Child class constructor" dq
+        FunctionDefinitionNode@653
+          FunctionNameNode@653
+            QualifiedIdentifierNode@653 "Test3"
+          FunctionCommonNode@653 "Test3$0"
+            QualifiedIdentifierNode@653 "Test3"
+            FunctionSignatureNode@661
+            StatementListNode@665
+              ExpressionStatementNode@665
+                ListNode@665
+                  MemberExpressionNode@665
+                    CallExpressionNode@665 mode=Empty
+                      IdentifierNode@665 "trace"
+                      ArgumentListNode@671
+                        LiteralStringNode@671 "Child instance constructor pre-super" dq
+              SuperStatementNode@714
+                CallExpressionNode@714
+                  SuperExpressionNode@714
+              ExpressionStatementNode@725
+                ListNode@725
+                  MemberExpressionNode@725
+                    CallExpressionNode@725 mode=Empty
+                      IdentifierNode@725 "trace"
+                      ArgumentListNode@731
+                        LiteralStringNode@731 "Child instance constructor post-super" dq
+              ReturnStatementNode@774
+        FunctionDefinitionNode@804
+          AttributeListNode@786
+            MemberExpressionNode@786
+              GetExpressionNode@786 mode=Empty
+                IdentifierNode@786 "override"
+            ListNode@779
+              MemberExpressionNode@779
+                GetExpressionNode@779 mode=Empty
+                  IdentifierNode@779 "public"
+          FunctionNameNode@804
+            QualifiedIdentifierNode@804 "method"
+              AttributeListNode@786
+                MemberExpressionNode@786
+                  GetExpressionNode@786 mode=Empty
+                    IdentifierNode@786 "override"
+                ListNode@779
+                  MemberExpressionNode@779
+                    GetExpressionNode@779 mode=Empty
+                      IdentifierNode@779 "public"
+          FunctionCommonNode@804 "method$2"
+            QualifiedIdentifierNode@804 "method"
+              AttributeListNode@786
+                MemberExpressionNode@786
+                  GetExpressionNode@786 mode=Empty
+                    IdentifierNode@786 "override"
+                ListNode@779
+                  MemberExpressionNode@779
+                    GetExpressionNode@779 mode=Empty
+                      IdentifierNode@779 "public"
+            FunctionSignatureNode@813
+            StatementListNode@817
+              ExpressionStatementNode@817
+                ListNode@817
+                  MemberExpressionNode@817
+                    CallExpressionNode@817 mode=Empty
+                      IdentifierNode@817 "trace"
+                      ArgumentListNode@823
+                        LiteralStringNode@823 "Child instance method pre-super" dq
+              ExpressionStatementNode@867
+                ListNode@867
+                  MemberExpressionNode@867
+                    SuperExpressionNode@861
+                    CallExpressionNode@867
+                      IdentifierNode@867 "method"
+              ExpressionStatementNode@879
+                ListNode@879
+                  MemberExpressionNode@879
+                    CallExpressionNode@879 mode=Empty
+                      IdentifierNode@879 "trace"
+                      ArgumentListNode@885
+                        LiteralStringNode@885 "Child instance method post-super" dq
+              ReturnStatementNode@923
+        FunctionDefinitionNode@944
+          AttributeListNode@928
+            ListNode@928
+              MemberExpressionNode@928
+                GetExpressionNode@928 mode=Empty
+                  IdentifierNode@928 "public"
+          FunctionNameNode@944
+            QualifiedIdentifierNode@944 "method3"
+              AttributeListNode@928
+                ListNode@928
+                  MemberExpressionNode@928
+                    GetExpressionNode@928 mode=Empty
+                      IdentifierNode@928 "public"
+          FunctionCommonNode@944 "method3$1"
+            QualifiedIdentifierNode@944 "method3"
+              AttributeListNode@928
+                ListNode@928
+                  MemberExpressionNode@928
+                    GetExpressionNode@928 mode=Empty
+                      IdentifierNode@928 "public"
+            FunctionSignatureNode@954
+            StatementListNode@958
+              ExpressionStatementNode@958
+                ListNode@958
+                  MemberExpressionNode@958
+                    CallExpressionNode@958 mode=Empty
+                      IdentifierNode@958 "trace"
+                      ArgumentListNode@964
+                        LiteralStringNode@964 "Child instance method3 pre-super" dq
+              ExpressionStatementNode@1009
+                ListNode@1009
+                  MemberExpressionNode@1009
+                    SuperExpressionNode@1003
+                    CallExpressionNode@1009
+                      IdentifierNode@1009 "method"
+              ExpressionStatementNode@1021
+                ListNode@1021
+                  MemberExpressionNode@1021
+                    CallExpressionNode@1021 mode=Empty
+                      IdentifierNode@1021 "trace"
+                      ArgumentListNode@1027
+                        LiteralStringNode@1027 "Child instance method3 post-super" dq
+              ReturnStatementNode@1066
+    ClassDefinitionNode@1077
+      QualifiedIdentifierNode@1077 "Test4"
+      MemberExpressionNode@1091
+        GetExpressionNode@1091 mode=Empty
+          IdentifierNode@1091 "Test3"
+      StatementListNode@1104
+        ExpressionStatementNode@1104
+          ListNode@1104
+            MemberExpressionNode@1104
+              CallExpressionNode@1104 mode=Empty
+                IdentifierNode@1104 "trace"
+                ArgumentListNode@1110
+                  LiteralStringNode@1110 "Grandchild class constructor" dq
+        FunctionDefinitionNode@1158
+          FunctionNameNode@1158
+            QualifiedIdentifierNode@1158 "Test4"
+          FunctionCommonNode@1158 "Test4$0"
+            QualifiedIdentifierNode@1158 "Test4"
+            FunctionSignatureNode@1166
+            StatementListNode@1170
+              ExpressionStatementNode@1170
+                ListNode@1170
+                  MemberExpressionNode@1170
+                    CallExpressionNode@1170 mode=Empty
+                      IdentifierNode@1170 "trace"
+                      ArgumentListNode@1176
+                        LiteralStringNode@1176 "Grandchild instance constructor pre-super" dq
+              SuperStatementNode@1224
+                CallExpressionNode@1224
+                  SuperExpressionNode@1224
+              ExpressionStatementNode@1235
+                ListNode@1235
+                  MemberExpressionNode@1235
+                    CallExpressionNode@1235 mode=Empty
+                      IdentifierNode@1235 "trace"
+                      ArgumentListNode@1241
+                        LiteralStringNode@1241 "Grandchild instance constructor post-super" dq
+              ReturnStatementNode@1289
+        FunctionDefinitionNode@1319
+          AttributeListNode@1301
+            MemberExpressionNode@1301
+              GetExpressionNode@1301 mode=Empty
+                IdentifierNode@1301 "override"
+            ListNode@1294
+              MemberExpressionNode@1294
+                GetExpressionNode@1294 mode=Empty
+                  IdentifierNode@1294 "public"
+          FunctionNameNode@1319
+            QualifiedIdentifierNode@1319 "method2"
+              AttributeListNode@1301
+                MemberExpressionNode@1301
+                  GetExpressionNode@1301 mode=Empty
+                    IdentifierNode@1301 "override"
+                ListNode@1294
+                  MemberExpressionNode@1294
+                    GetExpressionNode@1294 mode=Empty
+                      IdentifierNode@1294 "public"
+          FunctionCommonNode@1319 "method2$2"
+            QualifiedIdentifierNode@1319 "method2"
+              AttributeListNode@1301
+                MemberExpressionNode@1301
+                  GetExpressionNode@1301 mode=Empty
+                    IdentifierNode@1301 "override"
+                ListNode@1294
+                  MemberExpressionNode@1294
+                    GetExpressionNode@1294 mode=Empty
+                      IdentifierNode@1294 "public"
+            FunctionSignatureNode@1329
+            StatementListNode@1333
+              ExpressionStatementNode@1333
+                ListNode@1333
+                  MemberExpressionNode@1333
+                    CallExpressionNode@1333 mode=Empty
+                      IdentifierNode@1333 "trace"
+                      ArgumentListNode@1339
+                        LiteralStringNode@1339 "Grandchild instance method2 pre-super" dq
+              ExpressionStatementNode@1389
+                ListNode@1389
+                  MemberExpressionNode@1389
+                    SuperExpressionNode@1383
+                    CallExpressionNode@1389
+                      IdentifierNode@1389 "method2"
+              ExpressionStatementNode@1402
+                ListNode@1402
+                  MemberExpressionNode@1402
+                    CallExpressionNode@1402 mode=Empty
+                      IdentifierNode@1402 "trace"
+                      ArgumentListNode@1408
+                        LiteralStringNode@1408 "Grandchild instance method2 post-super" dq
+              ReturnStatementNode@1452
+        FunctionDefinitionNode@1482
+          AttributeListNode@1464
+            MemberExpressionNode@1464
+              GetExpressionNode@1464 mode=Empty
+                IdentifierNode@1464 "override"
+            ListNode@1457
+              MemberExpressionNode@1457
+                GetExpressionNode@1457 mode=Empty
+                  IdentifierNode@1457 "public"
+          FunctionNameNode@1482
+            QualifiedIdentifierNode@1482 "method3"
+              AttributeListNode@1464
+                MemberExpressionNode@1464
+                  GetExpressionNode@1464 mode=Empty
+                    IdentifierNode@1464 "override"
+                ListNode@1457
+                  MemberExpressionNode@1457
+                    GetExpressionNode@1457 mode=Empty
+                      IdentifierNode@1457 "public"
+          FunctionCommonNode@1482 "method3$2"
+            QualifiedIdentifierNode@1482 "method3"
+              AttributeListNode@1464
+                MemberExpressionNode@1464
+                  GetExpressionNode@1464 mode=Empty
+                    IdentifierNode@1464 "override"
+                ListNode@1457
+                  MemberExpressionNode@1457
+                    GetExpressionNode@1457 mode=Empty
+                      IdentifierNode@1457 "public"
+            FunctionSignatureNode@1492
+            StatementListNode@1496
+              ExpressionStatementNode@1496
+                ListNode@1496
+                  MemberExpressionNode@1496
+                    CallExpressionNode@1496 mode=Empty
+                      IdentifierNode@1496 "trace"
+                      ArgumentListNode@1502
+                        LiteralStringNode@1502 "Grandchild instance method3 pre-super" dq
+              ExpressionStatementNode@1552
+                ListNode@1552
+                  MemberExpressionNode@1552
+                    SuperExpressionNode@1546
+                    CallExpressionNode@1552
+                      IdentifierNode@1552 "method3"
+              ExpressionStatementNode@1565
+                ListNode@1565
+                  MemberExpressionNode@1565
+                    CallExpressionNode@1565 mode=Empty
+                      IdentifierNode@1565 "trace"
+                      ArgumentListNode@1571
+                        LiteralStringNode@1571 "Grandchild instance method3 post-super" dq
+              ReturnStatementNode@1615
+    ExpressionStatementNode@1620
+      ListNode@1620
+        MemberExpressionNode@1620
+          CallExpressionNode@1620 mode=Empty
+            IdentifierNode@1620 "trace"
+            ArgumentListNode@1626
+              LiteralStringNode@1626 "Script initializer" dq
+    VariableDefinitionNode@1653
+      ListNode@1653
+        VariableBindingNode@1653
+          TypedIdentifierNode@1653
+            QualifiedIdentifierNode@1653 "x"
+          MemberExpressionNode@1661
+            CallExpressionNode@1661 mode=Empty new
+              IdentifierNode@1661 "Test3"
+    ExpressionStatementNode@1672
+      ListNode@1672
+        MemberExpressionNode@1672
+          MemberExpressionNode@1670
+            GetExpressionNode@1670 mode=Empty
+              IdentifierNode@1670 "x"
+          CallExpressionNode@1672
+            IdentifierNode@1672 "method"
+    ExpressionStatementNode@1684
+      ListNode@1684
+        MemberExpressionNode@1684
+          MemberExpressionNode@1682
+            GetExpressionNode@1682 mode=Empty
+              IdentifierNode@1682 "x"
+          CallExpressionNode@1684
+            IdentifierNode@1684 "method2"
+    ExpressionStatementNode@1697
+      ListNode@1697
+        MemberExpressionNode@1697
+          MemberExpressionNode@1695
+            GetExpressionNode@1695 mode=Empty
+              IdentifierNode@1695 "x"
+          CallExpressionNode@1697
+            IdentifierNode@1697 "method3"
+    VariableDefinitionNode@1713
+      ListNode@1713
+        VariableBindingNode@1713
+          TypedIdentifierNode@1713
+            QualifiedIdentifierNode@1713 "y"
+          MemberExpressionNode@1721
+            CallExpressionNode@1721 mode=Empty new
+              IdentifierNode@1721 "Test4"
+    ExpressionStatementNode@1732
+      ListNode@1732
+        MemberExpressionNode@1732
+          MemberExpressionNode@1730
+            GetExpressionNode@1730 mode=Empty
+              IdentifierNode@1730 "y"
+          CallExpressionNode@1732
+            IdentifierNode@1732 "method"
+    ExpressionStatementNode@1744
+      ListNode@1744
+        MemberExpressionNode@1744
+          MemberExpressionNode@1742
+            GetExpressionNode@1742 mode=Empty
+              IdentifierNode@1742 "y"
+          CallExpressionNode@1744
+            IdentifierNode@1744 "method2"
+    ExpressionStatementNode@1757
+      ListNode@1757
+        MemberExpressionNode@1757
+          MemberExpressionNode@1755
+            GetExpressionNode@1755 mode=Empty
+              IdentifierNode@1755 "y"
+          CallExpressionNode@1757
+            IdentifierNode@1757 "method3"

@@ -292,15 +292,73 @@ impl Sema {
 /// `getNamesAndCreate().putAll(names)` on the built object.
 // java: Builder.java:102 addNames(Names)
 pub fn add_names(sema: &mut Sema, bui: BuilderId, names: Option<&Names>) {
-    let _ = (sema, bui, names);
-    asc_abc::unported_panic!("Builder.java:102 addNames(Names)")
+    if let Some(names) = names {
+        let ov = sema.builders[bui]
+            .c
+            .object_value
+            .expect("asc: builder used before build()");
+        with_names_and_create(sema, ov, |own, sema| own.put_all(sema, names));
+    }
 }
 
 /// The built object's names (`removeBuilderNames`).
 // java: Builder.java:110 getNames()
 pub fn get_names(sema: &Sema, bui: BuilderId) -> Option<&Names> {
-    let _ = (sema, bui);
-    asc_abc::unported_panic!("Builder.java:110 getNames()")
+    let ov = sema.builders[bui]
+        .c
+        .object_value
+        .expect("asc: builder used before build()");
+    crate::object::get_names(sema, ov)
+}
+
+/// `ob.getNamesAndCreate()` followed by a `Names` method that also reads
+/// the semantic graph (namespace names): the table is taken out of the
+/// arena for the call and put back. A wrapper's table is its wrapped
+/// object's (`ObjectValueWrapper.getNamesAndCreate`).
+// java: n/a — `getNamesAndCreate().putMask/putAll(…)` without a double borrow
+pub(crate) fn with_names_and_create<R>(
+    sema: &mut Sema,
+    ob: ObjId,
+    f: impl FnOnce(&mut Names, &Sema) -> R,
+) -> R {
+    let mut owner = ob;
+    while let crate::value::ObjKind::Wrapper(w) = sema.objects[owner].kind {
+        owner = w;
+    }
+    let mut names = sema.objects[owner].names.take().unwrap_or_default();
+    let r = f(&mut names, sema);
+    sema.objects[owner].names = Some(names);
+    r
+}
+
+/// A piece of a Java string concatenation (see [`concat`]).
+#[derive(Copy, Clone, Debug)]
+pub(crate) enum Piece<'a> {
+    Atom(Atom),
+    Str(&'a str),
+}
+
+/// Java `String` concatenation (`classname + "$" + name`), exact on UTF-16
+/// code units (a lone lead surrogate followed by a lone trail joins), interned.
+// java: n/a — Java `+` on strings
+pub(crate) fn concat(atoms: &mut crate::idx::Interner, pieces: &[Piece<'_>]) -> Atom {
+    let mut units: Vec<u16> = Vec::new();
+    for piece in pieces {
+        match *piece {
+            Piece::Atom(a) => units.extend(atoms.wtf8(a).code_units()),
+            Piece::Str(s) => units.extend(s.encode_utf16()),
+        }
+    }
+    atoms.intern_wtf8(&asc_abc::jvm::Wtf8Buf::from_utf16(&units))
+}
+
+/// `"" + classname`: `QName.toString()`, or `"null"` for a `null` QName.
+// java: QName.java:51 toString() (as a concatenation operand)
+pub(crate) fn qname_to_string(cx: &mut Cx, q: Option<&QName>) -> Atom {
+    match q {
+        Some(q) => q.to_java_string(cx.sema, cx.atoms),
+        None => cx.atoms.intern("null"),
+    }
 }
 
 /// A no-op while `removeBuilderNames` (the private `getNamesAndCreate` is
@@ -951,4 +1009,28 @@ pub fn inherit_set(cx: &mut Cx, bui: BuilderId, ob: ObjId, name: Atom, ns: NsId,
 // java: Builder.java:534 InheritVar(Context,ObjectValue,String,ObjectValue,Slot) (virtual dispatch)
 pub fn inherit_var(cx: &mut Cx, bui: BuilderId, ob: ObjId, name: Atom, ns: NsId, slot: SlotId) {
     base::inherit_var(cx, bui, ob, name, ns, slot)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Piece, concat};
+    use crate::idx::Interner;
+    use asc_abc::jvm::Wtf8Buf;
+
+    #[test]
+    fn concat_is_java_string_concatenation() {
+        let mut atoms = Interner::new();
+        let a = atoms.intern("flash.display:Sprite");
+        let m = atoms.intern("addChild");
+        let r = concat(
+            &mut atoms,
+            &[Piece::Atom(a), Piece::Str("$"), Piece::Atom(m)],
+        );
+        assert_eq!(atoms.str(r), "flash.display:Sprite$addChild");
+        // A lone lead and a lone trail surrogate join into one code point.
+        let lead = atoms.intern_wtf8(&Wtf8Buf::from_utf16(&[0xD83D]));
+        let trail = atoms.intern_wtf8(&Wtf8Buf::from_utf16(&[0xDE00]));
+        let r = concat(&mut atoms, &[Piece::Atom(lead), Piece::Atom(trail)]);
+        assert_eq!(atoms.str(r), "\u{1F600}");
+    }
 }

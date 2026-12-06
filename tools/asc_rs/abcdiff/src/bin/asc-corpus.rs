@@ -11,19 +11,45 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use asc_abcdiff::corpus::{
-    Level, discover, read_scoreboard, regressions, render_report, render_scoreboard, run_all,
+    Level, ParseHook, RunConfig, discover, read_scoreboard, regressions, render_report,
+    render_scoreboard, run_all,
 };
+use asc_abcdiff::triage;
+
+/// The L0 parse check: the file parses (with its `include`s) under `-AS3`
+/// with no diagnostic, through the driver's parse-only entry.
+const PARSE_HOOK: Option<ParseHook> = Some(parse_check);
+
+fn parse_check(path: &std::path::Path) -> Result<(), String> {
+    let opts = asc_compiler::Options {
+        as3: true,
+        ..asc_compiler::Options::default()
+    };
+    let main = asc_compiler::Source::new(path);
+    match asc_compiler::parse_only(&opts, &main, &asc_compiler::FsLoader) {
+        Ok(_) => Ok(()),
+        Err(f) => Err(f.to_string()),
+    }
+}
 
 const USAGE: &str = "\
 asc-corpus: score asc-rs against the committed asc.jar outputs
 
 Usage: asc-corpus [--repo DIR] [--filter SUBSTR] [--jobs N] [--no-write] [--force]
+                  [--triage] [--details] [--l2-cmd CMD] [--work-dir DIR]
 
   --repo DIR       the Ruffle checkout (default: found from the current directory)
   --filter SUBSTR  only items whose name contains SUBSTR (implies --no-write)
   --jobs N         parallel compiles (default 4)
   --no-write       do not update corpus.toml / CORPUS.md
   --force          write the scoreboard even if some item's level dropped
+  --triage         print the failing items grouped by first divergence
+  --details        print the diff report of every item below L4
+  --l2-cmd CMD     assess L2: run CMD (split on whitespace) per compiled item
+                   below L3, with ASC_CORPUS_ITEM, ASC_CORPUS_TEST_DIR,
+                   ASC_CORPUS_DIR (the test copy holding our SWF) and
+                   ASC_CORPUS_SWF set; exit status 0 = the test passes
+  --work-dir DIR   where the L2 test copies go (default target/asc-corpus)
 ";
 
 struct Args {
@@ -32,6 +58,10 @@ struct Args {
     jobs: usize,
     write: bool,
     force: bool,
+    triage: bool,
+    details: bool,
+    l2_cmd: Option<Vec<String>>,
+    work_dir: PathBuf,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -41,6 +71,10 @@ fn parse_args() -> Result<Args, String> {
         jobs: 4,
         write: true,
         force: false,
+        triage: false,
+        details: false,
+        l2_cmd: None,
+        work_dir: PathBuf::from("target/asc-corpus"),
     };
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
@@ -54,6 +88,12 @@ fn parse_args() -> Result<Args, String> {
             "--jobs" => args.jobs = value()?.parse().map_err(|e| format!("--jobs: {e}"))?,
             "--no-write" => args.write = false,
             "--force" => args.force = true,
+            "--triage" => args.triage = true,
+            "--details" => args.details = true,
+            "--l2-cmd" => {
+                args.l2_cmd = Some(value()?.split_whitespace().map(str::to_owned).collect());
+            }
+            "--work-dir" => args.work_dir = value()?.into(),
             "-h" | "--help" => return Err(String::new()),
             _ => return Err(format!("unknown argument {a}")),
         }
@@ -105,7 +145,23 @@ fn main() -> ExitCode {
         items.len(),
         args.jobs
     );
-    let outcomes = run_all(&items, args.jobs);
+    let cfg = RunConfig {
+        parse: PARSE_HOOK,
+        l2_cmd: args.l2_cmd.clone(),
+        work_dir: args.work_dir.clone(),
+    };
+    let outcomes = run_all(&items, args.jobs, &cfg);
+    if args.details {
+        for o in outcomes.iter().filter(|o| o.level < Level::L4) {
+            println!("--- {} [{}] {}", o.name, o.level, o.note);
+            if let Some(r) = &o.report {
+                print!("{r}");
+            }
+        }
+    }
+    if args.triage {
+        print!("{}", triage::render_text(&triage::buckets(&outcomes), 10));
+    }
     for level in Level::ALL.into_iter().rev() {
         let n = outcomes.iter().filter(|o| o.level == level).count();
         println!("{level:>4}: {n}");

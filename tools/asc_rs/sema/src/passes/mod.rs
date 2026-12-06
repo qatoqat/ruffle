@@ -155,8 +155,8 @@ mod tests {
                 .eval(&mut cx, id)
                 .is_none()
         );
-        // checkFeature (stub) + the IdentifierNode arm.
-        assert_eq!(sess.diags.len(), 3);
+        // The IdentifierNode arms (FlowAnalyzer's checkFeature is ported).
+        assert_eq!(sess.diags.len(), 2);
     }
 
     #[test]

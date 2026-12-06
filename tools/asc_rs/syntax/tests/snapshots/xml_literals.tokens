@@ -1,0 +1,159 @@
+!1:1 BlockComment "/* This Source Code Form is subject to the terms of the Mozilla Public\n * License, v. 2.0. If a copy of the MPL was not distributed with this\n * file, You can obtain one at http://mozilla.org/MPL/2.0/. */"
+!4:1 Package
+4:9 LeftBrace
+4:10 Import
+4:17 Identifier "flash"
+4:22 Dot
+4:23 Identifier "display"
+4:30 Dot
+4:31 Identifier "MovieClip"
+4:40 SemiColon
+4:42 Public
+4:49 Class
+4:55 Identifier "Test"
+4:60 Extends
+4:68 Identifier "MovieClip"
+4:78 LeftBrace
+4:79 RightBrace
+4:80 RightBrace
+!8:5 Interface
+8:15 Identifier "IBar"
+!9:5 LeftBrace
+!10:9 Function
+10:18 Identifier "i0"
+10:20 LeftParen
+10:21 RightParen
+10:22 Colon
+10:23 Mult
+10:24 SemiColon
+!11:5 RightBrace
+!13:1 Import
+13:8 Identifier "avmplus"
+13:15 Dot
+13:16 Mult
+13:17 SemiColon
+!14:1 Import
+14:8 Identifier "com"
+14:11 Dot
+14:12 Identifier "adobe"
+14:17 Dot
+14:18 Identifier "test"
+14:22 Dot
+14:23 Identifier "Assert"
+14:29 SemiColon
+!17:1 Const
+17:7 Identifier "x"
+17:9 Assign
+17:11 NumberLiteral "20"
+17:13 Div
+17:14 NumberLiteral "2"
+17:15 SemiColon
+!19:1 Var
+19:5 Identifier "expected"
+19:13 Colon
+19:14 Identifier "XML"
+19:18 Assign
+19:20 LessThan
+19:21 Identifier "type"
+19:26 Identifier "name"
+19:30 Assign
+19:31 StringLiteral "\"IBar\""
+19:38 Identifier "base"
+19:42 Assign
+19:43 StringLiteral "\"Class\""
+19:51 Identifier "isDynamic"
+19:60 Assign
+19:61 StringLiteral "\"true\""
+19:68 Identifier "isFinal"
+19:75 Assign
+19:76 StringLiteral "\"true\""
+19:83 Identifier "isStatic"
+19:91 Assign
+19:92 StringLiteral "\"true\""
+19:98 GreaterThan
+19:98 XmlText "\n  "
+19:98 LessThan
+20:4 Identifier "extendsClass"
+20:17 Identifier "type"
+20:21 Assign
+20:22 StringLiteral "\"Class\""
+20:29 XmlTagEndEnd
+20:29 XmlText "\n  "
+20:29 LessThan
+21:4 Identifier "extendsClass"
+21:17 Identifier "type"
+21:21 Assign
+21:22 StringLiteral "\"Object\""
+21:30 XmlTagEndEnd
+21:30 XmlText "\n  "
+21:30 LessThan
+22:4 Identifier "accessor"
+22:13 Identifier "name"
+22:17 Assign
+22:18 StringLiteral "\"prototype\""
+22:30 Identifier "access"
+22:36 Assign
+22:37 StringLiteral "\"readonly\""
+22:48 Identifier "type"
+22:52 Assign
+22:53 StringLiteral "\"*\""
+22:57 Identifier "declaredBy"
+22:67 Assign
+22:68 StringLiteral "\"Class\""
+22:75 XmlTagEndEnd
+22:75 XmlText "\n  "
+22:75 LessThan
+23:4 Identifier "factory"
+23:12 Identifier "type"
+23:16 Assign
+23:17 StringLiteral "\"IBar\""
+23:23 GreaterThan
+23:23 XmlText "\n    "
+23:23 LessThan
+24:6 Identifier "method"
+24:13 Identifier "name"
+24:17 Assign
+24:18 StringLiteral "\"i0\""
+24:23 Identifier "declaredBy"
+24:33 Assign
+24:34 StringLiteral "\"IBar\""
+24:41 Identifier "returnType"
+24:51 Assign
+24:52 StringLiteral "\"*\""
+24:56 Identifier "uri"
+24:59 Assign
+24:60 StringLiteral "\"IBar\""
+24:66 XmlTagEndEnd
+24:66 XmlText "\n  "
+24:66 XmlTagStartEnd
+25:5 Identifier "factory"
+25:12 GreaterThan
+25:12 XmlText "\n"
+25:12 XmlTagStartEnd
+26:3 Identifier "type"
+26:7 GreaterThan
+!30:1 Identifier "Assert"
+30:7 Dot
+30:8 Identifier "expectEq"
+30:16 LeftParen
+30:17 StringLiteral "\"Bug 539328: describeType() omits interface methods\""
+30:69 Comma
+30:71 Identifier "expected"
+30:79 Dot
+30:80 Identifier "toString"
+30:88 LeftParen
+30:89 RightParen
+30:90 Comma
+30:92 Identifier "describeType"
+30:104 LeftParen
+30:105 Identifier "IBar"
+30:109 Comma
+30:111 Identifier "FLASH10_FLAGS"
+30:124 RightParen
+30:125 Dot
+30:126 Identifier "toString"
+30:134 LeftParen
+30:135 RightParen
+30:136 RightParen
+30:137 SemiColon
+!32:1 Eos

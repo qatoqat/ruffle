@@ -3,8 +3,10 @@
 // Apache Software Foundation (ASF) under the Apache License, Version 2.0;
 // see http://www.apache.org/licenses/LICENSE-2.0 and the flex-sdk NOTICE file.
 
-//! Flow analysis support: `BitSet` (def/use bits) and the flow graph
-//! (FlowGraphEmitter, `Block`). Owner: WP F1 (`graph` signatures: WP0d).
+//! Flow analysis support: `BitSet` (def/use bits), the flow graph
+//! (FlowGraphEmitter, `Block`) and the def/use methods of the AST nodes
+//! (`getGenBits`/`getKillBits`/`getRef`/`inTerminalBlock`). Owner: WP F1.
 
 pub mod bitset;
+pub mod defuse;
 pub mod graph;

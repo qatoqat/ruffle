@@ -6,12 +6,13 @@ index tables, passes as structs that `match`). Grafted from Proposal 3: the Zone
 from Proposal 2: the ordering table, the `--dump-slots` oracle, and decoding the jar and the
 references early. Every fatal flaw the judges raised is fixed. §0 records the fixes.
 
-**C0 reached (integrator).** Where the skeleton departs from the sketches below, the code and
-§9 (the C0 integration record) win; §9 lists every such change. Licence headers: NAMING.md §1.
+**C0 reached (integrator). C1, C1′ and A1 reached (phase 1 integrator).** Where the code departs
+from the sketches below, the code and §9 (the C0 and C1 integration records) win; §9 lists every
+such change. Licence headers: NAMING.md §1.
 
 Java reference (read-only): `~/Code/ref/flex-sdk/modules/asc/src/java`. Shipped binary that
-produced every reference output: `tools/asc/asc.jar` ("asc 1.0 build cyclone", `Created-By:
-18.0.1.1+2`). **When the jar and the source disagree, the jar wins** (§0.9, WP0g).
+produced every reference output: `tools/asc/asc.jar` (manifest "asc 1.0 build cyclone", `Created-By:
+18.0.1.1+2`; asc itself prints "version 1.0 build 20220715", from `version.properties`). **When the jar and the source disagree, the jar wins** (§0.9, WP0g).
 
 ---
 
@@ -640,23 +641,24 @@ tools/asc_rs/
                           optimize/{mod, decoder, buffer, pool, encoder, peephole, names}
   syntax/    asc_syntax   chars.rs, input.rs, token.rs, scanner.rs, ast/{mod, kinds (ast_kinds!), expr, stmt, def,
                           directive, synthetic, query, factory}, parser/{mod, expr, xml, stmt, defs, directives},
-                          dump.rs
+                          dump.rs, features.rs, parser/{stmt_tests, c3_tests, tests}
   sema/      asc_sema     diag/{mod, codes (generated)}, session.rs, cx.rs, value.rs, object.rs, types.rs,
                           namespace.rs, slot.rs, reference.rs, names.rs, walkers.rs, metadata.rs, builtins.rs,
-                          unit.rs, numeric.rs, api_versions.rs, features.rs,
+                          unit.rs, numeric.rs, api_versions.rs, runtime.rs, tsort.rs,
                           builder/{mod, base, ordinary, configuration, global, package, class, instance,
                                    activation, function, catch, with, import},
-                          flow/{bitset, graph},
+                          flow/{bitset, graph, defuse},
                           passes/{config, metadata, flow_analyzer/{mod, program, package_import, namespaces,
                                   class, function, inherit, stmt, expr, vars},
                                   constant/{mod, preprocess, expr, ops, call_member, defs, stmt, dataflow}},
-                          abc_import.rs
-  codegen/   asc_codegen  factory.rs, block.rs (ActionBlock, ConstPools, keys), runtime.rs,
+                          abc_import.rs, abc_import/data.rs
+  codegen/   asc_codegen  factory.rs, block.rs (ActionBlock, ConstPools, keys), runtime (re-export of asc_sema's),
                           emitter/{mod (state), pools, infos, traits, finish, method, regs, ops, property, call,
                                    control, exceptions, debug},
                           generator/{mod, program, class, function, expr, member_call, stmt, control}
-  compiler/  asc_compiler options.rs, loader.rs, compile.rs, script.rs, tsort.rs, render.rs, lib.rs, bin/asc.rs
-  abcdiff/   asc_abcdiff  model.rs, disasm.rs, diff.rs, extract.rs, bin/abcdiff.rs, bin/asc-corpus.rs
+  compiler/  asc_compiler options.rs, loader.rs, compile.rs, script.rs, hooks.rs, render.rs, lib.rs, bin/asc.rs
+  abcdiff/   asc_abcdiff  model.rs, disasm.rs, diff.rs, extract.rs, layout.rs, triage.rs, corpus.rs,
+                          bin/abcdiff.rs, bin/asc-corpus.rs
 ```
 
 ### File map: every in-scope Java file
@@ -711,8 +713,8 @@ tools/asc_rs/
 | avmplus/ActionBlockEmitter.java (8.7k) | F | `asc_codegen::emitter::{mod, pools, infos, traits, finish, method, regs, ops, property, call, control, exceptions, debug}`; the `ActionBlock` inner class → `asc_codegen::block` |
 | avmplus/ByteCodeFactory.java | F | `asc_codegen::factory` (encoders over `&mut Vec<u8>`; `Constant*` → typed `NsKey`/`MnKey` + `encode`) |
 | avmplus/ActionBlockConstants.java | I | `asc_abc::consts` |
-| avmplus/RuntimeConstants.java | I | `asc_codegen::runtime` |
-| avmplus/Features.java | I | `asc_sema::features` |
+| avmplus/RuntimeConstants.java | I | `asc_sema::runtime` (re-exported as `asc_codegen::runtime`) |
+| avmplus/Features.java | I | `asc_syntax::features` (re-exported as `asc_sema::features`) |
 | avmplus/DebugInfo.java | F | `asc_codegen::emitter::debug` |
 | Compiler.java | F (order) | `asc_compiler::compile` |
 | ScriptCompiler.java | F (order) | `asc_compiler::{script, tsort}` |
@@ -889,7 +891,9 @@ so the first front-end output is diffed with a proven optimizer and a proven dif
   Options: `--max N`, `--only`, `--json`.
 - **Verdict.** `IDENTICAL | POOL_ORDER_ONLY | STRUCTURAL(n)`, plus a first-divergence **category**:
   `pool_order`, `slot_id`, `disp_id`, `trait_order`, `method_order`, `code`, `coerce`, `max_stack`,
-  `exceptions`, `metadata`, `optimizer`.
+  `exceptions`, `metadata`, `optimizer`, and (added by WP L) `pool_contents`, `traits`,
+  `class_order`, `method_info`, `structure`, `encoding`. The diff never assigns `optimizer` itself;
+  a caller that knows the item is optimized does.
 - **Pre-check.** The diff tool is read-only, and byte comparison is the final arbiter, so the `swf`
   crate never has to round-trip.
 
@@ -937,6 +941,12 @@ and builder bugs without CodeGenerator.
    | `metadata` | E/I2 |
    | `optimizer` | A2 |
    | `pool_order` (L3 only) | I1, or A2 if the item is optimized |
+   | `pool_contents` | I1/H* |
+   | `traits` | D2/F* |
+   | `class_order` | H3/I2 |
+   | `method_info` | F4/I2 |
+   | `structure` | F5/K |
+   | `encoding` | I1/L |
 3. **Batching.** `--triage` groups failures by (category, method or opcode) into buckets, one bucket
    per agent task.
 4. **No guessing.** A fix must cite the Java line it follows, or the `JAR:` divergence. Do not
@@ -1074,3 +1084,64 @@ as errors and map to `kError_InternalError`; `Diagnostic::is_port_failure` tells
 - WP-X: the `opt-level = 2` build-override (only once asc_compiler is a build-dependency of
   ruffle_core).
 - L: everything in `asc_abcdiff` beyond the C0 runner (abcdiff, L0/L2/L3, `--triage`).
+
+### 9.1 C1 integration record (end of phase 1)
+
+**Checkpoints.** All measured on the integrated tree (branch `asc-rs`), with `cargo check`,
+`clippy --all-targets`, `cargo xtask lint-asc` and every asc_rs test green.
+- **C1** holds. `syntax/tests/parser_corpus.rs` parses the whole corpus (playerglobal from
+  `Toplevel.as`/`globals.as` with its 486 includes, every playerglobal file alone, every `.as` of
+  the 166 Asc compilations, the glacier launcher when present) with zero diagnostics; AST
+  snapshots are committed (`syntax/tests/snapshots/*.ast`). Through the real driver
+  (`asc_compiler::parse_only`, the corpus L0 hook) all 167 corpus items parse clean.
+- **C1′** holds. `optimize(playerglobal_avm2.abc)` is byte-identical (the only optimized
+  reference). The 170 other Asc DoABC blocks are raw emitter output, so they change, and a second
+  optimize is stable on all of them; `avm2/verify_illegal_opcode` (a deliberately illegal opcode)
+  is rejected, as Java's Decoder rejects it.
+- **A1** holds: every reference ABC decodes (`abc/tests/decode_references.rs`).
+- **L** holds: the byte and model self-diff of all 149 valid references is IDENTICAL.
+- **Corpus**: 167/167 items at **L0**. Each compile now gets through `-import` (AbcParser, WP J),
+  the parse and the global object, and stops at the first unported pass,
+  `ConfigurationEvaluator.evaluate(ProgramNode)` (WP E).
+
+**Accepted deviations and interface changes (integrator).**
+- `FactoryHost::report` (C1) is `report_diagnostic`: the name clashed with `DiagContext::report`
+  on `Cx`. `Cx` and `CxHost` implement it and `error_count`.
+- `Diagnostic::loc` is `Option<Box<SourceLoc>>`, so that `Result<_, Diagnostic>` stays small
+  (`clippy::result_large_err`); `with_loc` is unchanged.
+- `Sema::ns_kind` is Java's virtual `getNamespaceKind()`: a plain `ObjectValue` used as a
+  qualifier answers `NS_PUBLIC` (ObjectValue.java:917). This is what GlobalBuilder's `_cv` under
+  the builtins' `internalNamespace` needs (D2/J/F1 blocker); D2's slot-id tests now run.
+- `CxHost.files` is `&mut` (included files get contexts). `CxHost::as3_reference` creates the
+  AS3 namespace when needed through the new `builtins::get_namespace_unversioned` (`""` needs no
+  interner).
+- `features.rs` moved from asc_sema to `asc_syntax::features` (the parser reads `HAS_*`);
+  `asc_sema::features` re-exports it. The parser's private copy and the driver's duplicate
+  `TARGET_*`/`DIALECT_*` constants are gone. `asc_codegen::runtime` re-exports `asc_sema::runtime`.
+- `reference::calc_use_definitions` takes `rch_bits: Option<&BitSet>` (Java's may be null); the
+  private BitSet helpers in cx.rs/reference.rs are replaced by `flow::bitset`.
+- Driver wiring (compiler/src/hooks.rs): `parse_program` runs `asc_syntax::parser` with a
+  `ParseHost` (CxHost + `IncludeHost` over `ContextStatics.pathspec`/`includePaths` and the
+  driver's `SourceLoader`); included files' origins are interned after the parse. `parse_abc`
+  calls `asc_sema::abc_import::parse_abc` (a decode error is an ICE, as Java's uncaught throw).
+  New public `asc_compiler::parse_only` (tooling, used by asc-corpus' `PARSE_HOOK`).
+- Docs: DESIGN §6.1/§6.5 list abcdiff's extra categories; HELLO_PATH §3.1's constructor internal
+  name is `Test$0`; asc prints build `20220715`.
+
+**Open, with owners (carried into phase 2).**
+- K/D3: `Cx::factory_env` creates `noType`/`intType` eagerly before every parse. In `Compiler.compile`
+  they already exist (the global object is built first), but in ScriptCompiler (playerglobal, M2)
+  Java creates them lazily at the first for-in/filter/side-effecting compound assignment. If the
+  type-creation order turns out to matter for playerglobal slot ids (C3), make the factory's
+  types lazy (e.g. a `FactoryHost` callback).
+- F5: `FlowAnalyzer.inheritClassSlotsStatic` (blocks D1's `instantiate_parameterized_type`) and
+  `inheritSlots` (hooks.rs); G1: `PreprocessDefinitionTypeInfo` (hooks.rs).
+- G1–G3: reproduce the `rch_bits = node.block.in_bits` alias (F1 issue, see `bitset::reset_set`).
+- D1: `value::dispatch::boolean_value` / `get_printable_name` need the interner.
+- I1/I2: use `api_versions`, `EmitUnit::lookup_*`/`forget_method_info` (D4 notes).
+- E: MetaDataEvaluator stores `MetaValue::Null`; `isVersionMetadata` uses `api_versions::parse_int`.
+- Outside asc_rs: `swf::avm2::write` writes metadata items interleaved (key, value) while the
+  reader and asc use all keys then all values (swf/src/avm2/write.rs); abcdiff's re-encode check
+  skips metadata until fixed. `ruffle_core`'s `debug_ui/avm2.rs` does not build at this base
+  (pre-existing, unrelated).
+- L2 needs a test-runner root override (WP-X) before `--l2-cmd` can be used.

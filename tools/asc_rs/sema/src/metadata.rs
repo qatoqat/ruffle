@@ -19,6 +19,10 @@ pub enum MetaValue {
     Keyless(Atom),
     /// `KeyValuePair.key`, `KeyValuePair.obj`
     KeyValue { key: Atom, obj: Atom },
+    /// A `null` element: MetaDataEvaluator stores the `null` that an invalid
+    /// argument evaluates to, after reporting `kError_InvalidMetaData`
+    /// (MetaDataEvaluator.java:136–141), so `count()` still includes it.
+    Null,
 }
 
 /// Java `MetaData`.
@@ -45,14 +49,25 @@ impl MetaData {
         })
     }
 
-    /// The value of argument `index` (keyless or keyed). Out of range is a
-    /// Java `ArrayIndexOutOfBoundsException` (ICE).
+    /// The value of argument `index` (keyless or keyed); `None` for a
+    /// [`MetaValue::Null`] element, as in Java. Out of range is a Java
+    /// `ArrayIndexOutOfBoundsException` (ICE).
     // java: MetaData.java:53 getValue(int)
-    pub fn get_value_at(&self, index: usize) -> Atom {
+    pub fn value_at(&self, index: usize) -> Option<Atom> {
         match self.values.as_deref().and_then(|v| v.get(index)) {
-            Some(MetaValue::Keyless(obj) | MetaValue::KeyValue { obj, .. }) => *obj,
+            Some(MetaValue::Keyless(obj) | MetaValue::KeyValue { obj, .. }) => Some(*obj),
+            Some(MetaValue::Null) => None,
             None => panic!("asc: MetaData.getValue({index}) out of bounds"),
         }
+    }
+
+    /// [`MetaData::value_at`] for callers that dereference the result
+    /// (every Java caller but `apiVersionsOfSlot`'s `parseInt`): a `null`
+    /// element is the Java `NullPointerException` at the call site (ICE).
+    // java: MetaData.java:53 getValue(int)
+    pub fn get_value_at(&self, index: usize) -> Atom {
+        self.value_at(index)
+            .unwrap_or_else(|| panic!("asc: MetaData.getValue({index}) is null (Java NPE)"))
     }
 
     // java: MetaData.java:73 count()
@@ -82,5 +97,29 @@ mod tests {
         assert_eq!(md.get_value(w), None);
         assert_eq!((md.get_value_at(0), md.get_value_at(1)), (w, v));
         assert_eq!(MetaData::new().count(), 0);
+        assert_eq!(MetaData::new().get_value(k), None);
+    }
+
+    #[test]
+    fn null_element_counts_but_has_no_value() {
+        let mut a = Interner::new();
+        let k = a.intern("k");
+        let md = MetaData {
+            id: Some(a.intern("Foo")),
+            values: Some(vec![
+                MetaValue::Null,
+                MetaValue::KeyValue { key: k, obj: k },
+            ]),
+        };
+        assert_eq!(md.count(), 2);
+        assert_eq!(md.value_at(0), None);
+        assert_eq!(md.value_at(1), Some(k));
+        assert_eq!(md.get_value(k), Some(k));
+    }
+
+    #[test]
+    #[should_panic(expected = "out of bounds")]
+    fn out_of_bounds_is_an_ice() {
+        MetaData::new().value_at(0);
     }
 }

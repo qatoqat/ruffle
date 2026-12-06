@@ -19,6 +19,8 @@ pub fn new() -> Builder {
 
 // java: ConfigurationBuilder.java:27 build(Context,ObjectValue)
 pub fn build(cx: &mut Cx, bui: BuilderId, ob: ObjId) {
-    let _ = (cx, bui, ob);
-    asc_abc::unported_panic!("ConfigurationBuilder.java:27 build(Context,ObjectValue)")
+    let file = cx.get_id();
+    let c = &mut cx.sema.builders[bui].c;
+    c.object_value = Some(ob);
+    c.context_id = Some(file);
 }

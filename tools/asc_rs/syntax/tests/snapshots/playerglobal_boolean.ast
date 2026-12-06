@@ -1,0 +1,335 @@
+ProgramNode@1339
+  StatementListNode@14
+    ConfigNamespaceDefinitionNode@0
+      IdentifierNode@0 "CONFIG"
+    ImportDirectiveNode@0
+      PackageNameNode@0
+        PackageIdentifiersNode@0
+          IdentifierNode@0 "__AS3__"
+          IdentifierNode@0 "vec"
+          IdentifierNode@0 "Vector"
+    UseDirectiveNode@0
+      MemberExpressionNode@0
+        GetExpressionNode@0 mode=Empty
+          IdentifierNode@0 "AS3"
+    PackageDefinitionNode@0
+      PackageNameNode@0
+        PackageIdentifiersNode@0
+          IdentifierNode@0 ""
+    ImportDirectiveNode@0
+      PackageNameNode@0
+        PackageIdentifiersNode@0
+          IdentifierNode@0 "__AS3__"
+          IdentifierNode@0 "vec"
+          IdentifierNode@0 "Vector"
+    UseDirectiveNode@0
+      MemberExpressionNode@0
+        GetExpressionNode@0 mode=Empty
+          IdentifierNode@0 "AS3"
+    MetaDataNode@14
+      LiteralArrayNode@14
+        ArgumentListNode@15
+          MemberExpressionNode@15
+            CallExpressionNode@15 mode=Empty
+              IdentifierNode@15 "Ruffle"
+              ArgumentListNode@22
+                MemberExpressionNode@22
+                  GetExpressionNode@22 mode=Empty
+                    IdentifierNode@22 "CustomConstructor"
+    MetaDataNode@46
+      LiteralArrayNode@46
+        ArgumentListNode@47
+          MemberExpressionNode@47
+            CallExpressionNode@47 mode=Empty
+              IdentifierNode@47 "Ruffle"
+              ArgumentListNode@54
+                MemberExpressionNode@54
+                  GetExpressionNode@54 mode=Empty
+                    IdentifierNode@54 "CallHandler"
+    ClassDefinitionNode@91
+      AttributeListNode@79
+        MemberExpressionNode@79
+          GetExpressionNode@79 mode=Empty
+            IdentifierNode@79 "final"
+        ListNode@72
+          MemberExpressionNode@72
+            GetExpressionNode@72 mode=Empty
+              IdentifierNode@72 "public"
+      QualifiedIdentifierNode@91 "Boolean"
+        AttributeListNode@79
+          MemberExpressionNode@79
+            GetExpressionNode@79 mode=Empty
+              IdentifierNode@79 "final"
+          ListNode@72
+            MemberExpressionNode@72
+              GetExpressionNode@72 mode=Empty
+                IdentifierNode@72 "public"
+      StatementListNode@125
+        FunctionDefinitionNode@125
+          AttributeListNode@109
+            ListNode@109
+              MemberExpressionNode@109
+                GetExpressionNode@109 mode=Empty
+                  IdentifierNode@109 "public"
+          FunctionNameNode@125
+            QualifiedIdentifierNode@125 "Boolean"
+              AttributeListNode@109
+                ListNode@109
+                  MemberExpressionNode@109
+                    GetExpressionNode@109 mode=Empty
+                      IdentifierNode@109 "public"
+          FunctionCommonNode@125 "Boolean$0"
+            QualifiedIdentifierNode@125 "Boolean"
+              AttributeListNode@109
+                ListNode@109
+                  MemberExpressionNode@109
+                    GetExpressionNode@109 mode=Empty
+                      IdentifierNode@109 "public"
+            FunctionSignatureNode@151
+              ParameterListNode@133
+                ParameterNode@133
+                  IdentifierNode@133 "value"
+                  UnaryExpressionNode@148 Void
+                    LiteralNumberNode@148 0
+            StatementListNode@0
+              ReturnStatementNode@276
+        ExpressionStatementNode@297
+          ListNode@297
+            MemberExpressionNode@297
+              MemberExpressionNode@287
+                GetExpressionNode@287 mode=Empty
+                  IdentifierNode@287 "prototype"
+              SetExpressionNode@326
+                IdentifierNode@297 "toString"
+                ArgumentListNode@326
+                  FunctionCommonNode@326 "anonymous$0"
+                    IdentifierNode@326 "anonymous"
+                    FunctionSignatureNode@326
+                      TypeExpressionNode@319 nullable=true explicit=false
+                        MemberExpressionNode@319
+                          GetExpressionNode@319 mode=Empty
+                            IdentifierNode@319 "String"
+                    StatementListNode@344
+                      IfStatementNode@344
+                        ListNode@344
+                          BinaryExpressionNode@344 StrictEquals
+                            ThisExpressionNode@344
+                            MemberExpressionNode@361
+                              MemberExpressionNode@353
+                                GetExpressionNode@353 mode=Empty
+                                  IdentifierNode@353 "Boolean"
+                              GetExpressionNode@361
+                                IdentifierNode@361 "prototype"
+                        StatementListNode@404
+                          ReturnStatementNode@404
+                            ListNode@397
+                              LiteralStringNode@397 "false" dq
+                      IfStatementNode@455
+                        ListNode@455
+                          UnaryExpressionNode@455 Not
+                            ListNode@439
+                              BinaryExpressionNode@439 Is
+                                ThisExpressionNode@439
+                                MemberExpressionNode@447
+                                  GetExpressionNode@447 mode=Empty
+                                    IdentifierNode@447 "Boolean"
+                        StatementListNode@481
+                          ExpressionStatementNode@481
+                            ListNode@481
+                              MemberExpressionNode@481
+                                MemberExpressionNode@475
+                                  GetExpressionNode@475 mode=Empty
+                                    IdentifierNode@475 "Error"
+                                CallExpressionNode@481
+                                  IdentifierNode@481 "throwError"
+                                  ArgumentListNode@492
+                                    MemberExpressionNode@492
+                                      GetExpressionNode@492 mode=Empty
+                                        IdentifierNode@492 "TypeError"
+                                    LiteralNumberNode@503 1004
+                                    LiteralStringNode@509 "Boolean.prototype.toString" dq
+                      ReturnStatementNode@594
+                        ListNode@584
+                          MemberExpressionNode@584
+                            ThisExpressionNode@574
+                            CallExpressionNode@584
+                              QualifiedIdentifierNode@584 "toString"
+                                MemberExpressionNode@579
+                                  GetExpressionNode@579 mode=Empty
+                                    IdentifierNode@579 "AS3"
+                      ReturnStatementNode@604
+        ExpressionStatementNode@626
+          ListNode@626
+            MemberExpressionNode@626
+              MemberExpressionNode@616
+                GetExpressionNode@616 mode=Empty
+                  IdentifierNode@616 "prototype"
+              SetExpressionNode@647
+                IdentifierNode@626 "valueOf"
+                ArgumentListNode@647
+                  FunctionCommonNode@647 "anonymous$1"
+                    IdentifierNode@647 "anonymous"
+                    FunctionSignatureNode@647
+                    StatementListNode@667
+                      IfStatementNode@667
+                        ListNode@667
+                          BinaryExpressionNode@667 StrictEquals
+                            ThisExpressionNode@667
+                            MemberExpressionNode@684
+                              MemberExpressionNode@676
+                                GetExpressionNode@676 mode=Empty
+                                  IdentifierNode@676 "Boolean"
+                              GetExpressionNode@684
+                                IdentifierNode@684 "prototype"
+                        StatementListNode@725
+                          ReturnStatementNode@725
+                            ListNode@720
+                              LiteralBooleanNode@720 false
+                      IfStatementNode@776
+                        ListNode@776
+                          UnaryExpressionNode@776 Not
+                            ListNode@760
+                              BinaryExpressionNode@760 Is
+                                ThisExpressionNode@760
+                                MemberExpressionNode@768
+                                  GetExpressionNode@768 mode=Empty
+                                    IdentifierNode@768 "Boolean"
+                        StatementListNode@802
+                          ExpressionStatementNode@802
+                            ListNode@802
+                              MemberExpressionNode@802
+                                MemberExpressionNode@796
+                                  GetExpressionNode@796 mode=Empty
+                                    IdentifierNode@796 "Error"
+                                CallExpressionNode@802
+                                  IdentifierNode@802 "throwError"
+                                  ArgumentListNode@813
+                                    MemberExpressionNode@813
+                                      GetExpressionNode@813 mode=Empty
+                                        IdentifierNode@813 "TypeError"
+                                    LiteralNumberNode@824 1004
+                                    LiteralStringNode@830 "Boolean.prototype.valueOf" dq
+                      ReturnStatementNode@898
+                        ListNode@894
+                          ThisExpressionNode@894
+                      ReturnStatementNode@908
+        ExpressionStatementNode@930
+          ListNode@930
+            MemberExpressionNode@930
+              MemberExpressionNode@920
+                GetExpressionNode@920 mode=Empty
+                  IdentifierNode@920 "prototype"
+              CallExpressionNode@930
+                IdentifierNode@930 "setPropertyIsEnumerable"
+                ArgumentListNode@954
+                  LiteralStringNode@954 "toString" dq
+                  LiteralBooleanNode@966 false
+        ExpressionStatementNode@992
+          ListNode@992
+            MemberExpressionNode@992
+              MemberExpressionNode@982
+                GetExpressionNode@982 mode=Empty
+                  IdentifierNode@982 "prototype"
+              CallExpressionNode@992
+                IdentifierNode@992 "setPropertyIsEnumerable"
+                ArgumentListNode@1016
+                  LiteralStringNode@1016 "valueOf" dq
+                  LiteralBooleanNode@1027 false
+        FunctionDefinitionNode@1057
+          AttributeListNode@1044
+            ListNode@1044
+              MemberExpressionNode@1044
+                GetExpressionNode@1044 mode=Empty
+                  IdentifierNode@1044 "AS3"
+          FunctionNameNode@1057
+            QualifiedIdentifierNode@1057 "toString"
+              AttributeListNode@1044
+                ListNode@1044
+                  MemberExpressionNode@1044
+                    GetExpressionNode@1044 mode=Empty
+                      IdentifierNode@1044 "AS3"
+          FunctionCommonNode@1057 "toString$0"
+            QualifiedIdentifierNode@1057 "toString"
+              AttributeListNode@1044
+                ListNode@1044
+                  MemberExpressionNode@1044
+                    GetExpressionNode@1044 mode=Empty
+                      IdentifierNode@1044 "AS3"
+            FunctionSignatureNode@1075
+              TypeExpressionNode@1068 nullable=true explicit=false
+                MemberExpressionNode@1068
+                  GetExpressionNode@1068 mode=Empty
+                    IdentifierNode@1068 "String"
+            StatementListNode@1093
+              IfStatementNode@1093
+                ListNode@1093
+                  ThisExpressionNode@1093
+                StatementListNode@1130
+                  ReturnStatementNode@1130
+                    ListNode@1124
+                      LiteralStringNode@1124 "true" dq
+                StatementListNode@1183
+                  ReturnStatementNode@1183
+                    ListNode@1176
+                      LiteralStringNode@1176 "false" dq
+              ReturnStatementNode@1207
+        FunctionDefinitionNode@1231
+          AttributeListNode@1218
+            ListNode@1218
+              MemberExpressionNode@1218
+                GetExpressionNode@1218 mode=Empty
+                  IdentifierNode@1218 "AS3"
+          FunctionNameNode@1231
+            QualifiedIdentifierNode@1231 "valueOf"
+              AttributeListNode@1218
+                ListNode@1218
+                  MemberExpressionNode@1218
+                    GetExpressionNode@1218 mode=Empty
+                      IdentifierNode@1218 "AS3"
+          FunctionCommonNode@1231 "valueOf$0"
+            QualifiedIdentifierNode@1231 "valueOf"
+              AttributeListNode@1218
+                ListNode@1218
+                  MemberExpressionNode@1218
+                    GetExpressionNode@1218 mode=Empty
+                      IdentifierNode@1218 "AS3"
+            FunctionSignatureNode@1249
+              TypeExpressionNode@1241 nullable=true explicit=false
+                MemberExpressionNode@1241
+                  GetExpressionNode@1241 mode=Empty
+                    IdentifierNode@1241 "Boolean"
+            StatementListNode@1274
+              ReturnStatementNode@1274
+                ListNode@1270
+                  ThisExpressionNode@1270
+              ReturnStatementNode@1284
+        VariableDefinitionNode@1315
+          AttributeListNode@1302
+            MemberExpressionNode@1302
+              GetExpressionNode@1302 mode=Empty
+                IdentifierNode@1302 "static"
+            ListNode@1295
+              MemberExpressionNode@1295
+                GetExpressionNode@1295 mode=Empty
+                  IdentifierNode@1295 "public"
+          ListNode@1315
+            VariableBindingNode@1315
+              TypedIdentifierNode@1315
+                QualifiedIdentifierNode@1315 "length"
+                  AttributeListNode@1302
+                    MemberExpressionNode@1302
+                      GetExpressionNode@1302 mode=Empty
+                        IdentifierNode@1302 "static"
+                    ListNode@1295
+                      MemberExpressionNode@1295
+                        GetExpressionNode@1295 mode=Empty
+                          IdentifierNode@1295 "public"
+                TypeExpressionNode@1322 nullable=true explicit=false
+                  MemberExpressionNode@1322
+                    GetExpressionNode@1322 mode=Empty
+                      IdentifierNode@1322 "int"
+              LiteralNumberNode@1328 1
+    PackageDefinitionNode@0
+      PackageNameNode@0
+        PackageIdentifiersNode@0
+          IdentifierNode@0 ""

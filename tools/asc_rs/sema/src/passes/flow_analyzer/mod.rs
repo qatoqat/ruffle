@@ -29,11 +29,11 @@ use crate::idx::NodeId;
 use indexmap::IndexSet;
 
 use crate::flow::graph::FlowGraph;
-use crate::idx::{Atom, RefId};
+use crate::idx::{Atom, ObjId, RefId, TypeInfoId};
 use crate::names::Names;
 use crate::namespace::NsId;
 use crate::passes::EmitState;
-use crate::value::Value;
+use crate::value::{QName, Value};
 use asc_syntax::ast::{MultinamesId, NodeListId, NsListId, NumberUsageId, RefSetId};
 
 /// `FlowAnalyzer.INTRINSIC`
@@ -359,10 +359,113 @@ impl FlowAnalyzer {
     }
 
     /// Records the current flow-graph block on nodes reached while a method
-    /// is being analysed (`node.block == null && doingMethod()`).
+    /// is being analysed (`node.block == null && doingMethod()`). Definition
+    /// initializers are pre-processed before the method's flow analysis
+    /// starts, so their nodes keep the block they got first.
     // java: FlowAnalyzer.java:176 checkFeature(Context, Node)
     pub fn check_feature(&mut self, cx: &mut Cx, id: NodeId) -> bool {
-        let _ = id;
-        crate::unported!(cx, "FlowAnalyzer.java:176 checkFeature(Context, Node)" => true)
+        if cx.ast[id].block.is_none() && self.es.doing_method {
+            cx.ast[id].block = Some(self.fg.get_block());
+        }
+        true
+    }
+}
+
+/// FlowAnalyzer's own `Emitter` base methods (`FlowAnalyzer extends Emitter`
+/// with `impl` = the [`FlowGraph`]). Only these four do more than forward to
+/// `impl`: they keep the `doing_method`/`doing_class` flags of [`EmitState`]
+/// (`doingMethod()`, `doingClass()` read `self.es`). Every other emitter
+/// call of FlowAnalyzer is a direct call on `self.fg` (FlowGraphEmitter
+/// overrides it), or a no-op that is not ported (FlowGraphEmitter inherits
+/// `Emitter`'s forwarder and its own `impl` is `null`: `PushScope`,
+/// `PopScope`, `PushCaseIndex`, `CallFinally`, `FinallyClauseBegin`, …).
+impl FlowAnalyzer {
+    /// `StartMethod(name, param_count, local_count[, temp_count,
+    /// needs_activation, needs_arguments])`. The 3-argument overload
+    /// forwards `0, false, 0` (NAMING.md R3: callers pass them).
+    // java: Emitter.java:157 StartMethod(String, int, int, int, boolean, int) + :152
+    pub fn start_method(
+        &mut self,
+        cx: &mut Cx,
+        name: Atom,
+        param_count: i32,
+        local_count: i32,
+        temp_count: i32,
+        needs_activation: bool,
+        needs_arguments: i32,
+    ) {
+        self.es.doing_method = true;
+        self.fg.start_method(
+            cx,
+            name,
+            param_count,
+            local_count,
+            temp_count,
+            needs_activation,
+            needs_arguments,
+        );
+    }
+
+    // java: Emitter.java:166 FinishMethod(Context, String, TypeInfo, ObjectList, ObjectValue, int, int, String, boolean, boolean, String[])
+    pub fn finish_method(
+        &mut self,
+        cx: &mut Cx,
+        name: Atom,
+        ty: Option<TypeInfoId>,
+        types: &[Option<TypeInfoId>],
+        activation: Option<ObjId>,
+        needs_arguments: i32,
+        scope_depth: i32,
+        debug_name: Atom,
+        is_native: bool,
+        is_interface: bool,
+        arg_names: &[Atom],
+    ) -> i32 {
+        self.es.doing_method = false;
+        self.fg.finish_method(
+            cx,
+            name,
+            ty,
+            types,
+            activation,
+            needs_arguments,
+            scope_depth,
+            debug_name,
+            is_native,
+            is_interface,
+            arg_names,
+        )
+    }
+
+    // java: Emitter.java:176 StartClass(String)
+    pub fn start_class(&mut self, name: Atom) {
+        self.es.doing_class = true;
+        self.fg.start_class(name);
+    }
+
+    /// FlowGraphEmitter does not override this 7-argument overload (its own
+    /// `FinishClass` takes 4), so `impl.FinishClass` runs `Emitter`'s body
+    /// on the flow graph: it clears the flow graph's `doing_class`, and its
+    /// `impl` is `null`.
+    // java: Emitter.java:185 FinishClass(Context, QName, QName, boolean, boolean, boolean, boolean)
+    pub fn finish_class(
+        &mut self,
+        name: &QName,
+        basename: Option<&QName>,
+        is_dynamic: bool,
+        is_final: bool,
+        is_interface: bool,
+        is_nullable: bool,
+    ) {
+        let _ = (
+            name,
+            basename,
+            is_dynamic,
+            is_final,
+            is_interface,
+            is_nullable,
+        );
+        self.es.doing_class = false;
+        self.fg.es.doing_class = false;
     }
 }

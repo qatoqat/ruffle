@@ -214,22 +214,42 @@ impl Statics {
     /// `es4_*` flags and `abc_version` for `Features.TARGET_AVM1/2`.
     // java: ContextStatics.java:173 setAbcVersion(int)
     pub fn set_abc_version(&mut self, target_avm: i32) {
-        let _ = target_avm;
-        asc_abc::unported_panic!("ContextStatics.java:173 setAbcVersion(int)")
+        use crate::features::{TARGET_AVM1, TARGET_AVM2};
+        match target_avm {
+            TARGET_AVM1 => {
+                self.es4_numerics = false;
+                self.es4_nullability = false;
+                self.es4_vectors = false;
+            }
+            TARGET_AVM2 => {
+                self.es4_numerics = false; // Are we supporting decimal for FP10?
+                self.es4_nullability = false; // Nullability support not in VM yet
+                self.es4_vectors = true; // Will be supporting vectors for FP10
+            }
+            _ => {} // Java `assert false` (off in the shipped jar)
+        }
+        self.abc_version = target_avm;
     }
 
     /// `Features.TARGET_AVM2` for SWF versions above 9, else `TARGET_AVM1`.
     // java: ContextStatics.java:163 getTargetAVM(int)
     pub fn get_target_avm(swf_version: i32) -> i32 {
-        let _ = swf_version;
-        asc_abc::unported_panic!("ContextStatics.java:163 getTargetAVM(int)")
+        if swf_version > 9 {
+            return crate::features::TARGET_AVM2;
+        }
+        crate::features::TARGET_AVM1
     }
 
     /// Forget a package or class's namespaces (all five maps).
     // java: ContextStatics.java:375 removeNamespace(String)
     pub fn remove_namespace(&mut self, name: Atom) {
-        let _ = name;
-        asc_abc::unported_panic!("ContextStatics.java:375 removeNamespace(String)")
+        // package name: e.g. mx.controls
+        // class name: e.g. mx.controls:Button
+        self.internal_namespaces.remove(&name);
+        self.private_namespaces.remove(&name);
+        self.protected_namespaces.remove(&name);
+        self.static_protected_namespaces.remove(&name);
+        self.namespaces.remove(&name);
     }
 
     // Not ported: `clear()`/`reuse()` (one Session per compilation),

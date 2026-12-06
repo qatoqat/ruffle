@@ -260,10 +260,11 @@ impl Slot {
         self.aux.as_deref()
     }
 
+    /// `def_bits |= mask` (`mask` is `null` once the flow graph stopped
+    /// numbering defs; then nothing changes).
     // java: Slot.java:201 addDefBits(BitSet)
-    pub fn add_def_bits(&mut self, mask: &BitSet) {
-        let _ = mask;
-        asc_abc::unported_panic!("Slot.java:201 addDefBits(BitSet)")
+    pub fn add_def_bits(&mut self, mask: Option<&BitSet>) {
+        crate::flow::bitset::set(&mut self.def_bits, mask);
     }
 
     /// `kind` is `EMPTY_TOKEN` (implicit call) or `NEW_TOKEN` (implicit

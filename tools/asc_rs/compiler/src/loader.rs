@@ -15,6 +15,14 @@ use std::path::{Path, PathBuf};
 /// file's directory, etc.).
 pub trait SourceLoader {
     fn load(&self, path: &Path) -> io::Result<Vec<u8>>;
+
+    /// Java `File.getCanonicalPath()`: the absolute path with `.`/`..` and
+    /// links resolved. asc derives output directories and `ScriptCompiler`'s
+    /// file identities from it. The default (for in-memory loaders) is the
+    /// path itself.
+    fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
+        Ok(path.to_path_buf())
+    }
 }
 
 /// Reads from the file system.
@@ -24,6 +32,10 @@ pub struct FsLoader;
 impl SourceLoader for FsLoader {
     fn load(&self, path: &Path) -> io::Result<Vec<u8>> {
         std::fs::read(path)
+    }
+
+    fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
+        std::fs::canonicalize(path)
     }
 }
 

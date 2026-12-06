@@ -346,6 +346,22 @@ impl<K: JavaHash + Eq, V> JavaHashMap<K, V> {
             .flat_map(|b| b.iter_mut().map(|e| (&e.key, &mut e.value)))
     }
 
+    /// Mutates every key in place, in iteration order, **keeping** its cached
+    /// hash and its bucket.
+    ///
+    /// QUIRK: this is what Java does when code mutates the fields of a key
+    /// that is already in a `HashMap`/`HashSet` (ScriptCompiler rewrites
+    /// `Pair.i`/`Pair.where` after the topological sort, PORTING.md §1.2):
+    /// `HashMap.Node.hash` is not recomputed, so later lookups of the new
+    /// value hash to another bucket and miss, unless the key is unchanged.
+    pub fn for_each_key_mut_keep_hash(&mut self, mut f: impl FnMut(&mut K)) {
+        for bucket in &mut self.table {
+            for e in bucket {
+                f(&mut e.key);
+            }
+        }
+    }
+
     /// Keys in Java iteration order (`keySet().iterator()`).
     pub fn keys(&self) -> impl Iterator<Item = &K> + Clone + '_ {
         self.iter().map(|(k, _)| k)
@@ -451,6 +467,12 @@ impl<K: JavaHash + Eq> JavaHashSet<K> {
     pub fn iter(&self) -> impl Iterator<Item = &K> + Clone + '_ {
         self.map.keys()
     }
+
+    /// Mutates every element in place, keeping its cached hash and bucket
+    /// (QUIRK, see [`JavaHashMap::for_each_key_mut_keep_hash`]).
+    pub fn for_each_key_mut_keep_hash(&mut self, f: impl FnMut(&mut K)) {
+        self.map.for_each_key_mut_keep_hash(f);
+    }
 }
 
 impl<K: JavaHash + Eq> Default for JavaHashSet<K> {
@@ -479,6 +501,27 @@ mod tests {
 
     fn order(s: &JavaHashSet<i32>) -> Vec<i32> {
         s.iter().copied().collect()
+    }
+
+    #[test]
+    fn keys_mutated_in_place_keep_their_stale_hash() {
+        // Java: a HashSet<Pair> whose element is mutated after insertion.
+        let mut s = set_of(&[1, 2]);
+        s.for_each_key_mut_keep_hash(|k| {
+            if *k == 1 {
+                *k = 18; // hashes to bucket 2 (18 & 15), where 2 is
+            }
+        });
+        // The element stays in bucket 1 with hash 1: `contains(18)` looks in
+        // bucket 2 and misses; iteration still yields it first.
+        assert!(!s.contains(&18));
+        assert!(!s.contains(&1));
+        assert_eq!(order(&s), [18, 2]);
+        // A new 18 goes to bucket 2 (after 2), and both stay.
+        assert!(s.insert(18));
+        assert_eq!(order(&s), [18, 2, 18]);
+        // An unchanged key is still found.
+        assert!(s.contains(&2));
     }
 
     #[test]

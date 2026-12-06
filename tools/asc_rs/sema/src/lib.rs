@@ -16,9 +16,13 @@ pub use asc_abc::{idx, jvm};
 /// Diagnostics (owned by WP0e). The module lives in `asc_syntax` so the scanner
 /// and parser can use it; this is its canonical path for the passes.
 pub use asc_syntax::diag;
+/// `Features.java` lives in asc_syntax, where the parser reads it too.
+pub use asc_syntax::features;
 pub use asc_syntax::{ice, unported};
 
 // WP0c: semantic model, builders, Session/Cx.
+pub mod abc_import;
+pub mod api_versions;
 pub mod builder;
 pub mod builtins;
 pub mod cx;
@@ -29,6 +33,7 @@ pub mod namespace;
 pub mod numeric;
 pub mod object;
 pub mod reference;
+pub mod runtime;
 pub mod session;
 pub mod slot;
 pub mod tsort;

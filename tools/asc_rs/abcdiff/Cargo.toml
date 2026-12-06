@@ -14,6 +14,8 @@ workspace = true
 
 [dependencies]
 asc_abc = { path = "../abc" }
+# Diagnostic kinds, for triage buckets.
+asc_syntax = { path = "../syntax" }
 swf = { path = "../../../swf" }
 # The corpus runner compiles in-process (DESIGN.md §6.2).
 asc_compiler = { path = "../compiler" }

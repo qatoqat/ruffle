@@ -104,6 +104,23 @@ impl Sema {
         NsId(self.objects.push(new_namespace_value(ns_kind)))
     }
 
+    /// `new UnresolvedNamespace(cx, node, ref)`: a public namespace with an
+    /// empty name, not yet resolved, that reports errors against `file`
+    /// (Java keeps `cx.makeCopyOf()`).
+    // java: UnresolvedNamespace.java:27 UnresolvedNamespace(Context, Node, ReferenceValue)
+    pub fn new_unresolved_namespace(&mut self, file: FileId, node: NodeId, r: RefId) -> NsId {
+        let mut ov = new_namespace_value(NsKind::Public);
+        if let ObjKind::Namespace(data) = &mut ov.kind {
+            data.unresolved = Some(UnresolvedNs {
+                node: Some(node),
+                r#ref: Some(r),
+                resolved: false,
+                cx: Some(file),
+            });
+        }
+        NsId(self.objects.push(ov))
+    }
+
     // java: n/a — field access `((NamespaceValue) ns).…`
     pub fn ns_data(&self, ns: NsId) -> &NamespaceData {
         self.objects[ns.0]
@@ -120,8 +137,12 @@ impl Sema {
 
     /// `ns.getNamespaceKind()` for a namespace handle.
     // java: NamespaceValue.java:61 getNamespaceKind()
+    ///
+    /// Virtual in Java: a plain `ObjectValue` used as a qualifier (the
+    /// builtins' `internalNamespace`, which GlobalBuilder uses for `_cv`)
+    /// answers `NS_PUBLIC` (ObjectValue.java:917).
     pub fn ns_kind(&self, ns: NsId) -> NsKind {
-        self.ns_data(ns).ns_kind
+        crate::object::get_namespace_kind(self, ns.0)
     }
 
     /// `ns.name` (the namespace URI) for a namespace handle.

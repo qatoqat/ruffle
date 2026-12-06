@@ -21,6 +21,7 @@ use bitflags::bitflags;
 use asc_syntax::ast::NumberUsageId;
 
 use crate::idx::{Atom, BuilderId, LookupMap, NodeId, ObjId, SlotId, TypeInfoId};
+use crate::jvm::Wtf8Buf;
 use crate::names::Names;
 use crate::namespace::{NamespaceData, NsId};
 use crate::session::Sema;
@@ -213,22 +214,80 @@ pub struct SlotIdCache {
 impl SlotIdCache {
     // java: ObjectValue.java:977 SlotIDCache.SlotIDCache(Slots)
     pub fn new(sema: &Sema, slots: &[SlotId]) -> Self {
-        let _ = (sema, slots);
-        asc_abc::unported_panic!("ObjectValue.java:977 SlotIDCache(Slots)")
+        let mut cache = SlotIdCache {
+            slot_id_boundaries: Vec::new(),
+            cur_range_index: 0,
+            cur_slot_id: -1,
+        };
+        cache.init(sema, slots);
+        cache
     }
 
+    /// Records the contiguous id ranges of `slots` (sorted by id) as
+    /// `lo, hi` pairs.
     // java: ObjectValue.java:981 SlotIDCache.init(Slots)
     pub fn init(&mut self, sema: &Sema, slots: &[SlotId]) {
-        let _ = (sema, slots);
-        asc_abc::unported_panic!("ObjectValue.java:981 SlotIDCache.init(Slots)")
+        self.cur_range_index = 0;
+        self.cur_slot_id = -1;
+        if slots.is_empty() {
+            return;
+        }
+        let id_at = |i: usize| sema.slots[slots[i]].id;
+        let lo_id = id_at(0);
+        let hi_id = id_at(slots.len() - 1);
+        if slots.len() as i32 - 1 == hi_id.wrapping_sub(lo_id) {
+            // Contiguous slot ids
+            self.slot_id_boundaries = vec![lo_id, hi_id];
+        } else {
+            // Some non contiguous slot ids.
+            let mut b = Vec::with_capacity(6);
+            let mut last_id = lo_id;
+            let mut start_id = lo_id;
+            for i in 1..slots.len() {
+                let id = id_at(i);
+                if id != last_id.wrapping_add(1) {
+                    b.push(start_id);
+                    b.push(last_id);
+                    start_id = id;
+                }
+                last_id = id;
+            }
+            b.push(start_id);
+            b.push(last_id);
+            self.slot_id_boundaries = b;
+        }
+        self.cur_slot_id = self.slot_id_boundaries[0];
     }
 
     /// Takes the session statics (for `cx.statics.getNextSlotID()`), not the
     /// whole `Context`.
     // java: ObjectValue.java:1021 SlotIDCache.getNextSlotID(Context)
     pub fn get_next_slot_id(&mut self, statics: &mut crate::session::Statics) -> i32 {
-        let _ = statics;
-        asc_abc::unported_panic!("ObjectValue.java:1021 SlotIDCache.getNextSlotID(Context)")
+        let b = &self.slot_id_boundaries;
+        let last = *b
+            .last()
+            .expect("asc: NPE: SlotIDCache without slot id ranges");
+        let len = b.len() as i32;
+        let mut slot_id = -1;
+        if self.cur_slot_id > last {
+            slot_id = statics.get_next_slot_id();
+        }
+        while slot_id == -1 && self.cur_range_index < len - 1 {
+            let hi = b[(self.cur_range_index + 1) as usize];
+            if self.cur_slot_id > hi {
+                self.cur_range_index += 2;
+                if self.cur_range_index < len - 1 {
+                    self.cur_slot_id = b[self.cur_range_index as usize];
+                }
+            } else {
+                slot_id = self.cur_slot_id;
+                self.cur_slot_id += 1;
+            }
+        }
+        if slot_id == -1 {
+            slot_id = statics.get_next_slot_id();
+        }
+        slot_id
     }
 }
 
@@ -275,18 +334,49 @@ impl QName {
         self.type_params.is_some()
     }
 
+    /// `name + ".<" + each type parameter's toString() + ">"`, interned
+    /// (no separator between the parameters, as in Java). Only meaningful
+    /// for a `ParameterizedName`.
     // java: ParameterizedName.java:77 getNamePart()
     pub fn get_name_part(&self, sema: &Sema, atoms: &mut crate::idx::Interner) -> Atom {
-        let _ = (sema, atoms);
-        asc_abc::unported_panic!("ParameterizedName.java:77 getNamePart()")
+        let params = self
+            .type_params
+            .as_deref()
+            .expect("asc: getNamePart on a QName that is not a ParameterizedName");
+        let parts: Vec<Atom> = params
+            .iter()
+            .map(|p| p.to_java_string(sema, atoms))
+            .collect();
+        let mut s = Wtf8Buf::new();
+        s.push_wtf8(atoms.wtf8(self.name));
+        s.push_str(".<");
+        for p in parts {
+            s.push_wtf8(atoms.wtf8(p));
+        }
+        s.push_str(">");
+        atoms.intern_wtf8(&s)
     }
 
     /// `QName.toString()` / `ParameterizedName.toString()`: `ns.name + ":" +
     /// name` (or the name part), interned. Used for output and as map key.
     // java: QName.java:51 toString() + ParameterizedName.java:93
     pub fn to_java_string(&self, sema: &Sema, atoms: &mut crate::idx::Interner) -> Atom {
-        let _ = (sema, atoms);
-        asc_abc::unported_panic!("QName.java:51 toString()")
+        let local = if self.is_parameterized() {
+            self.get_name_part(sema, atoms)
+        } else {
+            self.name
+        };
+        match self.ns.map(|ns| sema.ns_name(ns)) {
+            // public: just the name
+            Some(ns_name) if ns_name != Atom::EMPTY => {
+                let mut s = Wtf8Buf::new();
+                s.push_wtf8(atoms.wtf8(ns_name));
+                s.push_str(":");
+                s.push_wtf8(atoms.wtf8(local));
+                atoms.intern_wtf8(&s)
+            }
+            _ => local,
+        }
     }
 }
 
@@ -317,10 +407,14 @@ pub mod dispatch {
         }
     }
 
-    // java: Value.java:56 getTypeId()
+    /// `TypeValue.type_id` for a type (not through a wrapper, which does not
+    /// override it), else 0.
+    // java: Value.java:56 getTypeId() + TypeValue.java:186
     pub fn get_type_id(sema: &Sema, v: Value) -> i32 {
-        let _ = (sema, v);
-        asc_abc::unported_panic!("Value.java:56 getTypeId()")
+        match v {
+            Value::Obj(o) => sema.objects[o].type_data().map_or(0, |t| t.type_id),
+            Value::Ref(_) => 0,
+        }
     }
 
     // java: Value.java:71 booleanValue()
@@ -329,10 +423,13 @@ pub mod dispatch {
         asc_abc::unported_panic!("Value.java:71 booleanValue()")
     }
 
-    // java: Value.java:81 hasValue()
+    /// `ObjectValue.hasValue()` (`HAS_VALUE`); a reference has none.
+    // java: Value.java:81 hasValue() + ObjectValue.java:872
     pub fn has_value(sema: &Sema, v: Value) -> bool {
-        let _ = (sema, v);
-        asc_abc::unported_panic!("Value.java:81 hasValue()")
+        match v {
+            Value::Obj(o) => crate::object::has_value(sema, o),
+            Value::Ref(_) => false,
+        }
     }
 
     // java: Value.java:76 getPrintableName()

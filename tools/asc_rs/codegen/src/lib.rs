@@ -16,6 +16,8 @@
 #![allow(clippy::too_many_arguments)]
 
 pub use asc_abc::{idx, jvm};
+/// `RuntimeConstants.java` lives in asc_sema (the builders need it).
+pub use asc_sema::runtime;
 
 pub mod block;
 pub mod emitter;

@@ -12,6 +12,8 @@ use super::{Builder, BuilderKind};
 use crate::cx::Cx;
 use crate::idx::{Atom, BuilderId, ObjId};
 use crate::namespace::NsId;
+use crate::object;
+use crate::slot::call_seq::CALL_THIS_METHOD;
 use crate::types::TypeId;
 use crate::value::QName;
 
@@ -27,10 +29,19 @@ pub fn new(name: Option<QName>) -> Builder {
 // is an *overload* of `Builder.Method` (no `is_intrinsic`), not an override,
 // and nothing calls it.
 
+/// Also runs a fresh `GlobalBuilder` over `ob` (which defines `_cv` and links
+/// the global prototype).
 // java: PackageBuilder.java:39 build(Context,ObjectValue)
 pub fn build(cx: &mut Cx, bui: BuilderId, ob: ObjId) {
-    let _ = (cx, bui, ob);
-    asc_abc::unported_panic!("PackageBuilder.java:39 build(Context,ObjectValue)")
+    let file = cx.get_id();
+    let c = &mut cx.sema.builders[bui].c;
+    c.object_value = Some(ob);
+    c.context_id = Some(file);
+    c.var_offset = 0;
+    c.reg_offset = 1; // this, in init
+
+    let globbui = cx.sema.new_builder(super::global::new());
+    super::build(cx, globbui, ob);
 }
 
 // java: PackageBuilder.java:79 ExplicitCall(Context,ObjectValue,String,Namespaces,TypeValue,boolean,boolean,int,int,int) + :74
@@ -47,26 +58,64 @@ pub fn explicit_call(
     method_id: Option<i32>,
     var_id: Option<i32>,
 ) -> i32 {
-    let _ = (
+    // Do the frontend binding
+    let function_type = if cx.use_static_semantics() {
+        Some(cx.function_type())
+    } else {
+        ty
+    };
+    let slot_id = super::base::explicit_get(
         cx,
         bui,
         ob,
         name,
         nss,
-        ty,
-        is_final,
-        is_override,
+        function_type,
+        true,  // is_final
+        false, // is_override
         expected_id,
-        method_id,
+        None,
         var_id,
     );
-    asc_abc::unported_panic!(
-        "PackageBuilder.java:79 ExplicitCall(Context,ObjectValue,String,Namespaces,TypeValue,boolean,boolean,int,int,int)"
+    super::base::slot_mut(cx, ob, slot_id).set_getter(false);
+    let implied_id = object::add_slot_implicit(cx, ob, slot_id, super::base::EMPTY_TOKEN, ty); // ISSUE: clean up
+
+    let method_name = method_name(cx, bui, name);
+    let slot = super::base::slot_mut(cx, ob, implied_id);
+    slot.attrs(CALL_THIS_METHOD, super::base::id_or_minus_one(method_id));
+    super::base::set_final_override(slot, is_final, is_override);
+    slot.set_method_name(method_name);
+    slot.set_getter(false);
+    // this isn't right
+
+    // do backend binding
+    if super::base::id_or_minus_one(method_id) >= 0 {
+        for &n in nss {
+            super::name(cx, bui, super::base::EMPTY_TOKEN, name, n);
+        }
+    }
+    slot_id
+}
+
+/// `classname + "$" + name` (Java prints a `null` classname as `null`).
+// java: n/a — the string concatenation in PackageBuilder/ClassBuilder.ExplicitCall
+pub(crate) fn method_name(cx: &mut Cx, bui: BuilderId, name: Atom) -> Atom {
+    use super::Piece;
+    let classname = cx.sema.builders[bui].c.classname.clone();
+    let prefix = super::qname_to_string(cx, classname.as_ref());
+    super::concat(
+        cx.atoms,
+        &[Piece::Atom(prefix), Piece::Str("$"), Piece::Atom(name)],
     )
 }
 
 // java: PackageBuilder.java:50 Variable(Context,ObjectValue)
 pub fn variable(cx: &mut Cx, bui: BuilderId, ob: ObjId) -> Option<i32> {
-    let _ = (cx, bui, ob);
-    asc_abc::unported_panic!("PackageBuilder.java:50 Variable(Context,ObjectValue)")
+    // If building an intrinsic instance, then do nothing here.
+    if cx.sema.builders[bui].c.is_intrinsic {
+        return None;
+    }
+
+    // front-end
+    super::base::variable(cx, bui, ob)
 }

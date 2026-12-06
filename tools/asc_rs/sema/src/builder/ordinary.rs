@@ -19,6 +19,6 @@ pub fn new() -> Builder {
 
 // java: OrdinaryBuilder.java:26 build(Context,ObjectValue)
 pub fn build(cx: &mut Cx, bui: BuilderId, ob: ObjId) {
+    // Does nothing (not even `objectValue`/`contextId`).
     let _ = (cx, bui, ob);
-    asc_abc::unported_panic!("OrdinaryBuilder.java:26 build(Context,ObjectValue)")
 }

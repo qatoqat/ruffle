@@ -296,8 +296,9 @@ pub struct Diagnostic {
     /// The final message text, as Java hands it to the handler.
     pub message: String,
     /// Line, column and source text, filled in by the reporter (see the
-    /// module docs). `None` renders the message alone.
-    pub loc: Option<SourceLoc>,
+    /// module docs). `None` renders the message alone. Boxed to keep
+    /// `Diagnostic` small: it is the error type of many `Result`s.
+    pub loc: Option<Box<SourceLoc>>,
 }
 
 impl Diagnostic {
@@ -392,7 +393,7 @@ impl Diagnostic {
 
     /// Sets [`Self::loc`].
     pub fn with_loc(mut self, loc: SourceLoc) -> Self {
-        self.loc = Some(loc);
+        self.loc = Some(Box::new(loc));
         self
     }
 
@@ -587,7 +588,7 @@ impl Diagnostics {
     pub fn resolve_locations(&mut self, mut resolve: impl FnMut(FileId, u32) -> SourceLoc) {
         for d in &mut self.list {
             if let (None, Some(file)) = (&d.loc, d.file) {
-                d.loc = Some(resolve(file, d.pos.unwrap_or(0)));
+                d.loc = Some(Box::new(resolve(file, d.pos.unwrap_or(0))));
             }
         }
     }

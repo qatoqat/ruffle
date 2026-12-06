@@ -7,6 +7,10 @@
 //! (DESIGN.md §2.3, §3). Owned by WP0b and the B/C work packages.
 //!
 //! - [`token`]: token classes (`Tokens.java`) and `Token`;
+//! - [`chars`], [`input`], [`scanner`]: the lexer (`CharacterClasses`,
+//!   `InputBuffer`, `Scanner`, `States`);
+//! - [`parser`]: `Parser.java` (C1–C3); [`dump`]: an S-expression AST
+//!   dump for parser tests and snapshots;
 //! - [`ast`]: the arena AST: [`ast::Ast`], [`ast::Node`], the flat
 //!   [`ast::NodeKind`] with one variant per concrete `*Node.java`, the payload
 //!   structs, `ast::query` (Node virtual methods) and `ast::factory`
@@ -18,6 +22,11 @@
 pub use asc_abc::{idx, jvm};
 
 pub mod ast;
+pub mod chars;
 pub mod diag;
+pub mod dump;
+pub mod features;
 pub mod input;
+pub mod parser;
+pub mod scanner;
 pub mod token;

@@ -10,8 +10,11 @@
 //! - [`jvm`]: Java string, number and `HashMap` semantics that reach the output
 //!   bytes (DESIGN.md §2.8);
 //!
-//! and later the ABC constants, byte IO and the optimizer (DESIGN.md §3).
+//! - [`bytes`]: the ABC byte encodings (`BytecodeBuffer`'s read/write primitives);
+//!
+//! and the ABC constants and the optimizer (DESIGN.md §3).
 
+pub mod bytes;
 pub mod consts;
 pub mod idx;
 pub mod jvm;

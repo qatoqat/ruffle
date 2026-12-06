@@ -10,7 +10,9 @@
 //! Frozen interface, owned by WP0a; bodies marked `unported_panic!` belong to
 //! the work package named in their doc comment.
 
+mod floating_decimal;
 mod hash_map;
+mod parse_double;
 mod wtf8;
 
 use std::cmp::Ordering;
@@ -155,23 +157,68 @@ impl<S: Utf16Units + Eq> PartialOrd for JavaStr<S> {
 
 /// Java `Double.toString(double)` as in the JDK that built the jar (JDK 18):
 /// the pre-JDK-19 `FloatingDecimal`, which is not always the shortest
-/// representation (DESIGN.md §0.8). Owner: D3.
+/// representation (DESIGN.md §0.8). Also `String.valueOf(double)` and
+/// `"" + d`.
 pub fn double_to_string(d: f64) -> String {
-    let _ = d;
-    crate::unported_panic!("java.lang.Double.toString(double) (FloatingDecimal, pre-JDK-19)")
+    floating_decimal::double_to_string(d)
 }
 
-/// Java `Double.parseDouble(String)`; `None` where Java throws
-/// `NumberFormatException`. Owner: D3.
+/// Java `Double.parseDouble(String)` / `Double.valueOf(String)`; `None` where
+/// Java throws `NumberFormatException`.
 pub fn parse_double(s: &str) -> Option<f64> {
-    let _ = s;
-    crate::unported_panic!("java.lang.Double.parseDouble(String)")
+    parse_double::parse_double(s)
 }
 
-/// ECMA-262 `ToString(Number)` as asc computes it. Owner: D3.
+/// ECMA-262 (3rd ed.) §9.8.1 `ToString(Number)`: the shortest round-trip
+/// digits, laid out as ECMAScript does (`1e+21`, `1.5e-7`, `-0` → `"0"`).
+///
+/// asc itself never formats numbers this way (folded constants go through
+/// [`double_to_string`], PORTING.md §3.1); this is for tools that print
+/// what the AVM would (e.g. abcdiff). Rust's `{:e}` gives the shortest
+/// round-trip digits, which is what §9.8.1 note 3 recommends and what the
+/// AVM does.
 pub fn number_to_string(d: f64) -> String {
-    let _ = d;
-    crate::unported_panic!("ECMA ToString(Number) (asc number formatting)")
+    if d.is_nan() {
+        return "NaN".to_owned();
+    }
+    if d == 0.0 {
+        return "0".to_owned();
+    }
+    if d.is_infinite() {
+        return if d < 0.0 { "-Infinity" } else { "Infinity" }.to_owned();
+    }
+    let mut out = String::new();
+    if d < 0.0 {
+        out.push('-');
+    }
+    // "d.ddddde±x": the digits s (k of them) and n = x + 1.
+    let sci = format!("{:e}", d.abs());
+    let (mant, exp) = sci.split_once('e').expect("asc: {:e} has an exponent");
+    let digits: String = mant.chars().filter(|&c| c != '.').collect();
+    let k = digits.len() as i32;
+    let n = exp.parse::<i32>().expect("asc: {:e} exponent") + 1;
+    if k <= n && n <= 21 {
+        out.push_str(&digits);
+        out.extend(std::iter::repeat_n('0', (n - k) as usize));
+    } else if 0 < n && n <= 21 {
+        out.push_str(&digits[..n as usize]);
+        out.push('.');
+        out.push_str(&digits[n as usize..]);
+    } else if -6 < n && n <= 0 {
+        out.push_str("0.");
+        out.extend(std::iter::repeat_n('0', (-n) as usize));
+        out.push_str(&digits);
+    } else {
+        out.push_str(&digits[..1]);
+        if k > 1 {
+            out.push('.');
+            out.push_str(&digits[1..]);
+        }
+        out.push('e');
+        out.push(if n - 1 < 0 { '-' } else { '+' });
+        out.push_str(&(n - 1).abs().to_string());
+    }
+    out
 }
 
 // java: NumericConversions.java:30 toUint32(double)
@@ -359,6 +406,33 @@ mod tests {
         assert_eq!(to_int32(-3e9), 1294967296);
         assert_eq!(to_int32(-2.5), -2);
         assert_eq!(to_int32(f64::NAN), 0);
+    }
+
+    #[test]
+    fn number_to_string_is_ecma() {
+        let cases: &[(f64, &str)] = &[
+            (0.0, "0"),
+            (-0.0, "0"),
+            (1.0, "1"),
+            (-1.5, "-1.5"),
+            (100.0, "100"),
+            (0.1, "0.1"),
+            (1e21, "1e+21"),
+            (1e20, "100000000000000000000"),
+            (1.5e21, "1.5e+21"),
+            (123456789012345680000.0, "123456789012345680000"),
+            (0.000001, "0.000001"),
+            (0.0000001, "1e-7"),
+            (1.2345e-7, "1.2345e-7"),
+            (0.1 + 0.2, "0.30000000000000004"),
+            (f64::MAX, "1.7976931348623157e+308"),
+            (5e-324, "5e-324"),
+            (f64::NAN, "NaN"),
+            (f64::NEG_INFINITY, "-Infinity"),
+        ];
+        for &(d, want) in cases {
+            assert_eq!(number_to_string(d), want);
+        }
     }
 
     #[test]

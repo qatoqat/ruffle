@@ -1,0 +1,298 @@
+1:1 Package
+1:9 LeftBrace
+!2:5 Public
+2:12 Namespace
+2:22 Identifier "AS3"
+2:26 Assign
+2:28 StringLiteral "\"http://adobe.com/AS3/2006/builtin\""
+2:63 SemiColon
+!4:5 Public
+4:12 Const
+4:18 Identifier "NaN"
+4:21 Colon
+4:22 Identifier "Number"
+4:29 Assign
+4:31 NumberLiteral "0"
+4:33 Div
+4:35 NumberLiteral "0"
+4:36 SemiColon
+!6:5 Public
+6:12 Const
+6:18 Identifier "Infinity"
+6:26 Colon
+6:27 Identifier "Number"
+6:34 Assign
+6:36 NumberLiteral "1"
+6:38 Div
+6:40 NumberLiteral "0"
+6:41 SemiColon
+!8:5 Public
+8:12 Const
+8:18 Identifier "undefined"
+8:28 Assign
+8:30 Void
+8:35 NumberLiteral "0"
+8:36 SemiColon
+!10:5 Public
+10:12 Identifier "native"
+10:19 Function
+10:28 Identifier "encodeURI"
+10:37 LeftParen
+10:38 Identifier "uri"
+10:41 Colon
+10:42 Identifier "String"
+10:49 Assign
+10:51 StringLiteral "\"undefined\""
+10:62 RightParen
+10:63 Colon
+10:64 Identifier "String"
+10:70 SemiColon
+!11:5 Public
+11:12 Identifier "native"
+11:19 Function
+11:28 Identifier "encodeURIComponent"
+11:46 LeftParen
+11:47 Identifier "uri"
+11:50 Colon
+11:51 Identifier "String"
+11:58 Assign
+11:60 StringLiteral "\"undefined\""
+11:71 RightParen
+11:72 Colon
+11:73 Identifier "String"
+11:79 SemiColon
+!13:5 Public
+13:12 Identifier "native"
+13:19 Function
+13:28 Identifier "decodeURI"
+13:37 LeftParen
+13:38 Identifier "uri"
+13:41 Colon
+13:42 Identifier "String"
+13:49 Assign
+13:51 StringLiteral "\"undefined\""
+13:62 RightParen
+13:63 Colon
+13:64 Identifier "String"
+13:70 SemiColon
+!14:5 Public
+14:12 Identifier "native"
+14:19 Function
+14:28 Identifier "decodeURIComponent"
+14:46 LeftParen
+14:47 Identifier "uri"
+14:50 Colon
+14:51 Identifier "String"
+14:58 Assign
+14:60 StringLiteral "\"undefined\""
+14:71 RightParen
+14:72 Colon
+14:73 Identifier "String"
+14:79 SemiColon
+!16:5 Public
+16:12 Identifier "native"
+16:19 Function
+16:28 Identifier "escape"
+16:34 LeftParen
+16:35 Identifier "string"
+16:41 Colon
+16:42 Identifier "String"
+16:49 Assign
+16:51 StringLiteral "\"undefined\""
+16:62 RightParen
+16:63 Colon
+16:64 Identifier "String"
+16:70 SemiColon
+!17:5 Public
+17:12 Identifier "native"
+17:19 Function
+17:28 Identifier "unescape"
+17:36 LeftParen
+17:37 Identifier "string"
+17:43 Colon
+17:44 Identifier "String"
+17:51 Assign
+17:53 StringLiteral "\"undefined\""
+17:64 RightParen
+17:65 Colon
+17:66 Identifier "String"
+17:72 SemiColon
+!19:5 Public
+19:12 Identifier "native"
+19:19 Function
+19:28 Identifier "isXMLName"
+19:37 LeftParen
+19:38 Identifier "string"
+19:44 Colon
+19:45 Mult
+19:47 Assign
+19:49 Identifier "undefined"
+19:58 RightParen
+19:59 Colon
+19:60 Identifier "Boolean"
+19:67 SemiColon
+!21:5 LeftBracket
+21:6 Identifier "Ruffle"
+21:12 LeftParen
+21:13 Identifier "FastCall"
+21:21 RightParen
+21:22 RightBracket
+!22:5 Public
+22:12 Identifier "native"
+22:19 Function
+22:28 Identifier "isFinite"
+22:36 LeftParen
+22:37 Identifier "value"
+22:42 Colon
+22:43 Identifier "Number"
+22:50 Assign
+22:52 Identifier "undefined"
+22:61 RightParen
+22:62 Colon
+22:63 Identifier "Boolean"
+22:70 SemiColon
+!23:5 LeftBracket
+23:6 Identifier "Ruffle"
+23:12 LeftParen
+23:13 Identifier "FastCall"
+23:21 RightParen
+23:22 RightBracket
+!24:5 Public
+24:12 Identifier "native"
+24:19 Function
+24:28 Identifier "isNaN"
+24:33 LeftParen
+24:34 Identifier "value"
+24:39 Colon
+24:40 Identifier "Number"
+24:47 Assign
+24:49 Identifier "undefined"
+24:58 RightParen
+24:59 Colon
+24:60 Identifier "Boolean"
+24:67 SemiColon
+!26:5 LeftBracket
+26:6 Identifier "Ruffle"
+26:12 LeftParen
+26:13 Identifier "FastCall"
+26:21 RightParen
+26:22 RightBracket
+!27:5 Public
+27:12 Identifier "native"
+27:19 Function
+27:28 Identifier "parseFloat"
+27:38 LeftParen
+27:39 Identifier "number"
+27:45 Colon
+27:46 Identifier "String"
+27:53 Assign
+27:55 StringLiteral "\"NaN\""
+27:60 RightParen
+27:61 Colon
+27:62 Identifier "Number"
+27:68 SemiColon
+!28:5 LeftBracket
+28:6 Identifier "Ruffle"
+28:12 LeftParen
+28:13 Identifier "FastCall"
+28:21 RightParen
+28:22 RightBracket
+!29:5 Public
+29:12 Identifier "native"
+29:19 Function
+29:28 Identifier "parseInt"
+29:36 LeftParen
+29:37 Identifier "string"
+29:43 Colon
+29:44 Identifier "String"
+29:51 Assign
+29:53 StringLiteral "\"NaN\""
+29:58 Comma
+29:60 Identifier "base"
+29:64 Colon
+29:65 Identifier "int"
+29:69 Assign
+29:71 NumberLiteral "0"
+29:72 RightParen
+29:73 Colon
+29:74 Identifier "Number"
+29:80 SemiColon
+!31:5 Public
+31:12 Identifier "native"
+31:19 Function
+31:28 Identifier "trace"
+31:33 LeftParen
+31:34 TripleDot
+31:37 Identifier "rest"
+31:41 RightParen
+31:42 Colon
+31:43 Void
+31:47 SemiColon
+!32:1 RightBrace
+!34:1 SlashSlashComment "// These classes are required by other core code, so we put them here. Toplevel.as"
+!35:1 SlashSlashComment "// is loaded before the rest of the global code."
+!37:1 SlashSlashComment "// None of the other classes can load before Object and Class"
+!38:1 Include
+38:9 StringLiteral "\"Object.as\""
+!39:1 Include
+39:9 StringLiteral "\"Class.as\""
+!41:1 SlashSlashComment "// Function must go first because prototype methods can't be created without it"
+!42:1 Include
+42:9 StringLiteral "\"Function.as\""
+!44:1 Include
+44:9 StringLiteral "\"Error.as\""
+!46:1 Include
+46:9 StringLiteral "\"Array.as\""
+!47:1 Include
+47:9 StringLiteral "\"Boolean.as\""
+!48:1 Include
+48:9 StringLiteral "\"int.as\""
+!49:1 Include
+49:9 StringLiteral "\"Number.as\""
+!50:1 Include
+50:9 StringLiteral "\"String.as\""
+!51:1 Include
+51:9 StringLiteral "\"uint.as\""
+!53:1 Include
+53:9 StringLiteral "\"Vector.as\""
+!55:1 Include
+55:9 StringLiteral "\"VectorDouble.as\""
+!56:1 Include
+56:9 StringLiteral "\"VectorInt.as\""
+!57:1 Include
+57:9 StringLiteral "\"VectorObject.as\""
+!58:1 Include
+58:9 StringLiteral "\"VectorUint.as\""
+!60:1 Include
+60:9 StringLiteral "\"ArgumentError.as\""
+!61:1 Include
+61:9 StringLiteral "\"DefinitionError.as\""
+!62:1 Include
+62:9 StringLiteral "\"EvalError.as\""
+!63:1 Include
+63:9 StringLiteral "\"TypeError.as\""
+!64:1 Include
+64:9 StringLiteral "\"RangeError.as\""
+!65:1 Include
+65:9 StringLiteral "\"ReferenceError.as\""
+!66:1 Include
+66:9 StringLiteral "\"SecurityError.as\""
+!67:1 Include
+67:9 StringLiteral "\"SyntaxError.as\""
+!68:1 Include
+68:9 StringLiteral "\"UninitializedError.as\""
+!69:1 Include
+69:9 StringLiteral "\"URIError.as\""
+!70:1 Include
+70:9 StringLiteral "\"VerifyError.as\""
+!72:1 Include
+72:9 StringLiteral "\"JSON.as\""
+!73:1 Include
+73:9 StringLiteral "\"Namespace.as\""
+!74:1 Include
+74:9 StringLiteral "\"QName.as\""
+!75:1 Include
+75:9 StringLiteral "\"XML.as\""
+!76:1 Include
+76:9 StringLiteral "\"XMLList.as\""
+!77:1 Eos

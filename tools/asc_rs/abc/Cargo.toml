@@ -14,3 +14,8 @@ workspace = true
 
 [dependencies]
 indexmap = { workspace = true }
+
+[dev-dependencies]
+# Only to pull the DoAbc tags out of the reference test.swf files
+# (tests/decode_references.rs).
+swf = { path = "../../../swf" }

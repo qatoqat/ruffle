@@ -242,7 +242,7 @@ inserts each item.
        FunctionDefinitionNode
          attrs  AttributeListNode [ …"public" ]
          name   FunctionNameNode(EMPTY, QualifiedIdentifierNode "Test")
-         fexpr  FunctionCommonNode "Test" (internal name "Test")
+         fexpr  FunctionCommonNode "Test" (internal name "Test$0": `USE_DEFINED_NAME_AS_INTERNAL_NAME` is false, so always `name$N`)
                   signature FunctionSignatureNode(params null, result null, no_anno)
                   body StatementListNode [
                     ThrowStatementNode ListNode [ MemberExpressionNode(is_new) >

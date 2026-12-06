@@ -1,0 +1,361 @@
+// This file is part of asc-rs, a Rust port of the Apache Flex ActionScript
+// compiler (asc 1.0, flex-sdk/modules/asc). The original is licensed to the
+// Apache Software Foundation (ASF) under the Apache License, Version 2.0;
+// see http://www.apache.org/licenses/LICENSE-2.0 and the flex-sdk NOTICE file.
+
+//! `RuntimeConstants.java` (Zone I data): the built-in operator slot ids that
+//! `GlobalBuilder` allocates, the unary/binary operator codes, the `TYPE_*`
+//! type ids and the `IF_*` branch kinds.
+//!
+//! DESIGN.md §3 planned this as `asc_codegen::runtime`, but the builders
+//! (asc_sema) need the slot ids and `getUnaryOp`/`getBinaryOp`, and asc_sema
+//! cannot depend on asc_codegen, so it lives here (codegen re-exports it).
+//!
+//! Not ported: `METHOD_*` and `VAR_INDEX_*` (never referenced), `FUNC_*`
+//! (never referenced), `HAS_IF_*` (all `true`; PORTING.md §5.4), `AVMPLUS`/
+//! `SWF`/`JVM` (build switches).
+
+// ---- IF_* (branch kinds of `CodeGenerator.If`) ----
+
+pub const IF_FALSE: i32 = 0;
+pub const IF_TRUE: i32 = IF_FALSE + 1;
+pub const IF_LT: i32 = IF_TRUE + 1;
+pub const IF_LTI: i32 = IF_LT + 1;
+pub const IF_LE: i32 = IF_LTI + 1;
+pub const IF_GT: i32 = IF_LE + 1;
+pub const IF_GE: i32 = IF_GT + 1;
+pub const IF_GEI: i32 = IF_GE + 1;
+pub const IF_EQ: i32 = IF_GEI + 1;
+pub const IF_NE: i32 = IF_EQ + 1;
+pub const IF_STRICTEQ: i32 = IF_NE + 1;
+pub const IF_STRICTNE: i32 = IF_STRICTEQ + 1;
+pub const IF_NLT: i32 = IF_STRICTNE + 1;
+pub const IF_NLE: i32 = IF_NLT + 1;
+pub const IF_NGT: i32 = IF_NLE + 1;
+pub const IF_NGE: i32 = IF_NGT + 1;
+
+// ---- TYPE_* (`TypeValue.type_id`) ----
+
+pub const TYPE_BOOLEAN: i32 = 0x1 << 0;
+pub const TYPE_NUMBER: i32 = 0x1 << 1;
+pub const TYPE_STRING: i32 = 0x1 << 2;
+pub const TYPE_NULL: i32 = 0x1 << 4;
+pub const TYPE_BOOL: i32 = 0x1 << 5;
+pub const TYPE_DOUBLE: i32 = 0x1 << 6;
+pub const TYPE_TYPE: i32 = 0x1 << 7;
+pub const TYPE_INT: i32 = 0x1 << 8;
+/// Distinct from `TYPE_INT` (the Java comment about them being equal is stale).
+pub const TYPE_UINT: i32 = 0x1 << 9;
+pub const TYPE_UINT_EXTERNAL: i32 = 0x1 << 9;
+pub const TYPE_VOID: i32 = 0x1 << 10;
+pub const TYPE_FUNCTION: i32 = 0x1 << 11;
+pub const TYPE_ARRAY: i32 = 0x1 << 12;
+pub const TYPE_OBJECT: i32 = 0x1 << 13;
+pub const TYPE_XML: i32 = 0x1 << 14;
+pub const TYPE_NONE: i32 = 0x1 << 15;
+pub const TYPE_DECIMAL: i32 = 0x1 << 16;
+
+/// `RuntimeConstants.typeToString(int)`.
+pub fn type_to_string(type_id: i32) -> &'static str {
+    match type_id {
+        TYPE_BOOLEAN => "boolean",
+        TYPE_NUMBER => "number",
+        TYPE_STRING => "string",
+        TYPE_NULL => "null",
+        TYPE_INT => "int",
+        TYPE_DOUBLE => "double",
+        TYPE_TYPE => "type",
+        TYPE_OBJECT => "object",
+        TYPE_NONE => "*",
+        TYPE_BOOL => "bool",
+        TYPE_VOID => "void",
+        TYPE_FUNCTION => "function",
+        TYPE_ARRAY => "array",
+        TYPE_DECIMAL => "decimal",
+        TYPE_UINT => "uint",
+        _ => "unknown type",
+    }
+}
+
+// ---- SLOT_Global_* (slot ids of the global operators, counting down) ----
+
+pub const SLOT_GLOBAL_START: i32 = -2;
+pub const SLOT_GLOBAL_DELETE_OP: i32 = SLOT_GLOBAL_START;
+pub const SLOT_GLOBAL_VOID_OP: i32 = SLOT_GLOBAL_DELETE_OP - 1;
+pub const SLOT_GLOBAL_TYPEOF_OP: i32 = SLOT_GLOBAL_VOID_OP - 1;
+pub const SLOT_GLOBAL_TYPEOF_OP_B: i32 = SLOT_GLOBAL_TYPEOF_OP - 1;
+pub const SLOT_GLOBAL_TYPEOF_OP_I: i32 = SLOT_GLOBAL_TYPEOF_OP_B - 1;
+pub const SLOT_GLOBAL_TYPEOF_OP_N: i32 = SLOT_GLOBAL_TYPEOF_OP_I - 1;
+pub const SLOT_GLOBAL_TYPEOF_OP_S: i32 = SLOT_GLOBAL_TYPEOF_OP_N - 1;
+pub const SLOT_GLOBAL_TYPEOF_OP_U: i32 = SLOT_GLOBAL_TYPEOF_OP_S - 1;
+pub const SLOT_GLOBAL_INCREMENT_OP: i32 = SLOT_GLOBAL_TYPEOF_OP_U - 1;
+pub const SLOT_GLOBAL_INCREMENT_OP_I: i32 = SLOT_GLOBAL_INCREMENT_OP - 1;
+pub const SLOT_GLOBAL_INCREMENT_LOCAL_OP: i32 = SLOT_GLOBAL_INCREMENT_OP_I - 1;
+pub const SLOT_GLOBAL_INCREMENT_LOCAL_OP_I: i32 = SLOT_GLOBAL_INCREMENT_LOCAL_OP - 1;
+pub const SLOT_GLOBAL_DECREMENT_OP: i32 = SLOT_GLOBAL_INCREMENT_LOCAL_OP_I - 1;
+pub const SLOT_GLOBAL_DECREMENT_OP_I: i32 = SLOT_GLOBAL_DECREMENT_OP - 1;
+pub const SLOT_GLOBAL_DECREMENT_LOCAL_OP: i32 = SLOT_GLOBAL_DECREMENT_OP_I - 1;
+pub const SLOT_GLOBAL_DECREMENT_LOCAL_OP_I: i32 = SLOT_GLOBAL_DECREMENT_LOCAL_OP - 1;
+pub const SLOT_GLOBAL_UNARY_PLUS_OP: i32 = SLOT_GLOBAL_DECREMENT_LOCAL_OP_I - 1;
+pub const SLOT_GLOBAL_UNARY_PLUS_OP_I: i32 = SLOT_GLOBAL_UNARY_PLUS_OP - 1;
+pub const SLOT_GLOBAL_UNARY_PLUS_OP_M: i32 = SLOT_GLOBAL_UNARY_PLUS_OP_I - 1;
+pub const SLOT_GLOBAL_BINARY_PLUS_OP: i32 = SLOT_GLOBAL_UNARY_PLUS_OP_M - 1;
+pub const SLOT_GLOBAL_UNARY_MINUS_OP: i32 = SLOT_GLOBAL_BINARY_PLUS_OP - 1;
+pub const SLOT_GLOBAL_UNARY_MINUS_OP_I: i32 = SLOT_GLOBAL_UNARY_MINUS_OP - 1;
+pub const SLOT_GLOBAL_BINARY_MINUS_OP: i32 = SLOT_GLOBAL_UNARY_MINUS_OP_I - 1;
+pub const SLOT_GLOBAL_BITWISE_NOT_OP: i32 = SLOT_GLOBAL_BINARY_MINUS_OP - 1;
+pub const SLOT_GLOBAL_BITWISE_NOT_OP_I: i32 = SLOT_GLOBAL_BITWISE_NOT_OP - 1;
+pub const SLOT_GLOBAL_LOGICAL_NOT_OP: i32 = SLOT_GLOBAL_BITWISE_NOT_OP_I - 1;
+pub const SLOT_GLOBAL_LOGICAL_NOT_OP_B: i32 = SLOT_GLOBAL_LOGICAL_NOT_OP - 1;
+pub const SLOT_GLOBAL_LOGICAL_NOT_OP_I: i32 = SLOT_GLOBAL_LOGICAL_NOT_OP_B - 1;
+pub const SLOT_GLOBAL_MULTIPLY_OP: i32 = SLOT_GLOBAL_LOGICAL_NOT_OP_I - 1;
+pub const SLOT_GLOBAL_DIVIDE_OP: i32 = SLOT_GLOBAL_MULTIPLY_OP - 1;
+pub const SLOT_GLOBAL_MODULUS_OP: i32 = SLOT_GLOBAL_DIVIDE_OP - 1;
+pub const SLOT_GLOBAL_LEFT_SHIFT_OP: i32 = SLOT_GLOBAL_MODULUS_OP - 1;
+pub const SLOT_GLOBAL_LEFT_SHIFT_OP_II: i32 = SLOT_GLOBAL_LEFT_SHIFT_OP - 1;
+pub const SLOT_GLOBAL_RIGHT_SHIFT_OP: i32 = SLOT_GLOBAL_LEFT_SHIFT_OP_II - 1;
+pub const SLOT_GLOBAL_RIGHT_SHIFT_OP_II: i32 = SLOT_GLOBAL_RIGHT_SHIFT_OP - 1;
+pub const SLOT_GLOBAL_UNSIGNED_RIGHT_SHIFT_OP: i32 = SLOT_GLOBAL_RIGHT_SHIFT_OP_II - 1;
+pub const SLOT_GLOBAL_UNSIGNED_RIGHT_SHIFT_OP_II: i32 = SLOT_GLOBAL_UNSIGNED_RIGHT_SHIFT_OP - 1;
+pub const SLOT_GLOBAL_LESS_THAN_OP: i32 = SLOT_GLOBAL_UNSIGNED_RIGHT_SHIFT_OP_II - 1;
+pub const SLOT_GLOBAL_GREATER_THAN_OP: i32 = SLOT_GLOBAL_LESS_THAN_OP - 1;
+pub const SLOT_GLOBAL_LESS_THAN_OR_EQUAL_OP: i32 = SLOT_GLOBAL_GREATER_THAN_OP - 1;
+pub const SLOT_GLOBAL_GREATER_THAN_OR_EQUAL_OP: i32 = SLOT_GLOBAL_LESS_THAN_OR_EQUAL_OP - 1;
+pub const SLOT_GLOBAL_INSTANCEOF_OP: i32 = SLOT_GLOBAL_GREATER_THAN_OR_EQUAL_OP - 1;
+pub const SLOT_GLOBAL_IN_OP: i32 = SLOT_GLOBAL_INSTANCEOF_OP - 1;
+pub const SLOT_GLOBAL_IS_OP: i32 = SLOT_GLOBAL_IN_OP - 1;
+pub const SLOT_GLOBAL_IS_LATE_OP: i32 = SLOT_GLOBAL_IS_OP - 1;
+pub const SLOT_GLOBAL_EQUALS_OP: i32 = SLOT_GLOBAL_IS_LATE_OP - 1;
+pub const SLOT_GLOBAL_EQUALS_OP_II: i32 = SLOT_GLOBAL_EQUALS_OP - 1;
+pub const SLOT_GLOBAL_NOT_EQUALS_OP: i32 = SLOT_GLOBAL_EQUALS_OP_II - 1;
+pub const SLOT_GLOBAL_NOT_EQUALS_OP_II: i32 = SLOT_GLOBAL_NOT_EQUALS_OP - 1;
+pub const SLOT_GLOBAL_STRICT_EQUALS_OP: i32 = SLOT_GLOBAL_NOT_EQUALS_OP_II - 1;
+pub const SLOT_GLOBAL_STRICT_EQUALS_OP_II: i32 = SLOT_GLOBAL_STRICT_EQUALS_OP - 1;
+pub const SLOT_GLOBAL_STRICT_NOT_EQUALS_OP: i32 = SLOT_GLOBAL_STRICT_EQUALS_OP_II - 1;
+pub const SLOT_GLOBAL_STRICT_NOT_EQUALS_OP_II: i32 = SLOT_GLOBAL_STRICT_NOT_EQUALS_OP - 1;
+pub const SLOT_GLOBAL_BITWISE_AND_OP: i32 = SLOT_GLOBAL_STRICT_NOT_EQUALS_OP_II - 1;
+pub const SLOT_GLOBAL_BITWISE_AND_OP_II: i32 = SLOT_GLOBAL_BITWISE_AND_OP - 1;
+pub const SLOT_GLOBAL_BITWISE_XOR_OP: i32 = SLOT_GLOBAL_BITWISE_AND_OP_II - 1;
+pub const SLOT_GLOBAL_BITWISE_XOR_OP_II: i32 = SLOT_GLOBAL_BITWISE_XOR_OP - 1;
+pub const SLOT_GLOBAL_BITWISE_OR_OP: i32 = SLOT_GLOBAL_BITWISE_XOR_OP_II - 1;
+pub const SLOT_GLOBAL_BITWISE_OR_OP_II: i32 = SLOT_GLOBAL_BITWISE_OR_OP - 1;
+pub const SLOT_GLOBAL_LOGICAL_AND_OP: i32 = SLOT_GLOBAL_BITWISE_OR_OP_II - 1;
+pub const SLOT_GLOBAL_LOGICAL_AND_OP_II: i32 = SLOT_GLOBAL_LOGICAL_AND_OP - 1;
+pub const SLOT_GLOBAL_LOGICAL_OR_OP: i32 = SLOT_GLOBAL_LOGICAL_AND_OP_II - 1;
+pub const SLOT_GLOBAL_LOGICAL_OR_OP_II: i32 = SLOT_GLOBAL_LOGICAL_OR_OP - 1;
+pub const SLOT_GLOBAL_CV: i32 = SLOT_GLOBAL_LOGICAL_OR_OP_II - 1;
+pub const SLOT_GLOBAL_AS_OP: i32 = SLOT_GLOBAL_CV - 1;
+pub const SLOT_GLOBAL_AS_LATE_OP: i32 = SLOT_GLOBAL_AS_OP - 1;
+pub const SLOT_GLOBAL_TYPEOF_OP_D: i32 = SLOT_GLOBAL_AS_LATE_OP - 1;
+pub const SLOT_GLOBAL_TYPEOF_OP_M: i32 = SLOT_GLOBAL_TYPEOF_OP_D - 1;
+
+// ---- UNARY_* (unary operator codes) ----
+
+pub const UNARY_CALL: i32 = 0;
+pub const UNARY_CONSTRUCT: i32 = UNARY_CALL + 1;
+pub const UNARY_PUT: i32 = UNARY_CONSTRUCT + 1;
+pub const UNARY_GET: i32 = UNARY_PUT + 1;
+pub const UNARY_HAS_MORE_NAMES: i32 = UNARY_GET + 1;
+pub const UNARY_NEXT_NAME: i32 = UNARY_HAS_MORE_NAMES + 1;
+pub const UNARY_NEXT_VALUE: i32 = UNARY_NEXT_NAME + 1;
+pub const UNARY_DESCEND_OP: i32 = UNARY_NEXT_VALUE + 1;
+pub const UNARY_RESERVED2: i32 = UNARY_DESCEND_OP + 1;
+pub const UNARY_NEW_OP: i32 = UNARY_RESERVED2 + 1;
+pub const UNARY_DELETE_OP: i32 = UNARY_NEW_OP + 1;
+pub const UNARY_VOID_OP: i32 = UNARY_DELETE_OP + 1;
+pub const UNARY_TYPEOF_OP: i32 = UNARY_VOID_OP + 1;
+pub const UNARY_TYPEOF_OP_B: i32 = UNARY_TYPEOF_OP + 1;
+pub const UNARY_TYPEOF_OP_I: i32 = UNARY_TYPEOF_OP_B + 1;
+pub const UNARY_TYPEOF_OP_N: i32 = UNARY_TYPEOF_OP_I + 1;
+pub const UNARY_TYPEOF_OP_S: i32 = UNARY_TYPEOF_OP_N + 1;
+pub const UNARY_TYPEOF_OP_U: i32 = UNARY_TYPEOF_OP_S + 1;
+pub const UNARY_INCREMENT_OP: i32 = UNARY_TYPEOF_OP_U + 1;
+pub const UNARY_INCREMENT_LOCAL_OP: i32 = UNARY_INCREMENT_OP + 1;
+pub const UNARY_INCREMENT_OP_I: i32 = UNARY_INCREMENT_LOCAL_OP + 1;
+pub const UNARY_INCREMENT_LOCAL_OP_I: i32 = UNARY_INCREMENT_OP_I + 1;
+pub const UNARY_DECREMENT_OP: i32 = UNARY_INCREMENT_LOCAL_OP_I + 1;
+pub const UNARY_DECREMENT_LOCAL_OP: i32 = UNARY_DECREMENT_OP + 1;
+pub const UNARY_DECREMENT_OP_I: i32 = UNARY_DECREMENT_LOCAL_OP + 1;
+pub const UNARY_DECREMENT_LOCAL_OP_I: i32 = UNARY_DECREMENT_OP_I + 1;
+pub const UNARY_UNARY_PLUS_OP: i32 = UNARY_DECREMENT_LOCAL_OP_I + 1;
+pub const UNARY_UNARY_PLUS_OP_I: i32 = UNARY_UNARY_PLUS_OP + 1;
+pub const UNARY_UNARY_PLUS_OP_M: i32 = UNARY_UNARY_PLUS_OP_I + 1;
+pub const UNARY_UNARY_MINUS_OP: i32 = UNARY_UNARY_PLUS_OP_M + 1;
+pub const UNARY_UNARY_MINUS_OP_I: i32 = UNARY_UNARY_MINUS_OP + 1;
+pub const UNARY_BITWISE_NOT_OP: i32 = UNARY_UNARY_MINUS_OP_I + 1;
+pub const UNARY_BITWISE_NOT_OP_I: i32 = UNARY_BITWISE_NOT_OP + 1;
+pub const UNARY_LOGICAL_NOT_OP: i32 = UNARY_BITWISE_NOT_OP_I + 1;
+pub const UNARY_LOGICAL_NOT_OP_B: i32 = UNARY_LOGICAL_NOT_OP + 1;
+pub const UNARY_LOGICAL_NOT_OP_I: i32 = UNARY_LOGICAL_NOT_OP_B + 1;
+pub const UNARY_TO_XML_STRING: i32 = UNARY_LOGICAL_NOT_OP_I + 1;
+pub const UNARY_TO_XML_ATTR_STRING: i32 = UNARY_TO_XML_STRING + 1;
+pub const UNARY_CHECK_FILTER_OP: i32 = UNARY_TO_XML_ATTR_STRING + 1;
+pub const UNARY_TYPEOF_OP_D: i32 = UNARY_CHECK_FILTER_OP + 1;
+pub const UNARY_TYPEOF_OP_M: i32 = UNARY_TYPEOF_OP_D + 1;
+pub const UNARY_NUMBER_OF_OP_CODES: i32 = UNARY_TYPEOF_OP_M + 1;
+
+// ---- BINARY_* (binary operator codes) ----
+
+pub const BINARY_BINARY_PLUS_OP: i32 = 0;
+pub const BINARY_BINARY_PLUS_OP_II: i32 = 1;
+pub const BINARY_BINARY_MINUS_OP: i32 = 2;
+pub const BINARY_BINARY_MINUS_OP_II: i32 = 3;
+pub const BINARY_MULTIPLY_OP: i32 = 4;
+pub const BINARY_MULTIPLY_OP_II: i32 = 5;
+pub const BINARY_DIVIDE_OP: i32 = 6;
+pub const BINARY_MODULUS_OP: i32 = 8;
+pub const BINARY_LEFT_SHIFT_OP: i32 = 10;
+pub const BINARY_LEFT_SHIFT_OP_II: i32 = 11;
+pub const BINARY_RIGHT_SHIFT_OP: i32 = 12;
+pub const BINARY_RIGHT_SHIFT_OP_II: i32 = 13;
+pub const BINARY_UNSIGNED_RIGHT_SHIFT_OP: i32 = 14;
+pub const BINARY_UNSIGNED_RIGHT_SHIFT_OP_II: i32 = 15;
+pub const BINARY_LESS_THAN_OP: i32 = 16;
+pub const BINARY_GREATER_THAN_OP: i32 = 18;
+pub const BINARY_LESS_THAN_OR_EQUAL_OP: i32 = 20;
+pub const BINARY_GREATER_THAN_OR_EQUAL_OP: i32 = 22;
+pub const BINARY_INSTANCEOF_OP: i32 = 24;
+pub const BINARY_IN_OP: i32 = 25;
+pub const BINARY_IS_OP: i32 = 26;
+pub const BINARY_IS_LATE_OP: i32 = 27;
+pub const BINARY_EQUALS_OP: i32 = 28;
+pub const BINARY_EQUALS_OP_II: i32 = 29;
+pub const BINARY_NOT_EQUALS_OP: i32 = 30;
+pub const BINARY_NOT_EQUALS_OP_II: i32 = 31;
+pub const BINARY_STRICT_EQUALS_OP: i32 = 32;
+pub const BINARY_STRICT_EQUALS_OP_II: i32 = 33;
+pub const BINARY_STRICT_NOT_EQUALS_OP: i32 = 34;
+pub const BINARY_STRICT_NOT_EQUALS_OP_II: i32 = 35;
+pub const BINARY_BITWISE_AND_OP: i32 = 36;
+pub const BINARY_BITWISE_AND_OP_II: i32 = 37;
+pub const BINARY_BITWISE_XOR_OP: i32 = 38;
+pub const BINARY_BITWISE_XOR_OP_II: i32 = 39;
+pub const BINARY_BITWISE_OR_OP: i32 = 40;
+pub const BINARY_BITWISE_OR_OP_II: i32 = 41;
+pub const BINARY_LOGICAL_AND_OP: i32 = 42;
+pub const BINARY_LOGICAL_AND_OP_II: i32 = 43;
+pub const BINARY_LOGICAL_AND_OP_BB: i32 = 44;
+pub const BINARY_LOGICAL_OR_OP: i32 = 45;
+pub const BINARY_LOGICAL_OR_OP_II: i32 = 46;
+pub const BINARY_LOGICAL_OR_OP_BB: i32 = 47;
+pub const BINARY_AS_OP: i32 = 48;
+pub const BINARY_AS_LATE_OP: i32 = 49;
+pub const BINARY_NUMBER_OF_OP_CODES: i32 = BINARY_AS_LATE_OP + 1;
+
+/// The operator code stored as the "method id" of a global unary operator
+/// slot. Any other id at or below `SLOT_Global_start` maps to itself; an id
+/// above it is a Java `assert false` (off in the shipped jar) and gives `-1`.
+pub fn get_unary_op(slot_index: i32) -> i32 {
+    match slot_index {
+        SLOT_GLOBAL_DELETE_OP => UNARY_DELETE_OP,
+        SLOT_GLOBAL_VOID_OP => UNARY_VOID_OP,
+        SLOT_GLOBAL_TYPEOF_OP => UNARY_TYPEOF_OP,
+        SLOT_GLOBAL_TYPEOF_OP_B => UNARY_TYPEOF_OP_B,
+        SLOT_GLOBAL_TYPEOF_OP_I => UNARY_TYPEOF_OP_I,
+        SLOT_GLOBAL_TYPEOF_OP_D => UNARY_TYPEOF_OP_D,
+        SLOT_GLOBAL_TYPEOF_OP_M => UNARY_TYPEOF_OP_M,
+        SLOT_GLOBAL_TYPEOF_OP_S => UNARY_TYPEOF_OP_S,
+        SLOT_GLOBAL_TYPEOF_OP_U => UNARY_TYPEOF_OP_U,
+        SLOT_GLOBAL_INCREMENT_OP => UNARY_INCREMENT_OP,
+        SLOT_GLOBAL_INCREMENT_OP_I => UNARY_INCREMENT_OP_I,
+        SLOT_GLOBAL_INCREMENT_LOCAL_OP => UNARY_INCREMENT_LOCAL_OP,
+        SLOT_GLOBAL_INCREMENT_LOCAL_OP_I => UNARY_INCREMENT_LOCAL_OP_I,
+        SLOT_GLOBAL_DECREMENT_OP => UNARY_DECREMENT_OP,
+        SLOT_GLOBAL_DECREMENT_OP_I => UNARY_DECREMENT_OP_I,
+        SLOT_GLOBAL_DECREMENT_LOCAL_OP => UNARY_DECREMENT_LOCAL_OP,
+        SLOT_GLOBAL_DECREMENT_LOCAL_OP_I => UNARY_DECREMENT_LOCAL_OP_I,
+        SLOT_GLOBAL_UNARY_PLUS_OP => UNARY_UNARY_PLUS_OP,
+        SLOT_GLOBAL_UNARY_PLUS_OP_I => UNARY_UNARY_PLUS_OP_I,
+        SLOT_GLOBAL_UNARY_PLUS_OP_M => UNARY_UNARY_PLUS_OP_M,
+        SLOT_GLOBAL_UNARY_MINUS_OP => UNARY_UNARY_MINUS_OP,
+        SLOT_GLOBAL_UNARY_MINUS_OP_I => UNARY_UNARY_MINUS_OP_I,
+        SLOT_GLOBAL_BITWISE_NOT_OP => UNARY_BITWISE_NOT_OP,
+        SLOT_GLOBAL_BITWISE_NOT_OP_I => UNARY_BITWISE_NOT_OP_I,
+        SLOT_GLOBAL_LOGICAL_NOT_OP => UNARY_LOGICAL_NOT_OP,
+        SLOT_GLOBAL_LOGICAL_NOT_OP_B => UNARY_LOGICAL_NOT_OP_B,
+        SLOT_GLOBAL_LOGICAL_NOT_OP_I => UNARY_LOGICAL_NOT_OP_I,
+        s if s <= SLOT_GLOBAL_START => s,
+        _ => -1,
+    }
+}
+
+/// The operator code stored as the "method id" of a global binary operator
+/// slot (same fallbacks as [`get_unary_op`]).
+pub fn get_binary_op(slot_index: i32) -> i32 {
+    match slot_index {
+        SLOT_GLOBAL_BINARY_PLUS_OP => BINARY_BINARY_PLUS_OP,
+        SLOT_GLOBAL_BINARY_MINUS_OP => BINARY_BINARY_MINUS_OP,
+        SLOT_GLOBAL_MULTIPLY_OP => BINARY_MULTIPLY_OP,
+        SLOT_GLOBAL_DIVIDE_OP => BINARY_DIVIDE_OP,
+        SLOT_GLOBAL_MODULUS_OP => BINARY_MODULUS_OP,
+        SLOT_GLOBAL_LEFT_SHIFT_OP => BINARY_LEFT_SHIFT_OP,
+        SLOT_GLOBAL_LEFT_SHIFT_OP_II => BINARY_LEFT_SHIFT_OP_II,
+        SLOT_GLOBAL_RIGHT_SHIFT_OP => BINARY_RIGHT_SHIFT_OP,
+        SLOT_GLOBAL_RIGHT_SHIFT_OP_II => BINARY_RIGHT_SHIFT_OP_II,
+        SLOT_GLOBAL_UNSIGNED_RIGHT_SHIFT_OP => BINARY_UNSIGNED_RIGHT_SHIFT_OP,
+        SLOT_GLOBAL_UNSIGNED_RIGHT_SHIFT_OP_II => BINARY_UNSIGNED_RIGHT_SHIFT_OP_II,
+        SLOT_GLOBAL_LESS_THAN_OP => BINARY_LESS_THAN_OP,
+        SLOT_GLOBAL_GREATER_THAN_OP => BINARY_GREATER_THAN_OP,
+        SLOT_GLOBAL_LESS_THAN_OR_EQUAL_OP => BINARY_LESS_THAN_OR_EQUAL_OP,
+        SLOT_GLOBAL_GREATER_THAN_OR_EQUAL_OP => BINARY_GREATER_THAN_OR_EQUAL_OP,
+        SLOT_GLOBAL_INSTANCEOF_OP => BINARY_INSTANCEOF_OP,
+        SLOT_GLOBAL_IN_OP => BINARY_IN_OP,
+        SLOT_GLOBAL_IS_OP => BINARY_IS_OP,
+        SLOT_GLOBAL_IS_LATE_OP => BINARY_IS_LATE_OP,
+        SLOT_GLOBAL_AS_OP => BINARY_AS_OP,
+        SLOT_GLOBAL_AS_LATE_OP => BINARY_AS_LATE_OP,
+        SLOT_GLOBAL_EQUALS_OP => BINARY_EQUALS_OP,
+        SLOT_GLOBAL_EQUALS_OP_II => BINARY_EQUALS_OP_II,
+        SLOT_GLOBAL_NOT_EQUALS_OP => BINARY_NOT_EQUALS_OP,
+        SLOT_GLOBAL_NOT_EQUALS_OP_II => BINARY_NOT_EQUALS_OP_II,
+        SLOT_GLOBAL_STRICT_EQUALS_OP => BINARY_STRICT_EQUALS_OP,
+        SLOT_GLOBAL_STRICT_EQUALS_OP_II => BINARY_STRICT_EQUALS_OP_II,
+        SLOT_GLOBAL_STRICT_NOT_EQUALS_OP => BINARY_STRICT_NOT_EQUALS_OP,
+        SLOT_GLOBAL_STRICT_NOT_EQUALS_OP_II => BINARY_STRICT_NOT_EQUALS_OP_II,
+        SLOT_GLOBAL_BITWISE_AND_OP => BINARY_BITWISE_AND_OP,
+        SLOT_GLOBAL_BITWISE_AND_OP_II => BINARY_BITWISE_AND_OP_II,
+        SLOT_GLOBAL_BITWISE_XOR_OP => BINARY_BITWISE_XOR_OP,
+        SLOT_GLOBAL_BITWISE_XOR_OP_II => BINARY_BITWISE_XOR_OP_II,
+        SLOT_GLOBAL_BITWISE_OR_OP => BINARY_BITWISE_OR_OP,
+        SLOT_GLOBAL_BITWISE_OR_OP_II => BINARY_BITWISE_OR_OP_II,
+        SLOT_GLOBAL_LOGICAL_AND_OP => BINARY_LOGICAL_AND_OP,
+        SLOT_GLOBAL_LOGICAL_AND_OP_II => BINARY_LOGICAL_AND_OP_II,
+        SLOT_GLOBAL_LOGICAL_OR_OP => BINARY_LOGICAL_OR_OP,
+        SLOT_GLOBAL_LOGICAL_OR_OP_II => BINARY_LOGICAL_OR_OP_II,
+        s if s <= SLOT_GLOBAL_START => s,
+        _ => -1,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slot_ids_match_java() {
+        // Spot values computed from RuntimeConstants.java by hand.
+        assert_eq!(SLOT_GLOBAL_DELETE_OP, -2);
+        assert_eq!(SLOT_GLOBAL_TYPEOF_OP_U, -9);
+        assert_eq!(SLOT_GLOBAL_BINARY_PLUS_OP, -21);
+        assert_eq!(SLOT_GLOBAL_LOGICAL_NOT_OP_I, -29);
+        assert_eq!(SLOT_GLOBAL_CV, -65);
+        assert_eq!(SLOT_GLOBAL_TYPEOF_OP_M, -69);
+        assert_eq!(UNARY_LOGICAL_NOT_OP_I, 35);
+        assert_eq!(UNARY_NUMBER_OF_OP_CODES, 41);
+    }
+
+    #[test]
+    fn op_lookup() {
+        assert_eq!(get_unary_op(SLOT_GLOBAL_TYPEOF_OP_U), UNARY_TYPEOF_OP_U);
+        assert_eq!(get_binary_op(SLOT_GLOBAL_AS_LATE_OP), BINARY_AS_LATE_OP);
+        // Unmapped global ids map to themselves; others are -1.
+        assert_eq!(
+            get_unary_op(SLOT_GLOBAL_TYPEOF_OP_N),
+            SLOT_GLOBAL_TYPEOF_OP_N
+        );
+        assert_eq!(get_binary_op(SLOT_GLOBAL_CV), SLOT_GLOBAL_CV);
+        assert_eq!(get_unary_op(5), -1);
+        assert_eq!(type_to_string(TYPE_UINT), "uint");
+        assert_eq!(type_to_string(3), "unknown type");
+    }
+}
