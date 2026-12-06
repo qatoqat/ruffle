@@ -191,10 +191,19 @@ impl Test {
     }
 
     fn compile_inner(&self, verify_if_changed: bool) -> Result<()> {
+        use crate::compiler::precompiled;
         for options in &self.options.shared.compilers {
-            options
+            match options
                 .create_compiler()?
-                .compile(&self.root_path, verify_if_changed)?;
+                .compile(&self.root_path, verify_if_changed)
+            {
+                Ok(()) => precompiled::refresh(options, &self.root_path)?,
+                // No Java for asc: the committed output, if built from these sources.
+                Err(e) if precompiled::is_java_missing(&e) => {
+                    precompiled::use_precompiled(options, &self.root_path, e)?
+                }
+                Err(e) => return Err(e),
+            }
         }
         Ok(())
     }

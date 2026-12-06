@@ -6,6 +6,7 @@ with_default_font = true
 [[compilers]]
 type = "Asc"
 target = "test.swf"
+source_sha256 = "9a1d43eebcf1bf63a91c2ed50682ca533b43e6fc258580315fbcd600cf7e6d05"
 class = "Test"
 scripts = ["Test.as"]
 swf_version = 10

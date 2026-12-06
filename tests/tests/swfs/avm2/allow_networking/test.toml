@@ -4,6 +4,7 @@ log_fetch = true
 [[compilers]]
 type = "Asc"
 target = "test.swf"
+source_sha256 = "83c56a085dc38fb4ed430861f2574fafa8acecb402539ce065918ac3547ae0b9"
 class = "Test"
 scripts = ["Test.as"]
 swf_version = 43

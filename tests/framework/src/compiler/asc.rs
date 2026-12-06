@@ -35,6 +35,9 @@ pub struct AscOptions {
     pub use_network: Option<bool>,
     pub optimize: Option<bool>,
     pub debug: Option<bool>,
+    /// SHA-256 of the sources the committed `target` was built from (see
+    /// `SwfCompilerOptions::source_sha256`): lets the tests run without Java.
+    pub source_sha256: Option<String>,
 }
 
 impl AscOptions {
@@ -76,6 +79,7 @@ impl Default for AscOptions {
             use_network: None,
             optimize: None,
             debug: None,
+            source_sha256: None,
         }
     }
 }

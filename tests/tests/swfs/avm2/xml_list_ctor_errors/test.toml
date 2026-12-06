@@ -4,6 +4,7 @@ known_failure = true
 [[compilers]]
 type = "Asc"
 target = "test.swf"
+source_sha256 = "fa55254abdc026d105ba63b61f39d6cded8268309dc64a86edca71df8a34f124"
 class = "Test"
 scripts = ["Test.as"]
 swf_version = 30

@@ -3,6 +3,7 @@ num_ticks = 1
 [[compilers]]
 type = "Asc"
 target = "test.swf"
+source_sha256 = "004c9fb0ce65a1f2e703fd427cfdcf74cbcb0ab824b7b97269565763ccd05ed9"
 class = "Test"
 scripts = ["Test.as"]
 swf_version = 10

@@ -4,6 +4,7 @@ known_failure = true
 [[compilers]]
 type = "Asc"
 target = "test.swf"
+source_sha256 = "7c68933811dd28565c2202930c12893417ca37409fd25eba562f824ce1bec485"
 class = "Test"
 scripts = ["Test.as"]
 swf_version = 41
@@ -11,6 +12,7 @@ swf_version = 41
 [[compilers]]
 type = "Asc"
 target = "child.swf"
+source_sha256 = "8d18901aef2e1942a7a71e492f0915a4e04e020fc713ff90fa02367eae3671f8"
 class = "Child"
 scripts = ["Child.as"]
 swf_version = 41

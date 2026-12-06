@@ -12,6 +12,10 @@ use vfs::VfsPath;
 pub struct SwfasmOptions {
     pub target: String,
     pub source: String,
+    /// SHA-256 of the sources the committed `target` was built from, for tests whose
+    /// ActionScript needs asc (Java); see `SwfCompilerOptions::source_sha256`.
+    #[serde(default)]
+    pub source_sha256: Option<String>,
 }
 
 impl SwfasmOptions {

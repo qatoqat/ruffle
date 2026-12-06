@@ -3,6 +3,7 @@ num_ticks = 6
 [[compilers]]
 type = "Asc"
 target = "test.swf"
+source_sha256 = "e2995d43c0e94f395433aabca1011c7083cc4cf159f7eaaa523b2973ba5d0853"
 class = "Test"
 scripts = ["Test.as"]
 swf_version = 43
@@ -10,6 +11,7 @@ swf_version = 43
 [[compilers]]
 type = "Asc"
 target = "child.swf"
+source_sha256 = "aa167d3ca76b4e538b9cb98ad5487ea1a55226327af3a2b02a2bf567916c2dcf"
 class = "Child"
 scripts = ["Child.as"]
 swf_version = 43

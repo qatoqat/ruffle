@@ -5,3 +5,4 @@ type = "Asc"
 class = "Test"
 scripts = ["Test.as"]
 swf_version = 41
+source_sha256 = "0e84881ce5111a07539739b1deda9c248cc6132392ae43ab5297486a1bb74437"
