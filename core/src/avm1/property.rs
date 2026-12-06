@@ -6,7 +6,7 @@ use crate::string::AvmString;
 use bitflags::bitflags;
 use core::fmt;
 use gc_arena::Collect;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::cell::Cell;
 
 bitflags! {
     /// Attributes of properties in the AVM runtime.
@@ -45,7 +45,21 @@ const VERSION_MASKS: [u16; 10] = [
     0b0100_0000_0000_0000, // v9
 ];
 
-static NEXT_PROPERTY_ID: AtomicU32 = AtomicU32::new(1);
+thread_local! {
+    /// The id of the next new property. Ids only need to differ within one player, which runs
+    /// on one thread at a time, so a thread-local counter replaces a global atomic (a locked
+    /// add for every property).
+    static NEXT_PROPERTY_ID: Cell<u32> = const { Cell::new(1) };
+}
+
+/// A new property id. 0 means "no property", so it is skipped when the counter wraps.
+fn next_property_id() -> u32 {
+    NEXT_PROPERTY_ID.with(|next| {
+        let id = next.get();
+        next.set(id.checked_add(1).unwrap_or(1));
+        id
+    })
+}
 
 /// A property: its value (or getter/setter), attributes and id in 16 bytes. Each variant
 /// repeats the attribute bits and the id so they sit in the padding after the tag that a separate
@@ -89,7 +103,7 @@ impl<'gc> Slot<'gc> {
 
 impl<'gc> Property<'gc> {
     pub fn new_stored(data: Value<'gc>, attributes: Attribute) -> Self {
-        let id = NEXT_PROPERTY_ID.fetch_add(1, Ordering::Relaxed);
+        let id = next_property_id();
         Self(Slot::stored(data, attributes.bits(), id))
     }
 
@@ -98,7 +112,7 @@ impl<'gc> Property<'gc> {
         setter: Option<Object<'gc>>,
         attributes: Attribute,
     ) -> Self {
-        let id = NEXT_PROPERTY_ID.fetch_add(1, Ordering::Relaxed);
+        let id = next_property_id();
         Self(Slot::Virtual(
             attributes.bits(),
             id,
@@ -238,5 +252,18 @@ impl fmt::Debug for Property<'_> {
             .field("setter", &self.setter())
             .field("attributes", &self.attributes())
             .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn property_ids_skip_zero_on_wrap() {
+        NEXT_PROPERTY_ID.with(|next| next.set(u32::MAX));
+        assert_eq!(next_property_id(), u32::MAX);
+        assert_eq!(next_property_id(), 1);
+        assert_eq!(next_property_id(), 2);
     }
 }
