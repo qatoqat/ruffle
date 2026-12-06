@@ -1092,13 +1092,13 @@ pub fn load_form_into_load_vars<'gc>(
         player.lock().unwrap().update(|uc| {
             let that = target_object.fetch(uc);
 
-            let mut activation = Activation::from_stub(uc, ActivationIdentifier::root("[Loader]"));
-
             match response {
                 Ok((body, _, status, _)) => {
                     let length = body.len();
 
                     // Set the properties used by the getBytesTotal and getBytesLoaded methods.
+                    let mut activation =
+                        Activation::from_stub(uc, ActivationIdentifier::root("[Loader]"));
                     that.set(
                         istr!("_bytesTotal"),
                         Value::from_usize_lossy(length),
@@ -1112,26 +1112,16 @@ pub fn load_form_into_load_vars<'gc>(
                         )?;
                     }
 
-                    let _ = that.call_method(
-                        istr!("onHTTPStatus"),
-                        &[status.into()],
-                        &mut activation,
-                        ExecutionReason::Special,
-                    );
-
                     // Fire the onData method with the loaded string.
                     // If the loaded data is an empty string, the load is considered unsuccessful.
                     let value_data = if length == 0 {
                         Value::Undefined
                     } else {
-                        AvmString::new_utf8(activation.gc(), UTF_8.decode(&body).0).into()
+                        AvmString::new_utf8(uc.gc(), UTF_8.decode(&body).0).into()
                     };
-                    let _ = that.call_method(
-                        istr!("onData"),
-                        &[value_data],
-                        &mut activation,
-                        ExecutionReason::Special,
-                    );
+
+                    call_avm1_handler(uc, that, istr!(uc, "onHTTPStatus"), &[status.into()]);
+                    call_avm1_handler(uc, that, istr!(uc, "onData"), &[value_data]);
                 }
                 Err(response) => {
                     tracing::error!(
@@ -1147,25 +1137,28 @@ pub fn load_form_into_load_vars<'gc>(
                         0
                     };
 
-                    let _ = that.call_method(
-                        istr!("onHTTPStatus"),
-                        &[status_code.into()],
-                        &mut activation,
-                        ExecutionReason::Special,
-                    );
+                    call_avm1_handler(uc, that, istr!(uc, "onHTTPStatus"), &[status_code.into()]);
 
                     // Fire the onData method with no data to indicate an unsuccessful load.
-                    let _ = that.call_method(
-                        istr!("onData"),
-                        &[Value::Undefined],
-                        &mut activation,
-                        ExecutionReason::Special,
-                    );
+                    call_avm1_handler(uc, that, istr!(uc, "onData"), &[Value::Undefined]);
                 }
             }
 
             Ok(())
         })
+    })
+}
+
+/// Call an AVM1 event handler method (`onData`, `onLoad`...) of a loader object, as the top
+/// of an action list: see `Avm1::run_root`.
+fn call_avm1_handler<'gc>(
+    uc: &mut UpdateContext<'gc>,
+    object: Object<'gc>,
+    name: AvmString<'gc>,
+    args: &[Value<'gc>],
+) -> Option<Value<'gc>> {
+    Avm1::run_root_stub(uc, "[Loader]", |activation| {
+        object.call_method(name, args, activation, ExecutionReason::Special)
     })
 }
 
@@ -1188,26 +1181,13 @@ pub fn load_stylesheet<'gc>(
         player.lock().unwrap().update(|uc| {
             let that = target_object.fetch(uc);
 
-            let mut activation = Activation::from_stub(uc, ActivationIdentifier::root("[Loader]"));
-
             match response {
                 Ok((body, _, _, _)) => {
                     // Fire the parse & onLoad methods with the loaded string.
-                    let css = AvmString::new_utf8(activation.gc(), UTF_8.decode(&body).0);
-                    let success = that
-                        .call_method(
-                            istr!("parse"),
-                            &[css.into()],
-                            &mut activation,
-                            ExecutionReason::Special,
-                        )
+                    let css = AvmString::new_utf8(uc.gc(), UTF_8.decode(&body).0);
+                    let success = call_avm1_handler(uc, that, istr!(uc, "parse"), &[css.into()])
                         .unwrap_or(Value::Bool(false));
-                    let _ = that.call_method(
-                        istr!("onLoad"),
-                        &[success],
-                        &mut activation,
-                        ExecutionReason::Special,
-                    );
+                    call_avm1_handler(uc, that, istr!(uc, "onLoad"), &[success]);
                 }
                 Err(response) => {
                     tracing::error!(
@@ -1216,12 +1196,7 @@ pub fn load_stylesheet<'gc>(
                         response.error
                     );
 
-                    let _ = that.call_method(
-                        istr!("onLoad"),
-                        &[Value::Bool(false)],
-                        &mut activation,
-                        ExecutionReason::Special,
-                    );
+                    call_avm1_handler(uc, that, istr!(uc, "onLoad"), &[Value::Bool(false)]);
                 }
             }
 
@@ -1472,16 +1447,17 @@ fn load_sound_avm1_data<'gc>(
 
     external.set_is_loading(false);
 
-    let _ = sound_object.call_method(
+    call_avm1_handler(
+        activation.context,
+        sound_object,
         istr!("onLoad"),
         &[success.into()],
-        &mut activation,
-        ExecutionReason::Special,
     );
 
     // Streaming sounds should auto-play,
     // unless stop() has been called before it finished loading.
     if external.will_autoplay() {
+        let mut activation = Activation::from_stub(uc, ActivationIdentifier::root("[Loader]"));
         crate::avm1::start_sound(&mut activation, sound_object, &[])?;
     }
 

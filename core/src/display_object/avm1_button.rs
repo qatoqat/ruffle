@@ -1,4 +1,4 @@
-use crate::avm1::{Activation, ActivationIdentifier, NativeObject, Object, Value};
+use crate::avm1::{Activation, ActivationIdentifier, Avm1, NativeObject, Object};
 use crate::avm2::StageObject as Avm2StageObject;
 use crate::backend::audio::AudioManager;
 use crate::backend::ui::MouseCursor;
@@ -227,19 +227,7 @@ impl<'gc> Avm1Button<'gc> {
         context: &mut UpdateContext<'gc>,
     ) -> bool {
         if let Some(object) = self.object1() {
-            let mut activation = Activation::from_nothing(
-                context,
-                ActivationIdentifier::root("[AVM1 Boolean Property]"),
-                self.avm1_root(),
-            );
-            if let Ok(value) = object.get(name, &mut activation) {
-                match value {
-                    Value::Undefined => default,
-                    _ => value.as_bool(activation.swf_version()),
-                }
-            } else {
-                default
-            }
+            Avm1::get_boolean_property(context, self.avm1_root(), object, name).unwrap_or(default)
         } else {
             false
         }
@@ -289,7 +277,9 @@ impl<'gc> TDisplayObject<'gc> for Avm1Button<'gc> {
 
             // The constructor is called, even though it does nothing by default.
             if let Some(constr) = constr {
-                let _ = constr.construct_on_existing(&mut activation, object, &[]);
+                Avm1::run_in(&mut activation, |activation| {
+                    constr.construct_on_existing(activation, object, &[])
+                });
             }
         }
 

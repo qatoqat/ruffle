@@ -463,7 +463,9 @@ impl<'gc> TDisplayObject<'gc> for Video<'gc> {
 
             // The constructor is called, even though it does nothing by default.
             if let Some(constr) = constr {
-                let _ = constr.construct_on_existing(&mut activation, object, &[]);
+                avm1::Avm1::run_in(&mut activation, |activation| {
+                    constr.construct_on_existing(activation, object, &[])
+                });
             }
         }
 

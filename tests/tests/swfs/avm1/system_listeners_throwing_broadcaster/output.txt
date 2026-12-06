@@ -1,5 +1,7 @@
 ready
 Mouse getter
+Warning: Uncaught exception, no Mouse
 frame 1
 Mouse getter
+Warning: Uncaught exception, no Mouse
 frame 2

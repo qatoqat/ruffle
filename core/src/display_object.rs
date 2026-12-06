@@ -1,5 +1,5 @@
 use crate::avm1::{
-    ActivationIdentifier as Avm1ActivationIdentifier, Object as Avm1Object, Value as Avm1Value,
+    Avm1, Object as Avm1Object, Value as Avm1Value,
 };
 use crate::avm2::{
     Activation as Avm2Activation, Avm2, Error as Avm2Error, LoaderInfoObject,
@@ -3314,19 +3314,8 @@ pub trait TDisplayObject<'gc>:
         F: FnOnce(&mut UpdateContext<'gc>) -> bool,
     {
         if let Some(object) = self.object1() {
-            let mut activation = Activation::from_nothing(
-                context,
-                Avm1ActivationIdentifier::root("[AVM1 Boolean Property]"),
-                self.avm1_root(),
-            );
-            if let Ok(value) = object.get(name, &mut activation) {
-                match value {
-                    Avm1Value::Undefined => default(activation.context),
-                    _ => value.as_bool(activation.swf_version()),
-                }
-            } else {
-                default(activation.context)
-            }
+            Avm1::get_boolean_property(context, self.avm1_root(), object, name)
+                .unwrap_or_else(|| default(context))
         } else {
             false
         }
@@ -3340,12 +3329,12 @@ pub trait TDisplayObject<'gc>:
         context: &mut UpdateContext<'gc>,
     ) {
         if let Some(object) = self.object1() {
-            let mut activation = Activation::from_nothing(
+            Avm1::run_root(
                 context,
-                Avm1ActivationIdentifier::root("[AVM1 Property Set]"),
                 self.avm1_root(),
+                "[AVM1 Property Set]",
+                |activation| object.set(name, value, activation),
             );
-            let _ = object.set(name, value, &mut activation);
         }
     }
 

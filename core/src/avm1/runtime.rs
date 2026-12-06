@@ -348,6 +348,104 @@ impl<'gc> Avm1<'gc> {
         }
     }
 
+    /// Run code the host calls into (an event handler, a load callback, a timer) in a new
+    /// frame stack on `clip`, like the top of an action list.
+    ///
+    /// Returns `None` without running `f` if the AVM is halted. An error from `f` goes through
+    /// `handle_error`, so an uncaught exception is reported and a halting error (such as a
+    /// timeout) halts the AVM, as it does in a frame script; `None` is returned then too.
+    // `#[inline]` on these three: each instantiation (one per host call site) is compiled with
+    // its caller, where the hand-written code was before. Without it they all land in this
+    // module's codegen unit, which regrouped ruffle_core's codegen units and left
+    // `Activation::run_actions` (the interpreter loop) with worse register allocation: 1-4%
+    // more instructions on most AVM1 benchmarks. That loop is sensitive to such regrouping
+    // from any module, so check instruction counts when changing code around here.
+    #[inline]
+    pub fn run_root<R>(
+        context: &mut UpdateContext<'gc>,
+        clip: DisplayObject<'gc>,
+        name: &str,
+        f: impl for<'b> FnOnce(&mut Activation<'b, 'gc>) -> Result<R, Error<'gc>>,
+    ) -> Option<R> {
+        if context.avm1.halted {
+            // We've been told to ignore all future execution.
+            return None;
+        }
+
+        let mut activation =
+            Activation::from_nothing(context, ActivationIdentifier::root(name), clip);
+        Self::run_in(&mut activation, f)
+    }
+
+    /// `run_root` for host code that already holds a root activation (such as the
+    /// construction of a placed clip): runs `f` in it with the same halted check and error
+    /// handling.
+    #[inline]
+    pub fn run_in<R>(
+        activation: &mut Activation<'_, 'gc>,
+        f: impl FnOnce(&mut Activation<'_, 'gc>) -> Result<R, Error<'gc>>,
+    ) -> Option<R> {
+        if activation.context.avm1.halted {
+            return None;
+        }
+
+        match f(activation) {
+            Ok(value) => Some(value),
+            Err(e) => {
+                Self::handle_error(activation, e);
+                None
+            }
+        }
+    }
+
+    /// `run_root` on the root movie in layer 0, for callbacks with no clip of their own (load
+    /// and socket events). Returns `None` without running `f` if there is no root movie.
+    #[inline]
+    pub fn run_root_stub<R>(
+        context: &mut UpdateContext<'gc>,
+        name: &str,
+        f: impl for<'b> FnOnce(&mut Activation<'b, 'gc>) -> Result<R, Error<'gc>>,
+    ) -> Option<R> {
+        let root = context.stage.root_clip()?;
+        Self::run_root(context, root, name, f)
+    }
+
+    /// Read a boolean property the player itself consults on `object` (a clip's `enabled`,
+    /// `useHandCursor`, `tabChildren`...), with `clip` as the base clip. `None` if the property
+    /// is undefined or reading it failed; otherwise the value coerced to a boolean (these
+    /// properties may hold any value).
+    ///
+    /// A getter or `__resolve` handler is script code and runs as a host call (`run_root`): a
+    /// halting error in it halts the AVM. Once the AVM is halted no script runs, but the
+    /// property is still read where that needs no script: a value stored on the object or its
+    /// prototypes, or a built-in display property. So `clip.enabled = false` keeps disabling
+    /// the clip after a script timeout, as it did before the halt.
+    pub fn get_boolean_property(
+        context: &mut UpdateContext<'gc>,
+        clip: DisplayObject<'gc>,
+        object: Object<'gc>,
+        name: AvmString<'gc>,
+    ) -> Option<bool> {
+        let read = |activation: &mut Activation<'_, 'gc>, value: Value<'gc>| {
+            (value != Value::Undefined).then(|| value.as_bool(activation.swf_version()))
+        };
+        if context.avm1.halted {
+            let mut activation = Activation::from_nothing(
+                context,
+                ActivationIdentifier::root("[AVM1 Boolean Property]"),
+                clip,
+            );
+            // `get_stored` runs no getter and no `__resolve`.
+            let value = object.get_stored(name, &mut activation).ok()?;
+            return read(&mut activation, value);
+        }
+        Self::run_root(context, clip, "[AVM1 Boolean Property]", |activation| {
+            let value = object.get(name, activation)?;
+            Ok(read(activation, value))
+        })
+        .flatten()
+    }
+
     /// Add a stack frame that executes code in timeline scope for an object
     /// method, such as an event handler.
     ///
@@ -359,22 +457,20 @@ impl<'gc> Avm1<'gc> {
         args: &[Value<'gc>],
         context: &mut UpdateContext<'gc>,
     ) {
-        if context.avm1.halted {
-            // We've been told to ignore all future execution.
-            return;
-        }
-
-        let name_utf8 = &name.to_utf8_lossy();
-        let mut activation =
-            Activation::from_nothing(context, ActivationIdentifier::root(name_utf8), active_clip);
-
-        #[expect(
-            clippy::let_underscore_must_use,
-            reason = "FIXME: drops errors from host-called event handlers, halting ones included"
-        )]
-        let _ = obj.call_method(name, args, &mut activation, ExecutionReason::Special);
+        Self::run_root(context, active_clip, &name.to_utf8_lossy(), |activation| {
+            obj.call_method(name, args, activation, ExecutionReason::Special)
+        });
     }
 
+    /// Broadcast `method` to the listeners of the global `broadcaster_name` object (`Key`,
+    /// `Mouse`, `Stage`, `Selection`...), as a host call.
+    ///
+    /// Nothing is broadcast once the AVM is halted, like every other host call. That is what
+    /// Flash Player does when the user answers "abort" to the slow-script dialog (and what our
+    /// halt stands for): all ActionScript in the movie stops, listeners included; the timeline
+    /// keeps playing but no handler, listener or frame script runs again. A listener is only
+    /// script, so there is nothing left to do without it. A `Mouse` broadcast after the halt
+    /// clears `has_mouse_listener`, so the web page gets the mouse wheel back.
     pub fn notify_system_listeners(
         active_clip: DisplayObject<'gc>,
         broadcaster_name: AvmString<'gc>,
@@ -382,26 +478,24 @@ impl<'gc> Avm1<'gc> {
         args: &[Value<'gc>],
         context: &mut UpdateContext<'gc>,
     ) {
-        let mut activation = Activation::from_nothing(
-            context,
-            ActivationIdentifier::root("[System Listeners]"),
-            active_clip,
-        );
-
-        // A script may have replaced the broadcaster with a throwing getter.
-        let Ok(broadcaster) = activation
-            .global_object()
-            .get(broadcaster_name, &mut activation)
-            .and_then(|v| v.coerce_to_object_or_bare(&mut activation))
-        else {
-            return;
-        };
-
+        // A script may have replaced the broadcaster with a throwing getter; that error, like
+        // one from a listener, goes through `handle_error`.
         let has_listener =
-            broadcast_internal(broadcaster, args, method, &mut activation).unwrap_or(false);
+            Self::run_root(context, active_clip, "[System Listeners]", |activation| {
+                let broadcaster = activation
+                    .global_object()
+                    .get(broadcaster_name, activation)?
+                    .coerce_to_object_or_bare(activation)?;
+                broadcast_internal(broadcaster, args, method, activation)
+            });
 
         if &broadcaster_name == b"Mouse" {
-            context.avm1.has_mouse_listener = has_listener;
+            if context.avm1.halted {
+                // No listener will ever run again: let the page have the mouse wheel.
+                context.avm1.has_mouse_listener = false;
+            } else if let Some(has_listener) = has_listener {
+                context.avm1.has_mouse_listener = has_listener;
+            }
         }
     }
 
