@@ -1,6 +1,14 @@
 //! ActionScript Virtual Machine 1 (AS1 & AS2) support.
 
 #![warn(clippy::allow_attributes, clippy::allow_attributes_without_reason)]
+// clippy::needless_pass_by_ref_mut is helpful, but right now there are too many instances of it.
+// clippy::get_first is good in theory, but natives read their arguments as
+// `args.get(0)`, `args.get(1)`, ...; `first()` for the first one would be less consistent.
+#![expect(
+    clippy::needless_pass_by_ref_mut,
+    clippy::get_first,
+    reason = "see the comment above"
+)]
 
 #[cfg(test)]
 #[macro_use]

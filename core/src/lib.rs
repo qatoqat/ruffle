@@ -1,13 +1,10 @@
-// This lint is helpful, but right now we have too many instances of it.
-// TODO: Remove this once all instances are fixed.
-#![allow(clippy::needless_pass_by_ref_mut)]
-// This lint is good in theory, but in AVMs we often need to do `let x = args.get(0); let y = args.get(1);` etc.
-// It'd make those much less readable and consistent.
-#![allow(clippy::get_first)]
-
 #[macro_use]
 pub use ruffle_common::alloc_hint;
 pub mod background_tessellation;
+#[expect(
+    clippy::needless_pass_by_ref_mut,
+    reason = "too many instances to fix at once"
+)]
 mod display_object;
 pub use display_object::motion::Ease;
 pub use display_object::{StageAlign, StageDisplayState, StageScaleMode};
@@ -17,6 +14,11 @@ extern crate num_derive;
 
 #[macro_use]
 mod avm1;
+#[expect(
+    clippy::needless_pass_by_ref_mut,
+    clippy::get_first,
+    reason = "too many instances; natives read arguments as `args.get(0)`, `args.get(1)`, ..."
+)]
 mod avm2;
 mod avm_rng;
 mod binary_data;
@@ -27,22 +29,43 @@ pub mod context_menu;
 mod drawing;
 mod ecma_conversions;
 pub mod events;
+#[expect(
+    clippy::needless_pass_by_ref_mut,
+    reason = "too many instances to fix at once"
+)]
 pub mod focus_tracker;
 pub mod font;
 mod frame_lifecycle;
 pub mod fte;
+#[expect(
+    clippy::needless_pass_by_ref_mut,
+    clippy::get_first,
+    reason = "too many instances to fix at once"
+)]
 mod html;
 mod input;
 mod library;
 pub mod limits;
+#[expect(
+    clippy::needless_pass_by_ref_mut,
+    reason = "too many instances to fix at once"
+)]
 pub mod loader;
 mod local_connection;
 mod net_connection;
 mod orphan_manager;
 pub mod pixel_bender;
+#[expect(
+    clippy::needless_pass_by_ref_mut,
+    reason = "too many instances to fix at once"
+)]
 mod player;
 mod shared_object;
 pub mod socket;
+#[expect(
+    clippy::needless_pass_by_ref_mut,
+    reason = "too many instances to fix at once"
+)]
 mod streams;
 pub mod string;
 mod system_properties;
