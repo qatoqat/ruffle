@@ -7,6 +7,17 @@ use std::collections::BTreeMap;
 const MIN_SPARSE_LENGTH: usize = 32;
 const MAX_DENSE_LENGTH: usize = 1 << 28;
 
+/// Makes room for one more element in a full dense storage without `Vec`'s doubling: one slot
+/// at a time up to 8 elements, then a quarter more. Most arrays built by `push` stay small
+/// (records, short lists), so this keeps them exactly sized; long ones keep amortized O(1) pushes.
+#[inline]
+fn reserve_for_push<T>(storage: &mut Vec<T>) {
+    let len = storage.len();
+    if len == storage.capacity() {
+        storage.reserve_exact(if len < 8 { 1 } else { len / 4 });
+    }
+}
+
 /// The array storage portion of an array object.
 ///
 /// Array values may consist of either standard `Value`s or "holes": values
@@ -296,6 +307,7 @@ impl<'gc> ArrayStorage<'gc> {
                 storage,
                 occupied_count,
             } => {
+                reserve_for_push(storage);
                 storage.push(Some(item));
                 *occupied_count += 1;
             }
@@ -356,6 +368,7 @@ impl<'gc> ArrayStorage<'gc> {
     pub fn push_hole(&mut self) {
         match self {
             ArrayStorage::Dense { storage, .. } => {
+                reserve_for_push(storage);
                 storage.push(None);
                 self.maybe_convert_to_sparse();
             }
