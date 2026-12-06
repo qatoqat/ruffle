@@ -9,7 +9,7 @@ use crate::avm1::{ObjectPtr, Value};
 use crate::context::UpdateContext;
 use crate::display_object::{DisplayObject, TDisplayObject as _};
 use crate::ecma_conversions::f64_to_wrapping_i32;
-use crate::string::{AvmString, IntDigits, StringContext};
+use crate::string::{AvmString, IntDigits, StringContext, WStr};
 use core::{fmt, mem};
 use gc_arena::lock::RefLock;
 use gc_arena::{Collect, DynamicRoot, Gc, GcWeak, Mutation, Rootable};
@@ -269,7 +269,7 @@ impl<'gc> Object<'gc> {
     /// it has no such property, or one with a getter, or one hidden in this SWF version.
     pub fn get_own_stored_data(
         self,
-        name: AvmString<'gc>,
+        name: impl AsRef<WStr>,
         activation: &Activation<'_, 'gc>,
     ) -> Option<Value<'gc>> {
         if self.as_super_object().is_some() {

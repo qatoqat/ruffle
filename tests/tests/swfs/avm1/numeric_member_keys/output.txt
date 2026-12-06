@@ -1,0 +1,22 @@
+array 0:e0 0:e0 1:e1 9:e9 10:e10 11:e11 12:e12 99:undefined 12345:undefined -1:undefined -10:undefined -12:undefined 1.5:undefined 10.5:undefined NaN:undefined Infinity:undefined -Infinity:undefined 2147483647:undefined 2147483648:undefined -2147483648:undefined -2147483649:undefined 4294967296:undefined 1e+15:undefined 1e+21:undefined 
+15 e14 undefined 15
+21 undefined gap
+12 e11 undefined undefined
+object 0:v1 0:v1 1:v2 9:v3 10:v4 11:v5 12:v6 99:v7 12345:v8 -1:v9 -10:v10 -12:v11 1.5:v12 10.5:v13 NaN:v14 Infinity:v15 -Infinity:v16 2147483647:v17 2147483648:v18 -2147483648:v19 -2147483649:v20 4294967296:v21 1e+15:v22 1e+21:v23 
+inherited 0:undefined 0:undefined 1:undefined 9:undefined 10:undefined 11:undefined 12:from prototype 99:own 12345:undefined -1:undefined -10:undefined -12:undefined 1.5:undefined 10.5:undefined NaN:undefined Infinity:undefined -Infinity:undefined 2147483647:undefined 2147483648:undefined -2147483648:undefined -2147483649:undefined 4294967296:undefined 1e+15:undefined 1e+21:undefined 
+// getters, on the object and its prototype
+own getter true, proto getter true, 2
+// __resolve
+stored, undefined, string 12, string 0, string -12
+// watch
+watch string 12 old new
+new!
+// hidden from this SWF version (ASSetPropFlags)
+below, below
+// primitives, clips, nothing
+on String, on Number, undefined, undefined
+_level0.clip.12
+variable
+_level0.clip.13 in 13
+// super
+from prototype

@@ -13,7 +13,9 @@ use crate::display_object::{
 };
 use crate::ecma_conversions::{f64_to_wrapping_i32, f64_to_wrapping_u32};
 use crate::loader::MovieLoaderVMData;
-use crate::string::{AvmAtom, AvmString, HasStringContext, StringContext, SwfStrExt as _, WStr, WString};
+use crate::string::{
+    AvmAtom, AvmString, HasStringContext, IntDigits, StringContext, SwfStrExt as _, WStr, WString,
+};
 use crate::tag_utils::SwfSlice;
 use crate::vminterface::Instantiator;
 use crate::{avm_error, avm_warn};
@@ -1308,6 +1310,20 @@ impl<'a, 'gc> Activation<'a, 'gc> {
 
     fn action_get_member(&mut self) -> Result<FrameControl<'gc>, Error<'gc>> {
         let name_val = self.context.avm1.pop();
+        if let Value::Number(n) = name_val {
+            // `a[i]` of an element `a` itself has: looked up by its digits, no string is made.
+            let object_val = self.context.avm1.pop();
+            let index = n as i32;
+            if f64::from(index) == n
+                && let Value::Object(object) = object_val
+                && let Some(value) =
+                    object.get_own_stored_data(IntDigits::new(index).as_wstr(), self)
+            {
+                self.stack_push(value);
+                return Ok(FrameControl::Continue);
+            }
+            self.context.avm1.push(object_val);
+        }
         let name = name_val.coerce_to_string(self)?;
         let object_val = self.context.avm1.pop();
         if let Value::String(string) = object_val
