@@ -180,6 +180,14 @@ panic = "unwind"
 [profile.release]
 panic = "abort"
 
+# One codegen unit for ruffle_core, as glacier's release profile has for every crate. With the
+# default 16, which helpers the AVM1 interpreter loop (`Activation::run_actions`) can inline
+# depends on how unrelated code falls into units: one `#[inline]` elsewhere moved AVM1
+# instruction counts by up to 4% per benchmark, and so made smaller changes unmeasurable.
+# With one unit the same edits change nothing.
+[profile.release.package.ruffle_core]
+codegen-units = 1
+
 [profile.dist]
 inherits = "release"
 lto = true
