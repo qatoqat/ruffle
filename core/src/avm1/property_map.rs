@@ -669,20 +669,26 @@ fn swf_name_word(s: &WStr) -> u64 {
     fn mix(h: u64, c: u16) -> u64 {
         (h.rotate_left(5) ^ u64::from(c)).wrapping_mul(K)
     }
-    #[inline(always)]
-    fn lower(c: u16) -> u16 {
-        if c < 0x80 {
-            c | (u16::from(c.wrapping_sub(u16::from(b'A')) < 26) << 5)
-        } else {
-            string_utils::swf_to_lowercase(c)
-        }
-    }
     let mut h = s.len() as u64;
     match s.units() {
-        Units::Bytes(bytes) => bytes.iter().for_each(|&b| h = mix(h, lower(u16::from(b)))),
-        Units::Wide(wide) => wide.iter().for_each(|&c| h = mix(h, lower(c))),
+        Units::Bytes(bytes) => bytes
+            .iter()
+            .for_each(|&b| h = mix(h, fold_unit(u16::from(b)))),
+        Units::Wide(wide) => wide.iter().for_each(|&c| h = mix(h, fold_unit(c))),
     }
     h
+}
+
+/// `string_utils::swf_to_lowercase`, which `WStr::eq_ignore_case` compares with, with ASCII
+/// lowercased inline. The two must agree on every unit, or names equal ignoring case could
+/// hash differently (checked for all 65,536 units by `fold_unit_is_swf_to_lowercase`).
+#[inline(always)]
+fn fold_unit(c: u16) -> u16 {
+    if c < 0x80 {
+        c | (u16::from(c.wrapping_sub(u16::from(b'A')) < 26) << 5)
+    } else {
+        string_utils::swf_to_lowercase(c)
+    }
 }
 
 fn swf_hash_string_ignore_case<H: Hasher>(s: &WStr, state: &mut H) {
@@ -769,6 +775,27 @@ mod hash_tests {
             hash(WStr::from_units(b"onPress")),
             hash(WStr::from_units(b"onRelease"))
         );
+    }
+
+    /// Exhaustive: for every code unit, the hash's folding is the one `eq_ignore_case` uses,
+    /// so any two names equal ignoring case have the same hash, however they are stored.
+    #[test]
+    fn fold_unit_is_swf_to_lowercase() {
+        for c in 0..=u16::MAX {
+            let lower = string_utils::swf_to_lowercase(c);
+            assert_eq!(fold_unit(c), lower, "unit {c:#06x}");
+            let (unit, folded) = ([c], [lower]);
+            let (unit, folded) = (WStr::from_units(&unit), WStr::from_units(&folded));
+            assert!(unit.eq_ignore_case(folded), "unit {c:#06x}");
+            assert_eq!(swf_name_word(unit), swf_name_word(folded), "unit {c:#06x}");
+            if let Ok(byte) = u8::try_from(c) {
+                let latin1 = [byte];
+                assert_eq!(
+                    swf_name_word(WStr::from_units(&latin1)),
+                    swf_name_word(unit)
+                );
+            }
+        }
     }
 }
 
