@@ -85,6 +85,29 @@ fn touched(key: &WStr, existed: impl FnOnce() -> bool) {
     }
 }
 
+/// `touched` for a key whose hash is already worked out: only names whose hash is one of the
+/// watched names' are compared, and `existed` comes from the caller's own lookup.
+#[inline]
+fn touched_hashed(key: &WStr, hash: NameHash, existed: bool) {
+    const WATCHED: [u64; 13] = {
+        let mut hashes = [ascii_name_hash(b"__resolve").0; 13];
+        let mut i = 0;
+        while i < BUTTON_PROPERTIES.len() {
+            hashes[1 + i] = ascii_name_hash(BUTTON_PROPERTIES[i]).0;
+            i += 1;
+        }
+        let mut i = 0;
+        while i < EVENT_METHODS.len() {
+            hashes[1 + BUTTON_PROPERTIES.len() + i] = ascii_name_hash(EVENT_METHODS[i]).0;
+            i += 1;
+        }
+        hashes
+    };
+    if (7..=16).contains(&key.len()) && WATCHED.contains(&hash.0) {
+        touched(key, || existed);
+    }
+}
+
 fn bump_events() {
     for generation in &EVENT_GENERATIONS {
         generation.fetch_add(1, Ordering::Relaxed);
@@ -482,14 +505,25 @@ impl<'gc, V> PropertyMap<'gc, V> {
     }
 
     pub fn entry<'a>(&'a mut self, key: AvmString<'gc>, case_sensitive: bool) -> Entry<'gc, 'a, V> {
-        touched(&key, || self.contains_key(key, case_sensitive));
-        let hash = swf_name_word(&key);
-        match self.index_of(&key, hash, case_sensitive) {
+        let hash = name_hash(&key);
+        self.entry_hashed(key, hash, case_sensitive)
+    }
+
+    /// Like `entry`, with the key's hash already worked out (`name_hash`).
+    pub fn entry_hashed<'a>(
+        &'a mut self,
+        key: AvmString<'gc>,
+        hash: NameHash,
+        case_sensitive: bool,
+    ) -> Entry<'gc, 'a, V> {
+        let index = self.index_of(&key, hash.0, case_sensitive);
+        touched_hashed(&key, hash, index.is_some());
+        match index {
             Some(index) => Entry::Occupied(OccupiedEntry { map: self, index }),
             None => Entry::Vacant(VacantEntry {
                 map: self,
                 key,
-                hash,
+                hash: hash.0,
             }),
         }
     }
@@ -614,7 +648,15 @@ pub struct VacantEntry<'gc, 'a, V> {
     hash: u64,
 }
 
-impl<V> VacantEntry<'_, '_, V> {
+impl<'gc, V> VacantEntry<'gc, '_, V> {
+    /// Inserts under `key` instead of the key looked up, which it must equal as this map
+    /// compares names (such as an interned copy of it).
+    pub fn insert_as(mut self, key: AvmString<'gc>, value: V) {
+        debug_assert!(key.eq_ignore_case(&self.key));
+        self.key = key;
+        self.insert(value);
+    }
+
     pub fn insert(self, value: V) {
         if let Repr::Small(v) = &self.map.0
             && v.len() >= SMALL_MAX
@@ -664,11 +706,6 @@ impl Hash for PropertyName<'_> {
 /// map's hasher at once. Every property lookup hashes its name, prototype chains once per
 /// level, so this is kept cheap: ASCII is lowercased inline, only other units use the table.
 fn swf_name_word(s: &WStr) -> u64 {
-    const K: u64 = 0x517c_c1b7_2722_0a95;
-    #[inline(always)]
-    fn mix(h: u64, c: u16) -> u64 {
-        (h.rotate_left(5) ^ u64::from(c)).wrapping_mul(K)
-    }
     let mut h = s.len() as u64;
     match s.units() {
         Units::Bytes(bytes) => bytes
@@ -679,16 +716,29 @@ fn swf_name_word(s: &WStr) -> u64 {
     h
 }
 
+/// Mixes one (lowercased) code unit into a name's hash word.
+#[inline(always)]
+const fn mix(h: u64, c: u16) -> u64 {
+    const K: u64 = 0x517c_c1b7_2722_0a95;
+    (h.rotate_left(5) ^ c as u64).wrapping_mul(K)
+}
+
 /// `string_utils::swf_to_lowercase`, which `WStr::eq_ignore_case` compares with, with ASCII
 /// lowercased inline. The two must agree on every unit, or names equal ignoring case could
 /// hash differently (checked for all 65,536 units by `fold_unit_is_swf_to_lowercase`).
 #[inline(always)]
 fn fold_unit(c: u16) -> u16 {
     if c < 0x80 {
-        c | (u16::from(c.wrapping_sub(u16::from(b'A')) < 26) << 5)
+        fold_ascii(c)
     } else {
         string_utils::swf_to_lowercase(c)
     }
+}
+
+/// ASCII lowercasing of a unit below 0x80, branch-free.
+#[inline(always)]
+const fn fold_ascii(c: u16) -> u16 {
+    c | (((c.wrapping_sub(b'A' as u16) < 26) as u16) << 5)
 }
 
 fn swf_hash_string_ignore_case<H: Hasher>(s: &WStr, state: &mut H) {
@@ -707,6 +757,19 @@ pub fn name_word(name: &WStr) -> u64 {
 
 pub fn name_hash(name: &WStr) -> NameHash {
     NameHash(swf_name_word(name))
+}
+
+/// `name_hash` of an ASCII name, worked out at compile time: for names the player itself
+/// looks up (such as `__proto__`). A non-ASCII name fails to compile.
+pub const fn ascii_name_hash(name: &[u8]) -> NameHash {
+    let mut h = name.len() as u64;
+    let mut i = 0;
+    while i < name.len() {
+        assert!(name[i] < 0x80, "ascii_name_hash takes ASCII names");
+        h = mix(h, fold_ascii(name[i] as u16));
+        i += 1;
+    }
+    NameHash(h)
 }
 
 struct Prehashed<'a> {
@@ -775,6 +838,18 @@ mod hash_tests {
             hash(WStr::from_units(b"onPress")),
             hash(WStr::from_units(b"onRelease"))
         );
+    }
+
+    /// The compile-time hash of an ASCII name is the run-time one, whatever its case.
+    #[test]
+    fn ascii_name_hash_is_name_hash() {
+        for name in ["__proto__", "prototype", "onEnterFrame", "_X", "", "a1_$Z"] {
+            let wide: Vec<u16> = name.encode_utf16().collect();
+            let want = name_hash(WStr::from_units(name.as_bytes())).0;
+            assert_eq!(ascii_name_hash(name.as_bytes()).0, want, "{name}");
+            assert_eq!(name_hash(WStr::from_units(&wide[..])).0, want, "{name}");
+            assert_eq!(ascii_name_hash(name.to_lowercase().as_bytes()).0, want, "{name}");
+        }
     }
 
     /// Exhaustive: for every code unit, the hash's folding is the one `eq_ignore_case` uses,

@@ -282,7 +282,7 @@ impl<'gc> Object<'gc> {
             }
         }
 
-        let result = self.set_local(name, value, activation, this);
+        let result = self.set_local(name, hash, value, activation, this);
         watcher_result.and(result)
     }
 

@@ -4,12 +4,12 @@ use crate::avm1::function::{ExecutionName, ExecutionReason, FunctionObject};
 use crate::avm1::object::{NativeObject, stage_object};
 use crate::avm1::property::{Attribute, Property};
 use crate::avm1::property_map::{Entry, PropertyMap};
-use crate::avm1::property_map::{NameHash, name_hash};
+use crate::avm1::property_map::{NameHash, ascii_name_hash, name_hash};
 use crate::avm1::{ObjectPtr, Value};
 use crate::context::UpdateContext;
 use crate::display_object::{DisplayObject, TDisplayObject as _};
 use crate::ecma_conversions::f64_to_wrapping_i32;
-use crate::string::{AvmString, StringContext, WStr};
+use crate::string::{AvmString, StringContext};
 use core::{fmt, mem};
 use gc_arena::lock::RefLock;
 use gc_arena::{Collect, DynamicRoot, Gc, GcWeak, Mutation, Rootable};
@@ -221,21 +221,15 @@ impl<'gc> Object<'gc> {
     ) -> Result<(), Error<'gc>> {
         // TODO: Call watchers.
         let case_sensitive = activation.is_case_sensitive();
-        // New keys get an owned interned copy so dependent substrings don't pin their source text.
-        let name = if name.as_interned().is_none()
-            && !self.0.borrow().properties.contains_key(name, case_sensitive)
-        {
-            activation.strings().intern(name).into()
-        } else {
-            name
-        };
-        match self
-            .0
-            .borrow_mut(activation.gc())
-            .properties
-            .entry(name, activation.is_case_sensitive())
-        {
+        let mut data = self.0.borrow_mut(activation.gc());
+        match data.properties.entry(name, case_sensitive) {
             Entry::Occupied(mut entry) => entry.get_mut().set_data(value),
+            // New keys get an owned interned copy so dependent substrings don't pin their
+            // source text.
+            Entry::Vacant(entry) if name.as_interned().is_none() => {
+                let name = activation.strings().intern(name).into();
+                entry.insert_as(name, Property::new_stored(value, Attribute::empty()));
+            }
             Entry::Vacant(entry) => entry.insert(Property::new_stored(value, Attribute::empty())),
         }
         Ok(())
@@ -329,10 +323,11 @@ impl<'gc> Object<'gc> {
             })
     }
 
-    /// Set a named property on the object.
+    /// Set a named property on the object. `hash` is `name`'s (`name_hash`).
     pub(super) fn set_local(
         self,
         name: AvmString<'gc>,
+        hash: NameHash,
         value: Value<'gc>,
         activation: &mut Activation<'_, 'gc>,
         this: Object<'gc>,
@@ -365,7 +360,7 @@ impl<'gc> Object<'gc> {
                     stage_object::notify_property_change(dobj, name, value, activation)?;
                     // 'magic' display object properties (such as _x, _y, etc) take
                     // priority over properties in prototypes.
-                    if !self.has_own_property(activation, name)
+                    if !self.has_own_property_hashed(activation, name, hash)
                         && let Some(property) = activation
                             .context
                             .avm1
@@ -378,16 +373,32 @@ impl<'gc> Object<'gc> {
             }
         }
 
-        let (property_id, setter) = self
+        let case_sensitive = activation.is_case_sensitive();
+        // One lookup stores the value, unless the property has a setter.
+        let (property_id, setter) = match self
             .0
-            .borrow()
+            .borrow_mut(activation.gc())
             .properties
-            .get(name, activation.is_case_sensitive())
-            .map_or((0, None), |v| (v.id(), v.setter()));
-
-        if let Some(setter) = setter
-            && let Some(exec) = setter.as_function()
+            .entry_hashed(name, hash, case_sensitive)
         {
+            Entry::Occupied(mut entry) => {
+                let property = entry.get_mut();
+                match property.setter() {
+                    Some(setter) => (property.id(), setter),
+                    None => {
+                        property.set_data(value);
+                        return Ok(());
+                    }
+                }
+            }
+            Entry::Vacant(entry) => {
+                entry.insert(Property::new_stored(value, Attribute::empty()));
+                return Ok(());
+            }
+        };
+
+        // The setter runs first, then the value is stored as for any property.
+        if let Some(exec) = setter.as_function() {
             ignore_property_recursion(exec.exec(
                 ExecutionName::Static("[Setter]"),
                 activation,
@@ -403,7 +414,7 @@ impl<'gc> Object<'gc> {
             .0
             .borrow_mut(activation.gc())
             .properties
-            .entry(name, activation.is_case_sensitive())
+            .entry_hashed(name, hash, case_sensitive)
         {
             Entry::Occupied(mut entry) => {
                 entry.get_mut().set_data(value);
@@ -822,10 +833,9 @@ impl<'gc> Object<'gc> {
             return zuper.proto(activation);
         }
 
-        // Looked up at every level of every prototype search, so its hash is worked out once.
-        static PROTO_HASH: std::sync::OnceLock<NameHash> = std::sync::OnceLock::new();
-        let hash = *PROTO_HASH.get_or_init(|| name_hash(WStr::from_units(b"__proto__")));
-        self.get_data_hashed(istr!("__proto__"), hash, activation)
+        // Looked up at every level of every prototype search, so its hash is a constant.
+        const PROTO_HASH: NameHash = ascii_name_hash(b"__proto__");
+        self.get_data_hashed(istr!("__proto__"), PROTO_HASH, activation)
             .unwrap_or(Value::Undefined)
     }
 
