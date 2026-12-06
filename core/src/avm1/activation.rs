@@ -1292,6 +1292,16 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         let name_val = self.context.avm1.pop();
         let name = name_val.coerce_to_string(self)?;
         let object_val = self.context.avm1.pop();
+        if let Value::String(string) = object_val
+            && name.as_wstr() == WStr::from_units(b"length")
+            && self.boxes_strings_natively()
+        {
+            // `s.length` of a primitive: the wrapper's own `length` (DONT_DELETE) would shadow
+            // anything on its prototypes, so no wrapper is made.
+            let length = Value::from_usize_lossy(string.len());
+            self.context.avm1.push(length);
+            return Ok(FrameControl::Continue);
+        }
         let object = object_val.coerce_to_object_or_bare(self)?;
 
         let result = object.get(name, self)?;
@@ -1300,6 +1310,15 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         Ok(FrameControl::Continue)
     }
 
+    /// Whether boxing a primitive string (`Value::coerce_to_object`, which looks `String` up
+    /// on the global object) would use the built-in constructor: the global object's own
+    /// `String` is a plain stored property holding it. Runs no script, so whatever else
+    /// `String` is (replaced, a getter) is left to the boxing itself.
+    fn boxes_strings_natively(&self) -> bool {
+        self.global_object()
+            .get_own_stored_data(istr!(self, "String"), self)
+            .is_some_and(|class| class == Value::Object(self.prototypes().string_constructor))
+    }
 
     fn action_get_property(&mut self) -> Result<FrameControl<'gc>, Error<'gc>> {
         let prop_index = self.context.avm1.pop().coerce_to_f64(self)?;

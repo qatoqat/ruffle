@@ -265,6 +265,24 @@ impl<'gc> Object<'gc> {
         self.get_local_stored_hashed(name, name_hash(&name), activation)
     }
 
+    /// This object's own stored value of `name`, read without running any script: `None` if
+    /// it has no such property, or one with a getter, or one hidden in this SWF version.
+    pub fn get_own_stored_data(
+        self,
+        name: AvmString<'gc>,
+        activation: &Activation<'_, 'gc>,
+    ) -> Option<Value<'gc>> {
+        if self.as_super_object().is_some() {
+            return None;
+        }
+        self.0
+            .borrow()
+            .properties
+            .get(name, activation.is_case_sensitive())
+            .filter(|p| !p.is_virtual() && p.allow_swf_version(activation.swf_version()))
+            .map(|p| p.data())
+    }
+
     /// One probe of this object's own properties for a prototype-chain lookup: its getter (if a
     /// function), else its stored value, else a display object's child or built-in property.
     /// `None` for a `super` object, which callers handle the long way.
