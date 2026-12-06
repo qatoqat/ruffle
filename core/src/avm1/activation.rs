@@ -522,6 +522,10 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         function(&mut activation)
     }
 
+    // The interpreter loop: one copy, with `do_action` and the small action handlers inlined
+    // in it. If it is small enough to be inlined into its callers, `do_action` has several
+    // callers and is not inlined any more, nor are the handlers (10% more instructions).
+    #[inline(never)]
     pub fn run_actions(&mut self, code: SwfSlice) -> Result<ReturnType<'gc>, Error<'gc>> {
         let mut read = Reader::new(&code.entire_data()[code.start..]);
         // Where the code ends, found once rather than for every action.
@@ -538,6 +542,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
     }
 
     /// Run a single action from a given action reader.
+    #[inline(always)]
     fn do_action<'b>(
         &mut self,
         data: &'b SwfSlice,
