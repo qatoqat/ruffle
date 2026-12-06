@@ -6,6 +6,7 @@ target = "test.swf"
 class = "Test"
 scripts = ["Test.as"]
 swf_version = 10
+source_sha256 = "461e7aa6143b2d8f71910e118ee241b18c1d6db015939842dd1ca332d34dcf28"
 
 [image_comparisons.output]
 tolerance = 0

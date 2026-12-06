@@ -13,3 +13,4 @@ target = "test.swf"
 class = "Test"
 scripts = ["Test.as", "AGALMiniAssembler.as"]
 swf_version = 43
+source_sha256 = "41561be3943fc7f083616370b6d9dfd595d1c57a345c8db0e0cbd2c4e708f39b"

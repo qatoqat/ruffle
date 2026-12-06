@@ -12,6 +12,7 @@ target = "test.swf"
 class = "Test"
 scripts = ["Test.as"]
 swf_version = 15
+source_sha256 = "aa3e062ff50b65c4736fdb50ff14c02b69f30945500deeea0362ec8d9d37bd38"
 
 # DX12 renders a few white pixels as 254. Any wrong dithering would be off
 # by 255.

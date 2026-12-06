@@ -915,8 +915,9 @@ so the first front-end output is diffed with a proven optimizer and a proven dif
   has `panic = "abort"`, so `catch_unwind` cannot isolate a panicking item there.
 - **L2.** `--l2-cmd "tools/asc_rs/scripts/l2_ruffle_test.sh <bin>"`, where `<bin>` is printed by
   `cargo test -p tests --test tests --no-run` (the runner's `--root-dir` option points the
-  regression tests at the copies). An ignored test does not count; the 18 no-reference items
-  are all image/stage3d tests, ignored unless the test binary is built with a renderer.
+  regression tests at the copies). An ignored test does not count; 18 items (the ones that
+  had no reference before §9.3) are image/stage3d/video tests, ignored unless the test binary
+  is built with a renderer.
 - **Extra parser corpus**: flex-sdk `frameworks/**/*.as`, if available locally. It is not in the
   current checkout, so this is optional.
 
@@ -1228,8 +1229,33 @@ closed without a change: C3 matches on playerglobal and every reference (S).
 - S/K: the lazy-types corner case (ScriptCompiler whose first file is an `-import`ed `.as` with
   its own emitter) would need a non-additive FactoryHost callback; no caller does this.
 - S: `--dump-slots` strips API version marks and compares private namespaces by kind only.
-- WP-X/L: score L2 for the 18 no-reference items (renderer-enabled test binary) and the glacier
+- WP-X/L: score L2 for the 18 no-reference items (renderer-enabled test binary; references added in §9.3) and the glacier
   launcher; M2 (playerglobal byte-identical) is already met by the corpus.
 - H3/I4: coverage of switch, finally, `with`, labeled break/continue, interfaces, deferred
   base classes and `-d` debug info by the L4 items is unmeasured (phase-2 agents saw none of
   them reach codegen before `Slot.dispatch` landed); es4_nullability is unreachable (Statics).
+
+### 9.3 Convergence round 1 record
+
+**Checkpoints.** Same gates as §9.2, all green: `cargo fmt --check` and `cargo clippy
+--all-targets -D warnings` on the seven asc_rs crates, every asc_rs test, `cargo xtask lint-asc`
+(168 files, 0 findings), `swf` `avm2::write` tests, `cargo check -p tests --test tests`.
+- **C2** holds: `avm2/uncaught_error_basic` is L4 (byte-identical).
+- **C3** holds: `asc-slots --all` matches on all 167 items, playerglobal on 5622/5622 traits.
+- **Corpus**: **L4 167**, L3/L2/L1/L0 0, fail 0; all 167 items have a valid reference.
+  `--triage`: nothing to triage.
+
+**Change.** No compiler code changed. The 18 former L1 items (image, stage3d and video tests
+that only run with a renderer, so the `RUFFLE_RECORD_PRECOMPILED=1` run of 05f814c0c never
+recorded them) got their `source_sha256` line in `test.toml`. Before recording, git history
+showed each committed `test.swf` was built from the current `.as` sources, and the later
+`test.toml` edits of 8 of them touch only `num_ticks`, tolerances and `known_failure` (not the
+hashed compiler options). The hash follows `tests/framework/src/compiler/precompiled.rs`;
+`asc-corpus` recomputes it independently and accepts all 18, and asc-rs output is
+byte-identical to all 18 committed SWFs. Side effect: without Java, the Ruffle tests now use
+these committed SWFs instead of failing for want of a hash (the intent of 05f814c0c).
+
+**Accepted deviations.** None new.
+
+**Open, with owners.** As §9.2, except that the 18 items now have references: their L2 still
+needs a renderer-enabled test binary (WP-X/L), but they are already at L4.

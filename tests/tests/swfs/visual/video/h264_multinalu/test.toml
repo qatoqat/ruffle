@@ -14,3 +14,4 @@ target = "test.swf"
 class = "Test"
 scripts = ["Test.as"]
 swf_version = 12
+source_sha256 = "a8ca68cef71c48c48668767ede6bb1b24966cdcf0792780f98f7aebb209d8fbf"

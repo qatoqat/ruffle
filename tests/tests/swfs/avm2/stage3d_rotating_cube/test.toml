@@ -21,3 +21,4 @@ target = "test.swf"
 class = "Test"
 scripts = ["Test.as", "PerspectiveMatrix3D.as", "AGALMiniAssembler.as"]
 swf_version = 43
+source_sha256 = "2f4611f5b8bac9908fd8a45b6688303cee6fe2916ba1c637abb77ab81f1b60f5"
