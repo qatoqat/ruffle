@@ -64,21 +64,7 @@ impl<'gc> AvmStringRepr<'gc> {
         if let ruffle_wstr::Units::Bytes(bytes) = s.units()
             && bytes.len() <= INLINE_CAP
         {
-            let mut this = Self {
-                ptr: std::ptr::null_mut(),
-                // SAFETY: len <= INLINE_CAP is a valid length.
-                meta: unsafe { wptr::WStrMetadata::new(bytes.len(), false) },
-                interned: Cell::new(interned),
-                dependent: Cell::new(false),
-                inline: true,
-                extra: UnsafeCell::new(Extra { owned: ManuallyDrop::new(Owned { capacity: 0, chars_used: Cell::new(0) }) }),
-            };
-            // SAFETY: repr(C) puts 16 bytes of `ptr` + `extra` at offset 0.
-            unsafe {
-                let dst = &mut this as *mut Self as *mut u8;
-                std::ptr::copy_nonoverlapping(bytes.as_ptr(), dst, bytes.len());
-            }
-            return this;
+            return Self::new_inline(bytes, interned);
         }
         let (ptr, meta, cap) = s.into_raw_parts();
         Self {
@@ -93,6 +79,28 @@ impl<'gc> AvmStringRepr<'gc> {
                     chars_used: Cell::new(meta.len32()),
                 }),
             }),
+        }
+    }
+
+    /// A Latin-1 string of at most `INLINE_CAP` units, stored in the repr itself.
+    pub fn new_inline(bytes: &[u8], interned: bool) -> Self {
+        assert!(bytes.len() <= INLINE_CAP, "an inline string holds at most INLINE_CAP units");
+        {
+            let mut this = Self {
+                ptr: std::ptr::null_mut(),
+                // SAFETY: len <= INLINE_CAP is a valid length.
+                meta: unsafe { wptr::WStrMetadata::new(bytes.len(), false) },
+                interned: Cell::new(interned),
+                dependent: Cell::new(false),
+                inline: true,
+                extra: UnsafeCell::new(Extra { owned: ManuallyDrop::new(Owned { capacity: 0, chars_used: Cell::new(0) }) }),
+            };
+            // SAFETY: repr(C) puts 16 bytes of `ptr` + `extra` at offset 0.
+            unsafe {
+                let dst = &mut this as *mut Self as *mut u8;
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), dst, bytes.len());
+            }
+            this
         }
     }
 

@@ -1,10 +1,10 @@
 use super::avm_string::AvmString;
 use super::common::CommonStrings;
 use super::interner::{AvmAtom, AvmStringInterner};
-use super::repr::AvmStringRepr;
+use super::repr::{AvmStringRepr, INLINE_CAP};
 
 use gc_arena::{Gc, Mutation};
-use ruffle_wstr::{WStr, WString};
+use ruffle_wstr::{Units, WStr, WString};
 use std::{borrow::Cow, ops::Range};
 
 /// Context for managing `AvmString`s: allocating them, interning them, etc...
@@ -45,7 +45,15 @@ impl<'gc> StringContext<'gc> {
         let s = s.into();
         let mc = self.gc();
         self.interner.intern_inner(mc, s, |s| {
-            let repr = AvmStringRepr::from_raw_exact(s.into_owned(), true);
+            // Short Latin-1 names are stored inline: no temporary owned copy.
+            let repr = if let Cow::Borrowed(w) = &s
+                && let Units::Bytes(bytes) = w.units()
+                && bytes.len() <= INLINE_CAP
+            {
+                AvmStringRepr::new_inline(bytes, true)
+            } else {
+                AvmStringRepr::from_raw_exact(s.into_owned(), true)
+            };
             Gc::new(mc, repr)
         })
     }

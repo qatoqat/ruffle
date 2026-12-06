@@ -9,7 +9,7 @@ use crate::avm1::{ObjectPtr, Value};
 use crate::context::UpdateContext;
 use crate::display_object::{DisplayObject, TDisplayObject as _};
 use crate::ecma_conversions::f64_to_wrapping_i32;
-use crate::string::{AvmString, StringContext};
+use crate::string::{AvmString, IntDigits, StringContext};
 use core::{fmt, mem};
 use gc_arena::lock::RefLock;
 use gc_arena::{Collect, DynamicRoot, Gc, GcWeak, Mutation, Rootable};
@@ -1178,12 +1178,12 @@ impl<'gc> Object<'gc> {
             return Value::Undefined;
         }
 
-        // Only for this lookup: placed with other short-lived strings (see `alloc_hint`).
-        let index_str = crate::alloc_hint::with(crate::alloc_hint::TRANSIENT, || {
-            AvmString::new_utf8(activation.gc(), index.to_string())
-        });
-        self.get_data(index_str, activation)
-            .unwrap_or(Value::Undefined)
+        // Looked up by its digits on the stack: no string is made.
+        self.0
+            .borrow()
+            .properties
+            .get(IntDigits::new(index).as_wstr(), activation.is_case_sensitive())
+            .map_or(Value::Undefined, |property| property.data())
     }
 
     /// Sets a property of this object, as if it were an array.
@@ -1205,8 +1205,19 @@ impl<'gc> Object<'gc> {
             _ => (),
         }
 
-        let index_str = AvmString::new_utf8(activation.gc(), index.to_string());
-        self.set_data(index_str, value, activation)
+        // As `set_data`, with the key looked up by its digits on the stack: a string is made
+        // (interned, as `set_data` does for new keys) only for a new element.
+        let digits = IntDigits::new(index);
+        let case_sensitive = activation.is_case_sensitive();
+        let mut data = self.0.borrow_mut(activation.gc());
+        if let Some(property) = data.properties.get_mut(digits.as_wstr(), case_sensitive) {
+            property.set_data(value);
+        } else {
+            let name = activation.strings().intern_wstr(digits.as_wstr()).into();
+            let property = Property::new_stored(value, Attribute::empty());
+            data.properties.insert(name, property, case_sensitive);
+        }
+        Ok(())
     }
 
     /// Deletes a property of this object as if it were an array.

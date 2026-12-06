@@ -41,6 +41,12 @@ impl<'gc> AvmString<'gc> {
         Self::new(gc_context, buf)
     }
 
+    /// The decimal digits of `n`, as one allocation (short strings are stored inline).
+    pub fn from_int(gc_context: &Mutation<'gc>, n: i32) -> Self {
+        let repr = AvmStringRepr::new_inline(IntDigits::new(n).as_bytes(), false);
+        Self(Gc::new(gc_context, repr))
+    }
+
     pub fn new<S: Into<WString>>(gc_context: &Mutation<'gc>, string: S) -> Self {
         let repr = AvmStringRepr::from_raw_exact(string.into(), false);
         Self(Gc::new(gc_context, repr))
@@ -101,12 +107,7 @@ impl<'gc> AvmString<'gc> {
     /// Concatenates `s` and the decimal digits of `n` (before `s` if `int_first`),
     /// without a temporary string for the digits.
     pub fn concat_int(mc: &Mutation<'gc>, s: AvmString<'gc>, n: i32, int_first: bool) -> Self {
-        use std::io::Write;
-        let mut buf = [0u8; 11];
-        let mut cur = std::io::Cursor::new(&mut buf[..]);
-        let _ = write!(cur, "{n}");
-        let len = cur.position() as usize;
-        Self::concat_wstr(mc, s, WStr::from_units(&buf[..len]), int_first, 0)
+        Self::concat_wstr(mc, s, IntDigits::new(n).as_wstr(), int_first, 0)
     }
 
     fn concat_wstr(mc: &Mutation<'gc>, s: AvmString<'gc>, other: &WStr, other_first: bool, fresh_hint: u8) -> Self {
@@ -222,3 +223,54 @@ impl<'gc> PartialEq<AvmAtom<'gc>> for AvmString<'gc> {
 impl Eq for AvmString<'_> {}
 
 wstr_impl_traits!(impl['gc] manual_eq for AvmString<'gc>);
+
+/// The decimal digits of an `i32`, written on the stack: to look up an array index or
+/// build its string without a temporary heap string.
+pub struct IntDigits {
+    buf: [u8; 11],
+    start: u8,
+}
+
+impl IntDigits {
+    pub fn new(n: i32) -> Self {
+        let mut buf = [0u8; 11];
+        let mut start = buf.len();
+        let mut m = n.unsigned_abs();
+        loop {
+            start -= 1;
+            buf[start] = b'0' + (m % 10) as u8;
+            m /= 10;
+            if m == 0 {
+                break;
+            }
+        }
+        if n < 0 {
+            start -= 1;
+            buf[start] = b'-';
+        }
+        Self {
+            buf,
+            start: start as u8,
+        }
+    }
+
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.buf[usize::from(self.start)..]
+    }
+
+    pub fn as_wstr(&self) -> &WStr {
+        WStr::from_units(self.as_bytes())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::IntDigits;
+
+    #[test]
+    fn int_digits_match_to_string() {
+        for n in [0, 1, -1, 9, 10, -10, 1234567, i32::MAX, i32::MIN, i32::MIN + 1] {
+            assert_eq!(IntDigits::new(n).as_bytes(), n.to_string().as_bytes(), "{n}");
+        }
+    }
+}

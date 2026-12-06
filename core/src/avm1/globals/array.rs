@@ -163,7 +163,7 @@ impl<'gc> ArrayBuilder<'gc> {
     fn init_with(self, this: Object<'gc>, elements: impl IntoIterator<Item = Value<'gc>>) {
         let mut length: i32 = 0;
         for value in elements.into_iter() {
-            let length_str = AvmString::new_utf8(self.mc, length.to_string());
+            let length_str = AvmString::from_int(self.mc, length);
             this.define_value(self.mc, length_str, value, Attribute::empty());
             length += 1;
         }

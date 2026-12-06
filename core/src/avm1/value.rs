@@ -667,7 +667,7 @@ fn f64_to_string<'gc>(activation: &mut Activation<'_, 'gc>, mut n: f64) -> AvmSt
         if n >= 0 && n < 10 {
             activation.strings().ascii_char(b'0' + n as u8)
         } else {
-            AvmString::new_utf8(activation.gc(), n.to_string())
+            AvmString::from_int(activation.gc(), n)
         }
     } else {
         // AVM1 f64 -> String (also trying to reproduce bugs).
