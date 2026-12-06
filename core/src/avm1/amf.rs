@@ -8,6 +8,10 @@ use flash_lso::types::{
 };
 use ruffle_macros::istr;
 
+/// How deeply objects may nest when (de)serializing AMF. Deeper values become `undefined`,
+/// so a long chain cannot overflow the native stack.
+const MAX_AMF_DEPTH: u16 = 512;
+
 /// Tracks AMF0 referenceable values in wire order.
 #[derive(Default)]
 pub(crate) struct Amf0ReferenceCache<'gc> {
@@ -68,7 +72,7 @@ pub fn serialize_local_connection<'gc>(
     activation: &mut Activation<'_, 'gc>,
     value: Value<'gc>,
 ) -> AmfValue {
-    serialize_with_context(activation, value, SerializationContext::LocalConnection)
+    serialize_with_context(activation, value, SerializationContext::LocalConnection, 0)
 }
 
 /// Serialize AMF data for NetConnection.addHeader and NetConnection.call.
@@ -76,13 +80,14 @@ pub fn serialize_net_connection<'gc>(
     activation: &mut Activation<'_, 'gc>,
     value: Value<'gc>,
 ) -> AmfValue {
-    serialize_with_context(activation, value, SerializationContext::NetConnection)
+    serialize_with_context(activation, value, SerializationContext::NetConnection, 0)
 }
 
 fn serialize_with_context<'gc>(
     activation: &mut Activation<'_, 'gc>,
     value: Value<'gc>,
     serialization_context: SerializationContext,
+    depth: u16,
 ) -> AmfValue {
     match value {
         Value::Undefined => AmfValue::Undefined,
@@ -91,10 +96,10 @@ fn serialize_with_context<'gc>(
         Value::Number(number) => AmfValue::Number(number),
         Value::String(string) => AmfValue::String(string.to_string()),
         Value::Object(object) => {
-            if object.as_display_object().is_some() {
+            if object.as_display_object().is_some() || depth >= MAX_AMF_DEPTH {
                 AmfValue::Undefined
             } else if object.is_native_array() {
-                serialize_array(activation, object, serialization_context)
+                serialize_array(activation, object, serialization_context, depth + 1)
             } else if let Some(xml_node) = object.as_xml_node() {
                 let string = xml_node
                     .into_string(activation)
@@ -114,8 +119,12 @@ fn serialize_with_context<'gc>(
             } else {
                 let class_def =
                     object_class_name(activation, object).map(ClassDefinition::default_with_name);
-                let elements =
-                    serialize_object_properties(activation, object, serialization_context);
+                let elements = serialize_object_properties(
+                    activation,
+                    object,
+                    serialization_context,
+                    depth + 1,
+                );
                 AmfValue::Object {
                     id: ObjectId::INVALID,
                     data: ObjectValue {
@@ -134,6 +143,7 @@ fn serialize_object_properties<'gc>(
     activation: &mut Activation<'_, 'gc>,
     object: Object<'gc>,
     serialization_context: SerializationContext,
+    depth: u16,
 ) -> Vec<Element> {
     let mut w = Amf0Writer::default();
 
@@ -144,7 +154,7 @@ fn serialize_object_properties<'gc>(
     let root_reference = w.make_reference();
     w.cache_add(root_key, root_reference);
 
-    recursive_serialize(activation, object, &mut w, serialization_context);
+    serialize_properties_to_writer(activation, object, &mut w, serialization_context, depth);
     w.commit_lso("root").into_iter().collect()
 }
 
@@ -165,6 +175,7 @@ fn serialize_array<'gc>(
     activation: &mut Activation<'_, 'gc>,
     array: Object<'gc>,
     serialization_context: SerializationContext,
+    depth: u16,
 ) -> AmfValue {
     let length = array.length(activation).unwrap_or(0).max(0) as usize;
     let keys = array.get_keys(activation, false);
@@ -182,6 +193,7 @@ fn serialize_array<'gc>(
                 activation,
                 prop_value,
                 serialization_context,
+                depth,
             ));
         }
         AmfValue::StrictArray {
@@ -202,7 +214,8 @@ fn serialize_array<'gc>(
                 continue;
             }
 
-            let value = serialize_with_context(activation, prop_value, serialization_context);
+            let value =
+                serialize_with_context(activation, prop_value, serialization_context, depth);
             elements.push(Element::new(key.to_string(), value));
         }
         AmfValue::ECMAArray {
@@ -255,11 +268,12 @@ fn serialize_array_element<'gc>(
     activation: &mut Activation<'_, 'gc>,
     value: Value<'gc>,
     serialization_context: SerializationContext,
+    depth: u16,
 ) -> AmfValue {
     if matches!(value, Value::Object(object) if object.as_function().is_some()) {
         AmfValue::Undefined
     } else {
-        serialize_with_context(activation, value, serialization_context)
+        serialize_with_context(activation, value, serialization_context, depth)
     }
 }
 
@@ -350,11 +364,12 @@ fn serialize_array_element_to_writer<'gc>(
     elem: Value<'gc>,
     writer: &mut dyn ObjWriter<'_>,
     serialization_context: SerializationContext,
+    depth: u16,
 ) {
     if matches!(elem, Value::Object(object) if object.as_function().is_some()) {
         writer.undefined(name);
     } else {
-        serialize_value_to_writer(activation, name, elem, writer, serialization_context);
+        serialize_value_to_writer(activation, name, elem, writer, serialization_context, depth);
     }
 }
 
@@ -365,12 +380,13 @@ fn serialize_value_to_writer<'gc>(
     elem: Value<'gc>,
     writer: &mut dyn ObjWriter<'_>,
     serialization_context: SerializationContext,
+    depth: u16,
 ) {
     match elem {
         Value::Object(o) => {
             if o.as_function().is_some() {
                 // Flash entirely skips functions during object serialization.
-            } else if o.as_display_object().is_some() {
+            } else if o.as_display_object().is_some() || depth >= MAX_AMF_DEPTH {
                 writer.undefined(name)
             } else if o.is_native_array() {
                 let length = o.length(activation).unwrap_or(0).max(0) as usize;
@@ -397,6 +413,7 @@ fn serialize_value_to_writer<'gc>(
                                 prop_value,
                                 &mut aw,
                                 serialization_context,
+                                depth + 1,
                             );
                         }
 
@@ -408,7 +425,13 @@ fn serialize_value_to_writer<'gc>(
                     let (aw, token) = writer.array(CacheKey::from_ptr(o.as_ptr()));
 
                     if let Some(mut aw) = aw {
-                        recursive_serialize(activation, o, &mut aw, serialization_context);
+                        serialize_properties_to_writer(
+                            activation,
+                            o,
+                            &mut aw,
+                            serialization_context,
+                            depth + 1,
+                        );
                         aw.set_length(array_info.length as u32);
                         aw.commit(name);
                     } else {
@@ -451,7 +474,13 @@ fn serialize_value_to_writer<'gc>(
                 if let Some(class_name) = object_class_name(activation, o) {
                     let (ow, token) = writer.typed_object(&class_name, key);
                     if let Some(mut ow) = ow {
-                        recursive_serialize(activation, o, &mut ow, serialization_context);
+                        serialize_properties_to_writer(
+                            activation,
+                            o,
+                            &mut ow,
+                            serialization_context,
+                            depth + 1,
+                        );
                         ow.commit(name);
                     } else {
                         writer.reference(name, token);
@@ -459,7 +488,13 @@ fn serialize_value_to_writer<'gc>(
                 } else {
                     let (ow, token) = writer.object(key);
                     if let Some(mut ow) = ow {
-                        recursive_serialize(activation, o, &mut ow, serialization_context);
+                        serialize_properties_to_writer(
+                            activation,
+                            o,
+                            &mut ow,
+                            serialization_context,
+                            depth + 1,
+                        );
                         ow.commit(name);
                     } else {
                         writer.reference(name, token);
@@ -482,9 +517,19 @@ pub(crate) fn recursive_serialize<'gc>(
     writer: &mut dyn ObjWriter<'_>,
     serialization_context: SerializationContext,
 ) {
-    // Reversed to match flash player ordering
-    // Note that because get_keys can recurse, this may result in an OS stack overflow
-    // This is still better than Flash's behavior, which results in a memory leak/crash
+    serialize_properties_to_writer(activation, obj, writer, serialization_context, 0);
+}
+
+fn serialize_properties_to_writer<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    obj: Object<'gc>,
+    writer: &mut dyn ObjWriter<'_>,
+    serialization_context: SerializationContext,
+    depth: u16,
+) {
+    // Reversed to match flash player ordering.
+    // Nesting deeper than `MAX_AMF_DEPTH` is written as `undefined`, so a deep chain
+    // cannot overflow the native stack (Flash leaks memory or crashes instead).
     for element_name in obj.get_keys(activation, false).into_iter().rev() {
         let elem = if obj.is_property_virtual(activation, element_name) {
             // Flash never evaluates getters during AMF serialization;
@@ -505,6 +550,7 @@ pub(crate) fn recursive_serialize<'gc>(
             elem,
             writer,
             serialization_context,
+            depth,
         );
     }
 }
@@ -534,7 +580,7 @@ pub fn deserialize_value<'gc>(
     val: &AmfValue,
     reference_cache: &mut Amf0ReferenceCache<'gc>,
 ) -> Value<'gc> {
-    deserialize_value_inner(activation, val, reference_cache, true)
+    deserialize_value_inner(activation, val, reference_cache, true, 0)
 }
 
 /// Deserialize an LSO value, where XML values do not occupy reference-table slots.
@@ -544,7 +590,7 @@ pub(crate) fn deserialize_lso_value<'gc>(
     val: &AmfValue,
     reference_cache: &mut Amf0ReferenceCache<'gc>,
 ) -> Value<'gc> {
-    deserialize_value_inner(activation, val, reference_cache, false)
+    deserialize_value_inner(activation, val, reference_cache, false, 0)
 }
 
 fn deserialize_value_inner<'gc>(
@@ -552,7 +598,11 @@ fn deserialize_value_inner<'gc>(
     val: &AmfValue,
     reference_cache: &mut Amf0ReferenceCache<'gc>,
     xml_is_referenceable: bool,
+    depth: u16,
 ) -> Value<'gc> {
+    if depth >= MAX_AMF_DEPTH {
+        return Value::Undefined;
+    }
     match val {
         AmfValue::Null => Value::Null,
         AmfValue::Undefined => Value::Undefined,
@@ -577,6 +627,7 @@ fn deserialize_value_inner<'gc>(
                         entry.value(),
                         reference_cache,
                         xml_is_referenceable,
+                        depth + 1,
                     );
                 }
                 return Value::Undefined;
@@ -593,12 +644,13 @@ fn deserialize_value_inner<'gc>(
                     entry.value(),
                     reference_cache,
                     xml_is_referenceable,
+                    depth + 1,
                 );
 
                 if let Some(i) = parse_canonical_array_index(from_utf8(entry.name()).as_ref()) {
                     // An ECMA-array entry is an explicit property even when undefined.
                     // Missing entries are not present in data.elements and remain holes.
-                    obj.set_element(activation, i, child).unwrap();
+                    set_deserialized_element(activation, obj, i, child);
                 } else {
                     obj.define_value(
                         activation.gc(),
@@ -628,6 +680,7 @@ fn deserialize_value_inner<'gc>(
                         item,
                         reference_cache,
                         xml_is_referenceable,
+                        depth + 1,
                     );
                 }
                 return Value::Undefined;
@@ -647,8 +700,9 @@ fn deserialize_value_inner<'gc>(
                     item,
                     reference_cache,
                     xml_is_referenceable,
+                    depth + 1,
                 );
-                obj.set_element(activation, i as i32, child).unwrap();
+                set_deserialized_element(activation, obj, i as i32, child);
             }
 
             value
@@ -672,6 +726,7 @@ fn deserialize_value_inner<'gc>(
                     entry.value(),
                     reference_cache,
                     xml_is_referenceable,
+                    depth + 1,
                 );
                 let name = amf_key(activation, &entry.name);
                 obj.define_value(activation.gc(), name, child, Attribute::empty());
@@ -712,6 +767,19 @@ fn deserialize_value_inner<'gc>(
             reference_cache.get(*reference).unwrap_or(Value::Undefined)
         }
         _ => Value::Undefined,
+    }
+}
+
+/// Store a deserialized array element. `set_element` fails only when the array's `length`
+/// can't be coerced; that loses this element, and deserialization goes on with the next one.
+fn set_deserialized_element<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    array: Object<'gc>,
+    index: i32,
+    value: Value<'gc>,
+) {
+    if let Err(e) = array.set_element(activation, index, value) {
+        tracing::warn!("AMF: couldn't set array element {index}: {e}");
     }
 }
 
@@ -815,7 +883,7 @@ pub(crate) fn deserialize_local_connection_value<'gc>(
                 let mut reference_cache =
                     local_connection_reference_cache(root, references_before_property);
                 let child = deserialize_lso_value(activation, item, &mut reference_cache);
-                obj.set_element(activation, index as i32, child).unwrap();
+                set_deserialized_element(activation, obj, index as i32, child);
                 references_before_property = references_before_property
                     .saturating_add(count_amf0_references(item))
                     .min(MAX_AMF0_REFERENCES);
@@ -827,8 +895,7 @@ pub(crate) fn deserialize_local_connection_value<'gc>(
                 let child = deserialize_lso_value(activation, entry.value(), &mut reference_cache);
 
                 if let Some(index) = parse_canonical_array_index(from_utf8(entry.name()).as_ref()) {
-                    obj.set_element(activation, index, child)
-                        .expect("Failed to set a sparse LocalConnection array element");
+                    set_deserialized_element(activation, obj, index, child);
                 } else {
                     obj.define_value(
                         activation.gc(),
@@ -859,8 +926,7 @@ pub(crate) fn deserialize_local_connection_value<'gc>(
                 let mut reference_cache =
                     local_connection_reference_cache(root, references_before_property);
                 let child = deserialize_lso_value(activation, item, &mut reference_cache);
-                obj.set_element(activation, index as i32, child)
-                    .expect("Failed to set a dense LocalConnection array element");
+                set_deserialized_element(activation, obj, index as i32, child);
                 references_before_property = references_before_property
                     .saturating_add(count_amf0_references(item))
                     .min(MAX_AMF0_REFERENCES);
@@ -1012,6 +1078,60 @@ mod tests {
                 Value::String(AvmString::new_utf8(activation.gc(), "dense")),
             );
             assert_eq!(array.get_element(activation, 1), 42.0.into());
+
+            Ok(())
+        });
+    }
+
+    /// Nesting depth of an AMF value: 0 for a primitive, 1 for an object of primitives.
+    fn amf_depth(value: &AmfValue) -> usize {
+        match value {
+            AmfValue::Object { data, .. } => {
+                1 + data
+                    .elements
+                    .iter()
+                    .map(|e| amf_depth(e.value()))
+                    .max()
+                    .unwrap_or(0)
+            }
+            _ => 0,
+        }
+    }
+
+    #[test]
+    fn deep_chains_are_cut_at_the_depth_limit() {
+        with_avm(8, |activation, _this| -> Result<(), Error> {
+            // Deep enough to overflow the native stack without the limit.
+            let key = istr!("c");
+            let mut chain = Object::new_without_proto(activation.gc());
+            for _ in 0..100_000 {
+                let outer = Object::new_without_proto(activation.gc());
+                outer.define_value(activation.gc(), key, chain.into(), Attribute::empty());
+                chain = outer;
+            }
+
+            let serialized = serialize_net_connection(activation, chain.into());
+            assert_eq!(amf_depth(&serialized), usize::from(MAX_AMF_DEPTH));
+
+            // A hand-made value deeper than the limit (as a malformed LSO could hold).
+            let mut deep = AmfValue::Null;
+            for _ in 0..usize::from(MAX_AMF_DEPTH) + 10 {
+                deep = AmfValue::Object {
+                    id: ObjectId::INVALID,
+                    data: ObjectValue {
+                        elements: vec![Element::new("c", deep)],
+                        class_definition: None,
+                    },
+                };
+            }
+            let mut reference_cache = Amf0ReferenceCache::default();
+            let mut value = deserialize_value(activation, &deep, &mut reference_cache);
+            let mut depth = 0;
+            while let Value::Object(object) = value {
+                depth += 1;
+                value = object.get(key, activation)?;
+            }
+            assert_eq!(depth, usize::from(MAX_AMF_DEPTH));
 
             Ok(())
         });
