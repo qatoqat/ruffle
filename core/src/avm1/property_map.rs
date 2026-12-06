@@ -771,3 +771,229 @@ mod hash_tests {
         );
     }
 }
+
+/// Exercises the thin map's unsafe code (allocation, growth, removal, `take_all`, clone, drop)
+/// with values that count themselves, so a leak, a double drop or a lost entry shows up as a
+/// wrong count. Written to also run under `cargo +nightly miri test -p ruffle_core property_map`.
+#[cfg(test)]
+mod map_tests {
+    use super::*;
+    use gc_arena::{Arena, Rootable};
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    /// A value that keeps `live` equal to the number of its copies alive.
+    #[derive(Debug)]
+    struct Counted {
+        id: usize,
+        live: Rc<Cell<isize>>,
+    }
+
+    impl Counted {
+        fn new(id: usize, live: &Rc<Cell<isize>>) -> Self {
+            live.set(live.get() + 1);
+            Self {
+                id,
+                live: live.clone(),
+            }
+        }
+    }
+
+    impl Clone for Counted {
+        fn clone(&self) -> Self {
+            Self::new(self.id, &self.live)
+        }
+    }
+
+    impl Drop for Counted {
+        fn drop(&mut self) {
+            self.live.set(self.live.get() - 1);
+        }
+    }
+
+    // SAFETY: holds no GC pointers.
+    unsafe impl<'gc> Collect<'gc> for Counted {
+        const NEEDS_TRACE: bool = false;
+    }
+
+    fn is_thin<V>(map: &PropertyMap<'_, V>) -> bool {
+        matches!(map.0, Repr::Small(_))
+    }
+
+    /// The map holds exactly `model` (oldest first), every key is found where it is, and
+    /// a thin map's short hashes are those of its keys.
+    fn check<'gc>(map: &PropertyMap<'gc, Counted>, model: &[(AvmString<'gc>, usize)]) {
+        assert_eq!(map.len(), model.len());
+        let iterated: Vec<_> = map.iter().map(|(k, v)| (k, v.id)).collect();
+        let expected: Vec<_> = model.iter().rev().copied().collect();
+        assert_eq!(iterated, expected);
+        for (i, (key, id)) in model.iter().enumerate() {
+            assert_eq!(map.find(key, true), Some(i));
+            assert_eq!(map.get(*key, true).map(|v| v.id), Some(*id));
+        }
+        if let Repr::Small(thin) = &map.0 {
+            assert!(thin.len() <= thin.cap() && thin.cap() <= SMALL_MAX);
+            assert_eq!(thin.hashes().len(), thin.entries().len());
+            for (hash, entry) in thin.hashes().iter().zip(thin.entries()) {
+                assert_eq!(*hash, short_hash(swf_name_word(&entry.key.0)));
+            }
+        }
+    }
+
+    fn with_keys(f: impl for<'gc> FnOnce(&[AvmString<'gc>])) {
+        let arena = Arena::<Rootable![()]>::new(|_| ());
+        arena.mutate(|mc, _| {
+            let keys: Vec<_> = (0..SMALL_MAX * 2)
+                .map(|i| AvmString::new_utf8(mc, format!("key{i}")))
+                .collect();
+            f(&keys);
+        });
+    }
+
+    #[test]
+    fn insert_and_remove_front_middle_back() {
+        with_keys(|keys| {
+            let live = Rc::new(Cell::new(0));
+            let mut map = PropertyMap::new();
+            let mut model = Vec::new();
+            for (id, &key) in keys.iter().take(SMALL_EXACT + 4).enumerate() {
+                assert!(map.insert(key, Counted::new(id, &live), true).is_none());
+                model.push((key, id));
+                check(&map, &model);
+            }
+            assert!(is_thin(&map));
+            for index in [model.len() - 1, model.len() / 2, 0] {
+                let (key, id) = model.remove(index);
+                assert_eq!(map.remove(key, true).map(|v| v.id), Some(id));
+                check(&map, &model);
+            }
+            assert!(map.remove(model[0].0, false).is_some());
+            model.remove(0);
+            check(&map, &model);
+            assert_eq!(live.get(), model.len() as isize);
+            drop(map);
+            assert_eq!(live.get(), 0);
+        });
+    }
+
+    #[test]
+    fn grows_through_every_size_into_a_large_map() {
+        with_keys(|keys| {
+            let live = Rc::new(Cell::new(0));
+            let mut map = PropertyMap::new();
+            let mut model = Vec::new();
+            for (id, &key) in keys.iter().enumerate() {
+                assert_eq!(is_thin(&map), model.len() <= SMALL_MAX);
+                map.insert(key, Counted::new(id, &live), true);
+                model.push((key, id));
+                check(&map, &model);
+                assert_eq!(live.get(), model.len() as isize);
+            }
+            assert!(!is_thin(&map));
+            drop(map);
+            assert_eq!(live.get(), 0);
+        });
+    }
+
+    #[test]
+    fn replacing_drops_the_old_value() {
+        with_keys(|keys| {
+            let live = Rc::new(Cell::new(0));
+            let mut map = PropertyMap::new();
+            map.insert(keys[0], Counted::new(0, &live), true);
+            map.insert(keys[1], Counted::new(1, &live), true);
+            let old = map.insert(keys[0], Counted::new(2, &live), true);
+            assert_eq!(old.map(|v| v.id), Some(0));
+            assert_eq!(live.get(), 2);
+            check(&map, &[(keys[0], 2), (keys[1], 1)]);
+        });
+    }
+
+    #[test]
+    fn clone_then_drop_both() {
+        with_keys(|keys| {
+            for len in [0, 1, SMALL_EXACT, SMALL_EXACT + 1, SMALL_MAX, SMALL_MAX + 1] {
+                let live = Rc::new(Cell::new(0));
+                let mut map = PropertyMap::new();
+                let mut model = Vec::new();
+                for (id, &key) in keys.iter().take(len).enumerate() {
+                    map.insert(key, Counted::new(id, &live), true);
+                    model.push((key, id));
+                }
+                let copy = map.clone();
+                assert_eq!(live.get(), 2 * len as isize);
+                check(&copy, &model);
+                drop(map);
+                check(&copy, &model);
+                assert_eq!(live.get(), len as isize);
+                drop(copy);
+                assert_eq!(live.get(), 0);
+            }
+        });
+    }
+
+    #[test]
+    fn reserve_then_insert() {
+        with_keys(|keys| {
+            let live = Rc::new(Cell::new(0));
+            for additional in [1, SMALL_EXACT, SMALL_MAX, SMALL_MAX + 1] {
+                let mut map = PropertyMap::new();
+                map.insert(keys[0], Counted::new(0, &live), true);
+                map.reserve(additional);
+                assert_eq!(is_thin(&map), additional < SMALL_MAX);
+                let mut model = vec![(keys[0], 0)];
+                for (id, &key) in keys.iter().enumerate().skip(1).take(additional) {
+                    map.insert(key, Counted::new(id, &live), true);
+                    model.push((key, id));
+                }
+                check(&map, &model);
+            }
+            assert_eq!(live.get(), 0);
+        });
+    }
+
+    #[test]
+    fn take_all_moves_every_entry_out() {
+        with_keys(|keys| {
+            let live = Rc::new(Cell::new(0));
+            let mut thin = Thin::new();
+            for (id, &key) in keys.iter().take(SMALL_EXACT + 3).enumerate() {
+                thin.push(
+                    short_hash(swf_name_word(&key)),
+                    SmallEntry {
+                        key: PropertyName(key),
+                        value: Counted::new(id, &live),
+                    },
+                );
+            }
+            let entries = thin.take_all();
+            assert_eq!(thin.len(), 0);
+            assert!(thin.ptr.is_none());
+            let ids: Vec<_> = entries.iter().map(|e| e.value.id).collect();
+            assert_eq!(ids, (0..SMALL_EXACT + 3).collect::<Vec<_>>());
+            assert_eq!(live.get(), ids.len() as isize);
+            drop(entries);
+            drop(thin);
+            assert_eq!(live.get(), 0);
+        });
+    }
+
+    #[test]
+    fn offsets_match_the_layout() {
+        fn check_offsets<V>() {
+            for cap in 1..=SMALL_MAX {
+                let entries = Layout::array::<SmallEntry<'static, V>>(cap).unwrap();
+                let hashes = Layout::array::<u32>(cap).unwrap();
+                let (layout, entries_at) = Layout::new::<ThinHeader>().extend(entries).unwrap();
+                let (layout, hashes_at) = layout.extend(hashes).unwrap();
+                assert_eq!(entries_at, Thin::<'static, V>::ENTRIES_OFFSET);
+                assert_eq!(hashes_at, Thin::<'static, V>::hashes_offset(cap));
+                assert_eq!(layout.pad_to_align(), Thin::<'static, V>::layout(cap));
+            }
+        }
+        check_offsets::<()>();
+        check_offsets::<u8>();
+        check_offsets::<Counted>();
+        check_offsets::<crate::avm1::property::Property<'static>>();
+    }
+}
