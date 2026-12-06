@@ -101,12 +101,13 @@ fn serialize_with_context<'gc>(
             } else if object.is_native_array() {
                 serialize_array(activation, object, serialization_context, depth + 1)
             } else if let Some(xml_node) = object.as_xml_node() {
-                let string = xml_node
-                    .into_string(activation)
-                    .expect("Failed to convert xml to string in SharedObject");
-                AmfValue::XML {
-                    value: string.to_utf8_lossy().into_owned(),
-                    is_string: true,
+                // An attribute's `toString` may throw; see `serialize_value_to_writer`.
+                match xml_node.into_string(activation) {
+                    Ok(string) => AmfValue::XML {
+                        value: string.to_utf8_lossy().into_owned(),
+                        is_string: true,
+                    },
+                    Err(_) => AmfValue::Undefined,
                 }
             } else if let NativeObject::Date(date) = object.native() {
                 AmfValue::Date {
@@ -439,10 +440,12 @@ fn serialize_value_to_writer<'gc>(
                     }
                 }
             } else if let Some(xml_node) = o.as_xml_node() {
-                // TODO: What happens if an exception is thrown here?
-                let string = xml_node
-                    .into_string(activation)
-                    .expect("Failed to convert xml to string in SharedObject");
+                // An attribute's `toString` may throw. The node is then written as
+                // `undefined` (what Flash does here is unverified).
+                let Ok(string) = xml_node.into_string(activation) else {
+                    writer.undefined(name);
+                    return;
+                };
                 if matches!(serialization_context, SerializationContext::SharedObject) {
                     // SharedObject LSO values do not occupy XML reference-table entries.
                     writer.add_element(
