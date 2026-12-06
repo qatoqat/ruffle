@@ -1,0 +1,7 @@
+parsed: a
+cloned
+toString length: 350001
+round trip: true
+clone length: 350001
+<b k="v"><c /></b>
+<b k="v"><c /><d /></b>

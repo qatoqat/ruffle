@@ -441,12 +441,38 @@ impl<'gc> XmlNode<'gc> {
     ///
     /// If the `deep` flag is set true, then the entire node tree will be cloned.
     pub fn duplicate(self, gc_context: &Mutation<'gc>, deep: bool) -> Self {
+        let root = self.shallow_copy(gc_context);
+        if !deep {
+            return root;
+        }
+
+        // Copy the tree with an explicit stack, so any depth of nesting fits: (original,
+        // its copy, index of the next child to copy). A finished copy is appended to its
+        // parent's copy while that one is still detached, so `insert_child`'s cycle check
+        // stays one step long.
+        let mut stack = vec![(self, root, 0)];
+        while let Some((original, _, index)) = stack.last_mut() {
+            if let Some(child) = original.get_child_by_index(*index) {
+                *index += 1;
+                stack.push((child, child.shallow_copy(gc_context), 0));
+            } else if let Some((_, copy, _)) = stack.pop()
+                && let Some((_, parent_copy, _)) = stack.last()
+            {
+                parent_copy.append_child(gc_context, copy);
+            }
+        }
+
+        root
+    }
+
+    /// Copy this node without its children.
+    fn shallow_copy(self, gc_context: &Mutation<'gc>) -> Self {
         let attributes = Object::new_without_proto(gc_context);
         for (key, value) in self.attributes().own_properties() {
             attributes.define_value(gc_context, key, value, Attribute::empty());
         }
 
-        let clone = Self(Gc::new(
+        Self(Gc::new(
             gc_context,
             XmlNodeData {
                 script_object: Lock::new(None),
@@ -459,15 +485,7 @@ impl<'gc> XmlNode<'gc> {
                 cached_child_nodes: Lock::new(None),
                 children: RefLock::new(Vec::new()),
             },
-        ));
-
-        if deep {
-            for (position, child) in self.children().enumerate() {
-                clone.insert_child(gc_context, position, child.duplicate(gc_context, deep));
-            }
-        }
-
-        clone
+        ))
     }
 
     /// Look up the URI for the given prefix.
@@ -493,60 +511,73 @@ impl<'gc> XmlNode<'gc> {
     }
 
     /// Convert the given node to a string of UTF-8 encoded XML.
+    ///
+    /// This walks the tree with an explicit stack, so any depth of nesting fits.
     pub fn into_string(self, activation: &mut Activation<'_, 'gc>) -> Result<WString, Error<'gc>> {
-        let mut result = WString::new();
-        self.write_node_to_string(activation, &mut result)?;
-        Ok(result)
-    }
+        /// What is left to write.
+        enum Step<'gc> {
+            Node(XmlNode<'gc>),
+            EndTag(AvmString<'gc>),
+        }
 
-    /// Write the contents of this node, including its children, to the given string.
-    fn write_node_to_string(
-        self,
-        activation: &mut Activation<'_, 'gc>,
-        result: &mut WString,
-    ) -> Result<(), Error<'gc>> {
         // TODO: we convert some strings to utf8, replacing unpaired surrogates by the replacement char.
         // It is correct?
-        if self.0.node_type == ELEMENT_NODE {
-            let children = self.0.children.borrow();
-            if let Some(tag_name) = self.0.node_value.get() {
-                result.push_byte(b'<');
-                result.push_str(&tag_name);
-
-                for (key, value) in self.attributes().own_properties() {
-                    let value = value.coerce_to_string(activation)?;
-                    let value = escape_xml_value(value);
-
-                    result.push_byte(b' ');
-                    result.push_str(&key);
-                    result.push_str(WStr::from_units(b"=\""));
-                    result.push_str(&value);
-                    result.push_byte(b'"');
-                }
-
-                if children.is_empty() {
-                    result.push_str(WStr::from_units(b" />"));
-                } else {
-                    result.push_byte(b'>');
-                    for child in &*children {
-                        child.write_node_to_string(activation, result)?;
-                    }
+        let mut result = WString::new();
+        let mut stack = vec![Step::Node(self)];
+        while let Some(step) = stack.pop() {
+            let node = match step {
+                Step::Node(node) => node,
+                Step::EndTag(tag_name) => {
                     result.push_str(WStr::from_units(b"</"));
                     result.push_str(&tag_name);
                     result.push_byte(b'>');
+                    continue;
                 }
-            } else {
-                for child in &*children {
-                    child.write_node_to_string(activation, result)?;
+            };
+
+            if node.0.node_type != ELEMENT_NODE {
+                if let Some(value) = node.0.node_value.get() {
+                    result.push_str(&escape_xml_value(value));
                 }
+                continue;
             }
-        } else {
-            let value = self.0.node_value.get().unwrap();
-            let value = escape_xml_value(value);
-            result.push_str(&value);
+
+            // Queue the children before the attributes run any `toString`, which may
+            // change them. They are popped in order, after this start tag.
+            let tag_name = node.0.node_value.get();
+            let has_children = node.children_len() > 0;
+            if let Some(tag_name) = tag_name
+                && has_children
+            {
+                stack.push(Step::EndTag(tag_name));
+            }
+            stack.extend(node.children().rev().map(Step::Node));
+
+            let Some(tag_name) = tag_name else {
+                continue;
+            };
+            result.push_byte(b'<');
+            result.push_str(&tag_name);
+
+            for (key, value) in node.attributes().own_properties() {
+                let value = value.coerce_to_string(activation)?;
+                let value = escape_xml_value(value);
+
+                result.push_byte(b' ');
+                result.push_str(&key);
+                result.push_str(WStr::from_units(b"=\""));
+                result.push_str(&value);
+                result.push_byte(b'"');
+            }
+
+            if has_children {
+                result.push_byte(b'>');
+            } else {
+                result.push_str(WStr::from_units(b" />"));
+            }
         }
 
-        Ok(())
+        Ok(result)
     }
 }
 
