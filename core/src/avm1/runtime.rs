@@ -86,6 +86,9 @@ pub struct Avm1<'gc> {
     /// is raised. This defaults to 256 but can be changed per movie.
     max_recursion_depth: u16,
 
+    /// How many native functions are running, one inside another (see `function::run_native`).
+    pub(crate) native_depth: u16,
+
     /// Whether a Mouse listener has been registered.
     /// Used to prevent scrolling on web.
     has_mouse_listener: bool,
@@ -168,6 +171,7 @@ impl<'gc> Avm1<'gc> {
             registers: [Value::Undefined; 4],
             halted: false,
             max_recursion_depth: 255,
+            native_depth: 0,
             has_mouse_listener: false,
             clip_exec_list: None,
 

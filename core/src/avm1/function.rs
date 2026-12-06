@@ -437,6 +437,30 @@ enum Executable<'gc> {
     Action(Gc<'gc, Avm1Function<'gc>>),
 }
 
+/// How deeply native functions may run one inside another.
+///
+/// Natives make no activation, so the function recursion limit doesn't count them:
+/// `a.push(a); trace(a)` recursed through `Array.join` until the native stack overflowed.
+const MAX_NATIVE_DEPTH: u16 = 256;
+
+/// Call a native function with `this` coerced to an object, counting it in
+/// `Avm1::native_depth`. Past `MAX_NATIVE_DEPTH` this is a `SpecialRecursionLimit`.
+fn run_native<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    this: Value<'gc>,
+    native: impl FnOnce(&mut Activation<'_, 'gc>, Object<'gc>) -> Result<Value<'gc>, Error<'gc>>,
+) -> Result<Value<'gc>, Error<'gc>> {
+    let depth = activation.context.avm1.native_depth;
+    if depth >= MAX_NATIVE_DEPTH {
+        return Err(Error::SpecialRecursionLimit);
+    }
+    let this = this.coerce_to_object_or_bare(activation)?;
+    activation.context.avm1.native_depth = depth + 1;
+    let result = native(activation, this);
+    activation.context.avm1.native_depth = depth;
+    result
+}
+
 /// Indicates the default name to use for this execution in debug builds.
 #[derive(Debug)]
 pub enum ExecutionName<'gc> {
@@ -606,15 +630,11 @@ impl<'gc> FunctionObject<'gc> {
         callee: Object<'gc>,
     ) -> Result<Value<'gc>, Error<'gc>> {
         match self.function {
-            Executable::Native(nf) => {
-                // TODO: Change NativeFunction to accept `this: Value`.
-                let this = this.coerce_to_object_or_bare(activation)?;
-                nf(activation, this, args)
-            }
+            // TODO: Change NativeFunction to accept `this: Value`.
+            Executable::Native(nf) => run_native(activation, this, |act, this| nf(act, this, args)),
+            // TODO: Change TableNativeFunction to accept `this: Value`.
             Executable::TableNative { native, index } => {
-                // TODO: Change TableNativeFunction to accept `this: Value`.
-                let this = this.coerce_to_object_or_bare(activation)?;
-                native(activation, this, args, index)
+                run_native(activation, this, |act, this| native(act, this, args, index))
             }
             Executable::Action(af) => af.exec(name, activation, this, depth, args, reason, callee),
         }
@@ -639,15 +659,11 @@ impl<'gc> FunctionObject<'gc> {
             None => self.function,
         };
         match constr {
-            Executable::Native(nf) => {
-                // TODO: Change NativeFunction to accept `this: Value`.
-                let this = this.coerce_to_object_or_bare(activation)?;
-                nf(activation, this, args)
-            }
+            // TODO: Change NativeFunction to accept `this: Value`.
+            Executable::Native(nf) => run_native(activation, this, |act, this| nf(act, this, args)),
+            // TODO: Change TableNativeFunction to accept `this: Value`.
             Executable::TableNative { native, index } => {
-                // TODO: Change TableNativeFunction to accept `this: Value`.
-                let this = this.coerce_to_object_or_bare(activation)?;
-                native(activation, this, args, index)
+                run_native(activation, this, |act, this| native(act, this, args, index))
             }
             Executable::Action(af) => af.exec(name, activation, this, depth, args, reason, callee),
         }
