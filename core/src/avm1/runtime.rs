@@ -58,6 +58,10 @@ impl<'gc> GlobalEnv<'gc> {
 /// overflowed the stack instead of ending with the recursion error.
 const MAX_SAFE_RECURSION_DEPTH: u16 = 1024;
 
+/// A `DefineFunction` body checked for `inexact::SKIP_ARGUMENTS`: a copy of the body, and the
+/// constant pool indices it pushes, or `None` if it may use `arguments`.
+pub(crate) type ArgumentsScan = (Box<[u8]>, Option<Vec<u16>>);
+
 #[derive(Collect)]
 #[collect(no_drop)]
 pub struct Avm1<'gc> {
@@ -131,7 +135,7 @@ pub struct Avm1<'gc> {
     /// copy of the body, and the constant pool indices it pushes, or `None` if it may use
     /// `arguments`.
     #[collect(require_static)]
-    pub(crate) arguments_scans: HashMap<(usize, usize), (Box<[u8]>, Option<Vec<u16>>)>,
+    pub(crate) arguments_scans: HashMap<(usize, usize), ArgumentsScan>,
 
     /// `ConstantPool` actions already turned into interned strings, by the address of their
     /// first string and their string count: frame scripts and clip events run theirs every

@@ -965,7 +965,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         let tick = avm1.constant_pool_tick;
         // Every so often, stop holding pools not used for a while and forget dead ones.
         const AGE: u32 = 1 << 16;
-        if tick % (AGE / 4) == 0 {
+        if tick.is_multiple_of(AGE / 4) {
             avm1.constant_pools.retain(|_, c| {
                 if tick.wrapping_sub(c.used) > AGE {
                     c.recent = None;

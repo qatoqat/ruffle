@@ -944,6 +944,13 @@ pub(crate) fn deserialize_local_connection_value<'gc>(
     }
 }
 
+/// A property name from AMF data, interned: decoded data repeats the same few keys in every
+/// object, and each would otherwise be a string of its own.
+fn amf_key<'gc>(activation: &mut Activation<'_, 'gc>, name: &str) -> AvmString<'gc> {
+    let name = AvmString::new_utf8(activation.gc(), name);
+    activation.strings().intern(name).into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1139,11 +1146,4 @@ mod tests {
             Ok(())
         });
     }
-}
-
-/// A property name from AMF data, interned: decoded data repeats the same few keys in every
-/// object, and each would otherwise be a string of its own.
-fn amf_key<'gc>(activation: &mut Activation<'_, 'gc>, name: &str) -> AvmString<'gc> {
-    let name = AvmString::new_utf8(activation.gc(), name);
-    activation.strings().intern(name).into()
 }

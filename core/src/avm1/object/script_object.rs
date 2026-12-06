@@ -107,20 +107,11 @@ struct ObjectData<'gc> {
 }
 
 // Rarely used fields, boxed to keep `ObjectData` small.
-#[derive(Collect)]
+#[derive(Collect, Default)]
 #[collect(no_drop)]
 struct ColdData<'gc> {
     interfaces: Option<Vec<Object<'gc>>>,
     watchers: PropertyMap<'gc, Watcher<'gc>>,
-}
-
-impl Default for ColdData<'_> {
-    fn default() -> Self {
-        Self {
-            interfaces: None,
-            watchers: PropertyMap::new(),
-        }
-    }
 }
 
 impl fmt::Debug for Object<'_> {

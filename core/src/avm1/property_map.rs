@@ -469,7 +469,7 @@ impl<'gc, V> PropertyMap<'gc, V> {
         }
     }
 
-    fn to_large(&mut self, extra: usize) {
+    fn make_large(&mut self, extra: usize) {
         if let Repr::Small(v) = &mut self.0 {
             let mut m = FastIndexMap::with_capacity_and_hasher(v.len() + extra, Default::default());
             m.extend(v.take_all().into_iter().map(|e| (e.key, e.value)));
@@ -516,7 +516,7 @@ impl<'gc, V> PropertyMap<'gc, V> {
     pub fn reserve(&mut self, additional: usize) {
         match &mut self.0 {
             Repr::Small(v) if v.len() + additional <= SMALL_MAX => v.reserve_exact(additional),
-            Repr::Small(_) => self.to_large(additional),
+            Repr::Small(_) => self.make_large(additional),
             Repr::Large(m) => m.reserve_exact(additional),
         }
     }
@@ -619,7 +619,7 @@ impl<V> VacantEntry<'_, '_, V> {
         if let Repr::Small(v) = &self.map.0
             && v.len() >= SMALL_MAX
         {
-            self.map.to_large(1);
+            self.map.make_large(1);
         }
         match &mut self.map.0 {
             // Most objects keep a few properties for good: grow one at a time, with no slack.
