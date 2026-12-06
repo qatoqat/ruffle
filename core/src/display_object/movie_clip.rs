@@ -2444,16 +2444,27 @@ impl<'gc> MovieClip<'gc> {
         context: &mut UpdateContext<'gc>,
         name: AvmString<'gc>,
     ) -> bool {
-        let Some(object) = self.0.object1.get() else {
-            return true;
-        };
         let Some(index) = crate::avm1::property_map::event_method_index(&name) else {
             return true;
         };
+        self.may_have_event_method_at(context, name, index).0
+    }
+
+    /// `may_have_event_method` for the `index`th of the `EVENT_METHODS`, `name`; also returns
+    /// the event generation the answer holds for.
+    fn may_have_event_method_at(
+        self,
+        context: &mut UpdateContext<'gc>,
+        name: AvmString<'gc>,
+        index: usize,
+    ) -> (bool, u64) {
         let generation = crate::avm1::property_map::event_generation(index);
+        let Some(object) = self.0.object1.get() else {
+            return (true, generation);
+        };
         let mut cache = self.0.event_methods.get();
         if cache[index] >> 1 == generation {
-            return cache[index] & 1 != 0;
+            return (cache[index] & 1 != 0, generation);
         }
         let mut activation = Avm1Activation::from_nothing(
             context,
@@ -2465,7 +2476,7 @@ impl<'gc> MovieClip<'gc> {
             || object.has_property(&mut activation, resolve);
         cache[index] = generation << 1 | present as u64;
         self.0.event_methods.set(cache);
-        present
+        (present, generation)
     }
 
     /// Remove all tags matching the given filter off the internal tag queue.
@@ -3120,15 +3131,33 @@ impl<'gc> TInteractiveObject<'gc> for MovieClip<'gc> {
                     )
                     && !self.may_have_event_method(context, name))
             {
-                context.action_queue.queue_action(
-                    self.into(),
-                    ActionType::Method {
-                        object,
-                        name,
-                        args: vec![],
-                    },
-                    event == ClipEvent::Unload,
-                );
+                // A clip without the method gives up its turn now and gets it back only if
+                // that may change before the call would run (exact; see `ActionQueue::skipped`).
+                let event_index = match event {
+                    ClipEvent::EnterFrame => Some(0),
+                    ClipEvent::MouseMove => Some(1),
+                    ClipEvent::MouseDown => Some(2),
+                    ClipEvent::MouseUp => Some(3),
+                    _ => None,
+                };
+                if let Some(index) = event_index
+                    && let (false, generation) =
+                        self.may_have_event_method_at(context, name, index)
+                {
+                    context
+                        .action_queue
+                        .skip_method(self.into(), object, name, index, generation);
+                } else {
+                    context.action_queue.queue_action(
+                        self.into(),
+                        ActionType::Method {
+                            object,
+                            name,
+                            args: vec![],
+                        },
+                        event == ClipEvent::Unload,
+                    );
+                }
             }
         }
 

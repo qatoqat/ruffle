@@ -527,6 +527,34 @@ pub enum ActionPriority {
 pub struct ActionQueue<'gc> {
     /// Each priority is kept in a separate bucket.
     action_queue: EnumMap<ActionPriority, VecDeque<QueuedAction<'gc>>>,
+
+    /// Event method calls (`onEnterFrame`, the mouse ones) that were left out of the default
+    /// bucket because the clip had no such method when they were queued, in queue order. Each
+    /// still takes its turn: if a property of that name may have changed since (its event
+    /// generation moved on), it's handed out as the `ActionType::Method` it would have been,
+    /// and the run-time lookup decides as before; otherwise it's dropped, as that lookup would
+    /// find nothing. Most clips have none of these methods, so this saves queueing and popping
+    /// a full action for each of them every frame.
+    skipped: VecDeque<SkippedMethod<'gc>>,
+
+    /// Actions ever pushed to / popped from the default bucket, placing `skipped` among them.
+    default_pushed: u64,
+    default_popped: u64,
+}
+
+/// An event method call left out of the queue (see `ActionQueue::skipped`).
+#[derive(Collect)]
+#[collect(no_drop)]
+struct SkippedMethod<'gc> {
+    clip: DisplayObject<'gc>,
+    object: Avm1Object<'gc>,
+    name: AvmString<'gc>,
+    /// The number of default actions queued before it.
+    at: u64,
+    /// The event generation its "no method" answer was worked out at.
+    generation: u64,
+    /// Its index in `avm1::property_map::EVENT_METHODS`.
+    index: u8,
 }
 
 impl<'gc> ActionQueue<'gc> {
@@ -536,11 +564,14 @@ impl<'gc> ActionQueue<'gc> {
     pub fn new() -> Self {
         Self {
             action_queue: EnumMap::from_fn(|_| VecDeque::with_capacity(Self::DEFAULT_CAPACITY)),
+            skipped: VecDeque::new(),
+            default_pushed: 0,
+            default_popped: 0,
         }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.action_queue.values().all(VecDeque::is_empty)
+        self.action_queue.values().all(VecDeque::is_empty) && self.skipped.is_empty()
     }
 
     /// Queues an action to run for the given movie clip.
@@ -552,6 +583,9 @@ impl<'gc> ActionQueue<'gc> {
         is_unload: bool,
     ) {
         let priority = action_type.priority();
+        if matches!(priority, ActionPriority::Default) {
+            self.default_pushed += 1;
+        }
         let queue = &mut self.action_queue[priority];
 
         queue.push_back(QueuedAction {
@@ -561,12 +595,63 @@ impl<'gc> ActionQueue<'gc> {
         });
     }
 
+    /// Leaves out the call of event method `name` (index `index` in
+    /// `avm1::property_map::EVENT_METHODS`) on `clip`'s `object`, which has no such method at
+    /// event generation `generation`; it keeps its place in the queue (see `skipped`).
+    pub fn skip_method(
+        &mut self,
+        clip: DisplayObject<'gc>,
+        object: Avm1Object<'gc>,
+        name: AvmString<'gc>,
+        index: usize,
+        generation: u64,
+    ) {
+        self.skipped.push_back(SkippedMethod {
+            clip,
+            object,
+            name,
+            at: self.default_pushed,
+            generation,
+            index: index as u8,
+        });
+    }
+
     /// Sorts and drains the actions from the queue.
     pub fn pop_action(&mut self) -> Option<QueuedAction<'gc>> {
         // The correct order of iteration of `EnumMap::iter_mut` is guaranteed by the comment on the `enum_map::Enum` macro.
-        self.action_queue
-            .iter_mut()
-            .find_map(|(_, v)| v.pop_front())
+        for (priority, queue) in self.action_queue.iter_mut() {
+            if !matches!(priority, ActionPriority::Default) {
+                if let Some(action) = queue.pop_front() {
+                    return Some(action);
+                }
+                continue;
+            }
+            // Skipped method calls queued before the next default action take their turn.
+            while self
+                .skipped
+                .front()
+                .is_some_and(|skipped| skipped.at <= self.default_popped)
+            {
+                let skipped = self.skipped.pop_front()?;
+                if crate::avm1::property_map::event_generation(skipped.index as usize)
+                    != skipped.generation
+                {
+                    return Some(QueuedAction {
+                        clip: skipped.clip,
+                        action_type: ActionType::Method {
+                            object: skipped.object,
+                            name: skipped.name,
+                            args: vec![],
+                        },
+                        is_unload: false,
+                    });
+                }
+            }
+            let action = queue.pop_front()?;
+            self.default_popped += 1;
+            return Some(action);
+        }
+        None
     }
 }
 
