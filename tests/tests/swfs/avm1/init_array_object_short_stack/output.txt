@@ -1,0 +1,6 @@
+before
+a.length: 2147483647
+a[0]: undefined
+o.y: 1
+o.undefined: undefined
+after

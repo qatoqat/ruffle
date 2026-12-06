@@ -1,0 +1,44 @@
+Push "before"
+Trace
+Push 2147483647
+InitArray
+Push "a"
+StackSwap
+SetVariable
+Push "a.length: "
+Push "a"
+GetVariable
+Push "length"
+GetMember
+Add2
+Trace
+Push "a[0]: "
+Push "a"
+GetVariable
+Push 0
+GetMember
+Add2
+Trace
+Push "y"
+Push 1
+Push 2147483647
+InitObject
+Push "o"
+StackSwap
+SetVariable
+Push "o.y: "
+Push "o"
+GetVariable
+Push "y"
+GetMember
+Add2
+Trace
+Push "o.undefined: "
+Push "o"
+GetVariable
+Push "undefined"
+GetMember
+Add2
+Trace
+Push "after"
+Trace

@@ -1642,9 +1642,18 @@ impl<'a, 'gc> Activation<'a, 'gc> {
             // InitArray pops no args and pushes undefined if num_elements is out of range.
             Value::Undefined
         } else {
-            ArrayBuilder::new(self)
-                .with((0..num_elements as i32).map(|_| self.context.avm1.pop()))
-                .into()
+            // Pop at most what the stack holds, as `pop_call_args` does: a huge count on a
+            // short stack must not allocate (or loop over) billions of `undefined` elements.
+            // QUIRK (unverified in Flash): the missing elements become holes rather than own
+            // `undefined` values; `length` is still the requested count.
+            let num_elements = num_elements as i32;
+            let available = (num_elements as usize).min(self.context.avm1.stack_len());
+            let array =
+                ArrayBuilder::new(self).with((0..available).map(|_| self.context.avm1.pop()));
+            if available < num_elements as usize {
+                array.set_length(self, num_elements)?;
+            }
+            array.into()
         };
 
         self.context.avm1.push(result);
@@ -1659,7 +1668,10 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         } else {
             let proto = self.resolve_prototype([istr!(self, "Object")]);
             let object = Object::new(&self.context.strings, proto);
-            for _ in 0..num_props as usize {
+            // Past the bottom of the stack every pair is `undefined = undefined`, so one
+            // such iteration has the same effect as billions of them.
+            let num_props = (num_props as usize).min(self.context.avm1.stack_len().div_ceil(2) + 1);
+            for _ in 0..num_props {
                 let value = self.context.avm1.pop();
                 let name_val = self.context.avm1.pop();
                 let name = name_val.coerce_to_string(self)?;
