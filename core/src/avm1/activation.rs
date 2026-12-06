@@ -1583,6 +1583,10 @@ impl<'a, 'gc> Activation<'a, 'gc> {
                 StopOrPlay::Stop
             };
 
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "FIXME: also drops halting errors from the frame coercion; Stage A policy says `?`"
+            )]
             let _ = globals::movie_clip::goto_frame(
                 clip,
                 self,

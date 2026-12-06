@@ -58,6 +58,10 @@ impl Drop for Args<'_> {
         // SAFETY: empty, see `take`.
         let vec = unsafe { std::mem::transmute::<Vec<Value<'_>>, Vec<Value<'static>>>(vec) };
         // The pool may already be gone if this runs while the thread exits.
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "once the pool is gone the buffer is simply freed"
+        )]
         let _ = ARGS.try_with(|pool| {
             if let Ok(mut pool) = pool.try_borrow_mut()
                 && pool.len() < KEEP
@@ -105,6 +109,10 @@ impl Drop for Registers<'_> {
             std::mem::transmute::<Vec<Cell<Value<'_>>>, Vec<Cell<Value<'static>>>>(vec)
         };
         // The pool may already be gone if this runs while the thread exits.
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "once the pool is gone the buffer is simply freed"
+        )]
         let _ = REGISTERS.try_with(|pool| {
             if let Ok(mut pool) = pool.try_borrow_mut()
                 && pool.len() < KEEP

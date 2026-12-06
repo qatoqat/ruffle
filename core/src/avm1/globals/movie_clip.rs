@@ -1544,7 +1544,7 @@ pub fn get_url<'gc>(
         if let Some(fscommand) = fscommand::parse(&url) {
             let fsargs_val = args.get(1).cloned().unwrap_or(Value::Undefined);
             let fsargs = fsargs_val.coerce_to_string(activation)?;
-            let _ = fscommand::handle(fscommand, &fsargs, activation);
+            fscommand::handle(fscommand, &fsargs, activation)?;
             return Ok(Value::Undefined);
         }
 

@@ -819,6 +819,10 @@ fn f64_to_string<'gc>(activation: &mut Activation<'_, 'gc>, mut n: f64) -> AvmSt
                     buf.truncate(1);
                 }
             }
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "writing to a Vec<u8> cannot fail"
+            )]
             let _ = write!(&mut buf, "e{exp:+}");
         }
 

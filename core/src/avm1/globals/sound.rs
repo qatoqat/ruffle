@@ -362,6 +362,10 @@ impl<'gc> Sound<'gc> {
             );
         }
 
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "FIXME: drops errors from onID3, halting ones included (Stage A policy says `?`)"
+        )]
         let _ = sound_object.call_method(
             istr!("onID3"),
             // Flash always passes true as the first argument, even if docs say
@@ -604,6 +608,10 @@ fn load_sound<'gc>(
             // If a load on this Sound is already in progress,
             // onLoad gets called with success as `false`.
             if external.is_loading() {
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "FIXME: drops errors from onLoad, halting ones included (Stage A policy says `?`)"
+                )]
                 let _ = this.call_method(
                     istr!("onLoad"),
                     &[false.into()],
@@ -636,6 +644,10 @@ fn load_sound<'gc>(
                 .is_some_and(|resolved| resolved.scheme() == "file");
 
             if is_blocking {
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "a failed load is reported to the movie through onLoad(false)"
+                )]
                 let _ = crate::loader::load_sound_avm1_blocking(
                     activation.context,
                     this,

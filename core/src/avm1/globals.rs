@@ -503,6 +503,10 @@ pub fn load_playerglobal<'gc>(context: &mut UpdateContext<'gc>) {
         Ok(ControlFlow::Continue)
     };
 
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "the built-in playerglobal SWF is known to decode"
+    )]
     let _ = tag_utils::decode_tags(&mut reader, tag_callback);
 }
 
