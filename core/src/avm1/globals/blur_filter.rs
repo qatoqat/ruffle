@@ -3,6 +3,7 @@ use crate::avm1::object::NativeObject;
 use crate::avm1::property_decl::{DeclContext, PropertyOrder, StaticDeclarations, SystemClass};
 use crate::avm1::{Activation, Error, Object, Value};
 use gc_arena::{Collect, Gc, Mutation};
+use num_traits::FromPrimitive;
 use std::cell::Cell;
 use swf::{BlurFilterFlags, Fixed16};
 
@@ -121,9 +122,9 @@ impl<'gc> BlurFilter<'gc> {
 
 const PROTO_DECLS: StaticDeclarations = declare_static_properties! {
     use fn method;
-    "blurX" => property(GET_BLUR_X, SET_BLUR_X; VERSION_8);
-    "blurY" => property(GET_BLUR_Y, SET_BLUR_Y; VERSION_8);
-    "quality" => property(GET_QUALITY, SET_QUALITY; VERSION_8);
+    "blurX" => property(GetBlurX, SetBlurX; VERSION_8);
+    "blurY" => property(GetBlurY, SetBlurY; VERSION_8);
+    "quality" => property(GetQuality, SetQuality; VERSION_8);
 };
 
 pub fn create_class<'gc>(
@@ -131,7 +132,7 @@ pub fn create_class<'gc>(
     super_proto: Object<'gc>,
 ) -> SystemClass<'gc> {
     let class = context.native_class(
-        table_constructor!(method),
+        table_constructor!(method, Constructor),
         None,
         super_proto,
         PropertyOrder::PrototypeFirst,
@@ -140,14 +141,22 @@ pub fn create_class<'gc>(
     class
 }
 
+/// The ids of the BlurFilter natives, `ASnative(1102, id)`. Flash fixes the values.
+#[derive(Clone, Copy, PartialEq, Eq, FromPrimitive)]
+#[repr(u16)]
+pub enum Method {
+    Constructor = 0,
+    GetBlurX = 1,
+    SetBlurX = 2,
+    GetBlurY = 3,
+    SetBlurY = 4,
+    GetQuality = 5,
+    SetQuality = 6,
+}
+
+/// `Method`'s variants, under the path `declare_static_properties!` and `table_constructor!` use.
 pub mod method {
-    pub const CONSTRUCTOR: u16 = 0;
-    pub const GET_BLUR_X: u16 = 1;
-    pub const SET_BLUR_X: u16 = 2;
-    pub const GET_BLUR_Y: u16 = 3;
-    pub const SET_BLUR_Y: u16 = 4;
-    pub const GET_QUALITY: u16 = 5;
-    pub const SET_QUALITY: u16 = 6;
+    pub use super::Method::*;
 }
 
 pub fn method<'gc>(
@@ -156,9 +165,11 @@ pub fn method<'gc>(
     args: &[Value<'gc>],
     index: u16,
 ) -> Result<Value<'gc>, Error<'gc>> {
-    use method::*;
+    let Some(method) = Method::from_u16(index) else {
+        return Ok(Value::Undefined);
+    };
 
-    if index == CONSTRUCTOR {
+    if method == Method::Constructor {
         let blur_filter = BlurFilter::new(activation, args)?;
         this.set_native(activation.gc(), NativeObject::BlurFilter(blur_filter));
         return Ok(this.into());
@@ -168,22 +179,22 @@ pub fn method<'gc>(
         return Ok(Value::Undefined);
     };
 
-    Ok(match index {
-        GET_BLUR_X => this.blur_x().into(),
-        SET_BLUR_X => {
+    Ok(match method {
+        Method::GetBlurX => this.blur_x().into(),
+        Method::SetBlurX => {
             this.set_blur_x(activation, args.get(0))?;
             Value::Undefined
         }
-        GET_BLUR_Y => this.blur_y().into(),
-        SET_BLUR_Y => {
+        Method::GetBlurY => this.blur_y().into(),
+        Method::SetBlurY => {
             this.set_blur_y(activation, args.get(0))?;
             Value::Undefined
         }
-        GET_QUALITY => this.quality().into(),
-        SET_QUALITY => {
+        Method::GetQuality => this.quality().into(),
+        Method::SetQuality => {
             this.set_quality(activation, args.get(0))?;
             Value::Undefined
         }
-        _ => Value::Undefined,
+        Method::Constructor => unreachable!("handled above"),
     })
 }

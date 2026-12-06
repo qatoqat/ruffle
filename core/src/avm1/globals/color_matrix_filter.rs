@@ -2,6 +2,7 @@ use crate::avm1::object::NativeObject;
 use crate::avm1::property_decl::{DeclContext, PropertyOrder, StaticDeclarations, SystemClass};
 use crate::avm1::{Activation, ArrayBuilder, Error, Object, Value};
 use gc_arena::{Collect, Gc, Mutation};
+use num_traits::FromPrimitive;
 use std::cell::Cell;
 
 #[derive(Clone, Debug, Collect)]
@@ -108,7 +109,7 @@ impl<'gc> ColorMatrixFilter<'gc> {
 
 const PROTO_DECLS: StaticDeclarations = declare_static_properties! {
     use fn method;
-    "matrix" => property(GET_MATRIX, SET_MATRIX; VERSION_8);
+    "matrix" => property(GetMatrix, SetMatrix; VERSION_8);
 };
 
 pub fn create_class<'gc>(
@@ -116,7 +117,7 @@ pub fn create_class<'gc>(
     super_proto: Object<'gc>,
 ) -> SystemClass<'gc> {
     let class = context.native_class(
-        table_constructor!(method),
+        table_constructor!(method, Constructor),
         None,
         super_proto,
         PropertyOrder::PrototypeFirst,
@@ -125,10 +126,18 @@ pub fn create_class<'gc>(
     class
 }
 
+/// The ids of the ColorMatrixFilter natives, `ASnative(1110, id)`. Flash fixes the values.
+#[derive(Clone, Copy, PartialEq, Eq, FromPrimitive)]
+#[repr(u16)]
+pub enum Method {
+    Constructor = 0,
+    GetMatrix = 1,
+    SetMatrix = 2,
+}
+
+/// `Method`'s variants, under the path `declare_static_properties!` and `table_constructor!` use.
 pub mod method {
-    pub const CONSTRUCTOR: u16 = 0;
-    pub const GET_MATRIX: u16 = 1;
-    pub const SET_MATRIX: u16 = 2;
+    pub use super::Method::*;
 }
 
 pub fn method<'gc>(
@@ -137,9 +146,11 @@ pub fn method<'gc>(
     args: &[Value<'gc>],
     index: u16,
 ) -> Result<Value<'gc>, Error<'gc>> {
-    use method::*;
+    let Some(method) = Method::from_u16(index) else {
+        return Ok(Value::Undefined);
+    };
 
-    if index == CONSTRUCTOR {
+    if method == Method::Constructor {
         let color_matrix_filter = ColorMatrixFilter::new(activation, args)?;
         this.set_native(
             activation.gc(),
@@ -152,12 +163,12 @@ pub fn method<'gc>(
         return Ok(Value::Undefined);
     };
 
-    Ok(match index {
-        GET_MATRIX => this.matrix(activation),
-        SET_MATRIX => {
+    Ok(match method {
+        Method::GetMatrix => this.matrix(activation),
+        Method::SetMatrix => {
             this.set_matrix(activation, args.get(0))?;
             Value::Undefined
         }
-        _ => Value::Undefined,
+        Method::Constructor => unreachable!("handled above"),
     })
 }

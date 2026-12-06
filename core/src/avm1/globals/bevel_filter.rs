@@ -4,6 +4,7 @@ use crate::avm1::object::NativeObject;
 use crate::avm1::property_decl::{DeclContext, PropertyOrder, StaticDeclarations, SystemClass};
 use crate::avm1::{Activation, Avm1StrRepresentable, Error, Object, Value};
 use gc_arena::{Collect, Gc, Mutation};
+use num_traits::FromPrimitive;
 use ruffle_macros::Avm1Enum;
 use std::cell::Cell;
 use swf::{BevelFilterFlags, Color, Fixed8, Fixed16, GradientFilterFlags};
@@ -384,18 +385,18 @@ impl<'gc> BevelFilter<'gc> {
 
 const PROTO_DECLS: StaticDeclarations = declare_static_properties! {
     use fn method;
-    "distance" => property(GET_DISTANCE, SET_DISTANCE; VERSION_8);
-    "angle" => property(GET_ANGLE, SET_ANGLE; VERSION_8);
-    "highlightColor" => property(GET_HIGHLIGHT_COLOR, SET_HIGHLIGHT_COLOR; VERSION_8);
-    "highlightAlpha" => property(GET_HIGHLIGHT_ALPHA, SET_HIGHLIGHT_ALPHA; VERSION_8);
-    "shadowColor" => property(GET_SHADOW_COLOR, SET_SHADOW_COLOR; VERSION_8);
-    "shadowAlpha" => property(GET_SHADOW_ALPHA, SET_SHADOW_ALPHA; VERSION_8);
-    "quality" => property(GET_QUALITY, SET_QUALITY; VERSION_8);
-    "strength" => property(GET_STRENGTH, SET_STRENGTH; VERSION_8);
-    "knockout" => property(GET_KNOCKOUT, SET_KNOCKOUT; VERSION_8);
-    "blurX" => property(GET_BLUR_X, SET_BLUR_X; VERSION_8);
-    "blurY" => property(GET_BLUR_Y, SET_BLUR_Y; VERSION_8);
-    "type" => property(GET_TYPE, SET_TYPE; VERSION_8);
+    "distance" => property(GetDistance, SetDistance; VERSION_8);
+    "angle" => property(GetAngle, SetAngle; VERSION_8);
+    "highlightColor" => property(GetHighlightColor, SetHighlightColor; VERSION_8);
+    "highlightAlpha" => property(GetHighlightAlpha, SetHighlightAlpha; VERSION_8);
+    "shadowColor" => property(GetShadowColor, SetShadowColor; VERSION_8);
+    "shadowAlpha" => property(GetShadowAlpha, SetShadowAlpha; VERSION_8);
+    "quality" => property(GetQuality, SetQuality; VERSION_8);
+    "strength" => property(GetStrength, SetStrength; VERSION_8);
+    "knockout" => property(GetKnockout, SetKnockout; VERSION_8);
+    "blurX" => property(GetBlurX, SetBlurX; VERSION_8);
+    "blurY" => property(GetBlurY, SetBlurY; VERSION_8);
+    "type" => property(GetType, SetType; VERSION_8);
 };
 
 pub fn create_class<'gc>(
@@ -403,7 +404,7 @@ pub fn create_class<'gc>(
     super_proto: Object<'gc>,
 ) -> SystemClass<'gc> {
     let class = context.native_class(
-        table_constructor!(method),
+        table_constructor!(method, Constructor),
         None,
         super_proto,
         PropertyOrder::PrototypeFirst,
@@ -412,32 +413,40 @@ pub fn create_class<'gc>(
     class
 }
 
+/// The ids of the BevelFilter natives, `ASnative(1107, id)`. Flash fixes the values.
+#[derive(Clone, Copy, PartialEq, Eq, FromPrimitive)]
+#[repr(u16)]
+pub enum Method {
+    Constructor = 0,
+    GetDistance = 1,
+    SetDistance = 2,
+    GetAngle = 3,
+    SetAngle = 4,
+    GetHighlightColor = 5,
+    SetHighlightColor = 6,
+    GetHighlightAlpha = 7,
+    SetHighlightAlpha = 8,
+    GetShadowColor = 9,
+    SetShadowColor = 10,
+    GetShadowAlpha = 11,
+    SetShadowAlpha = 12,
+    GetQuality = 13,
+    SetQuality = 14,
+    GetStrength = 15,
+    SetStrength = 16,
+    GetKnockout = 17,
+    SetKnockout = 18,
+    GetBlurX = 19,
+    SetBlurX = 20,
+    GetBlurY = 21,
+    SetBlurY = 22,
+    GetType = 23,
+    SetType = 24,
+}
+
+/// `Method`'s variants, under the path `declare_static_properties!` and `table_constructor!` use.
 pub mod method {
-    pub const CONSTRUCTOR: u16 = 0;
-    pub const GET_DISTANCE: u16 = 1;
-    pub const SET_DISTANCE: u16 = 2;
-    pub const GET_ANGLE: u16 = 3;
-    pub const SET_ANGLE: u16 = 4;
-    pub const GET_HIGHLIGHT_COLOR: u16 = 5;
-    pub const SET_HIGHLIGHT_COLOR: u16 = 6;
-    pub const GET_HIGHLIGHT_ALPHA: u16 = 7;
-    pub const SET_HIGHLIGHT_ALPHA: u16 = 8;
-    pub const GET_SHADOW_COLOR: u16 = 9;
-    pub const SET_SHADOW_COLOR: u16 = 10;
-    pub const GET_SHADOW_ALPHA: u16 = 11;
-    pub const SET_SHADOW_ALPHA: u16 = 12;
-    pub const GET_QUALITY: u16 = 13;
-    pub const SET_QUALITY: u16 = 14;
-    pub const GET_STRENGTH: u16 = 15;
-    pub const SET_STRENGTH: u16 = 16;
-    pub const GET_KNOCKOUT: u16 = 17;
-    pub const SET_KNOCKOUT: u16 = 18;
-    pub const GET_BLUR_X: u16 = 19;
-    pub const SET_BLUR_X: u16 = 20;
-    pub const GET_BLUR_Y: u16 = 21;
-    pub const SET_BLUR_Y: u16 = 22;
-    pub const GET_TYPE: u16 = 23;
-    pub const SET_TYPE: u16 = 24;
+    pub use super::Method::*;
 }
 
 pub fn method<'gc>(
@@ -446,9 +455,11 @@ pub fn method<'gc>(
     args: &[Value<'gc>],
     index: u16,
 ) -> Result<Value<'gc>, Error<'gc>> {
-    use method::*;
+    let Some(method) = Method::from_u16(index) else {
+        return Ok(Value::Undefined);
+    };
 
-    if index == CONSTRUCTOR {
+    if method == Method::Constructor {
         let bevel_filter = BevelFilter::new(activation, args)?;
         this.set_native(activation.gc(), NativeObject::BevelFilter(bevel_filter));
         return Ok(this.into());
@@ -458,67 +469,67 @@ pub fn method<'gc>(
         return Ok(Value::Undefined);
     };
 
-    Ok(match index {
-        GET_DISTANCE => this.distance().into(),
-        SET_DISTANCE => {
+    Ok(match method {
+        Method::GetDistance => this.distance().into(),
+        Method::SetDistance => {
             this.set_distance(activation, args.get(0))?;
             Value::Undefined
         }
-        GET_ANGLE => this.angle().into(),
-        SET_ANGLE => {
+        Method::GetAngle => this.angle().into(),
+        Method::SetAngle => {
             this.set_angle(activation, args.get(0))?;
             Value::Undefined
         }
-        GET_HIGHLIGHT_COLOR => this.highlight_color().into(),
-        SET_HIGHLIGHT_COLOR => {
+        Method::GetHighlightColor => this.highlight_color().into(),
+        Method::SetHighlightColor => {
             this.set_highlight_color(activation, args.get(0))?;
             Value::Undefined
         }
-        GET_HIGHLIGHT_ALPHA => this.highlight_alpha().into(),
-        SET_HIGHLIGHT_ALPHA => {
+        Method::GetHighlightAlpha => this.highlight_alpha().into(),
+        Method::SetHighlightAlpha => {
             this.set_highlight_alpha(activation, args.get(0))?;
             Value::Undefined
         }
-        GET_SHADOW_COLOR => this.shadow_color().into(),
-        SET_SHADOW_COLOR => {
+        Method::GetShadowColor => this.shadow_color().into(),
+        Method::SetShadowColor => {
             this.set_shadow_color(activation, args.get(0))?;
             Value::Undefined
         }
-        GET_SHADOW_ALPHA => this.shadow_alpha().into(),
-        SET_SHADOW_ALPHA => {
+        Method::GetShadowAlpha => this.shadow_alpha().into(),
+        Method::SetShadowAlpha => {
             this.set_shadow_alpha(activation, args.get(0))?;
             Value::Undefined
         }
-        GET_QUALITY => this.quality().into(),
-        SET_QUALITY => {
+        Method::GetQuality => this.quality().into(),
+        Method::SetQuality => {
             this.set_quality(activation, args.get(0))?;
             Value::Undefined
         }
-        GET_STRENGTH => this.strength().into(),
-        SET_STRENGTH => {
+        Method::GetStrength => this.strength().into(),
+        Method::SetStrength => {
             this.set_strength(activation, args.get(0))?;
             Value::Undefined
         }
-        GET_KNOCKOUT => this.knockout().into(),
-        SET_KNOCKOUT => {
+        Method::GetKnockout => this.knockout().into(),
+        Method::SetKnockout => {
             this.set_knockout(activation, args.get(0))?;
             Value::Undefined
         }
-        GET_BLUR_X => this.blur_x().into(),
-        SET_BLUR_X => {
+        Method::GetBlurX => this.blur_x().into(),
+        Method::SetBlurX => {
             this.set_blur_x(activation, args.get(0))?;
             Value::Undefined
         }
-        GET_BLUR_Y => this.blur_y().into(),
-        SET_BLUR_Y => {
+        Method::GetBlurY => this.blur_y().into(),
+        Method::SetBlurY => {
             this.set_blur_y(activation, args.get(0))?;
             Value::Undefined
         }
-        GET_TYPE => this.type_().as_avm1_str(activation).into(),
-        SET_TYPE => {
+        Method::GetType => this.type_().as_avm1_str(activation).into(),
+        Method::SetType => {
             this.set_type(activation, args.get(0))?;
             Value::Undefined
         }
-        _ => Value::Undefined,
+        Method::Constructor => unreachable!("handled above"),
     })
 }

@@ -9,6 +9,7 @@ use crate::avm1::{Activation, Error, Object, Value};
 use crate::display_object::{BoundsMode, DisplayObject, TDisplayObject};
 use crate::string::AvmString;
 use gc_arena::Collect;
+use num_traits::FromPrimitive;
 use ruffle_macros::istr;
 use swf::{Rectangle, Twips};
 
@@ -37,11 +38,11 @@ impl<'gc> TransformObject<'gc> {
 
 const PROTO_DECLS: StaticDeclarations = declare_static_properties! {
     use fn method;
-    "matrix" => property(GET_MATRIX, SET_MATRIX; VERSION_8);
-    "concatenatedMatrix" => property(GET_CONCATENATED_MATRIX; VERSION_8);
-    "colorTransform" => property(GET_COLOR_TRANSFORM, SET_COLOR_TRANSFORM; VERSION_8);
-    "concatenatedColorTransform" => property(GET_CONCATENATED_COLOR_TRANSFORM; VERSION_8);
-    "pixelBounds" => property(GET_PIXEL_BOUNDS; VERSION_8);
+    "matrix" => property(GetMatrix, SetMatrix; VERSION_8);
+    "concatenatedMatrix" => property(GetConcatenatedMatrix; VERSION_8);
+    "colorTransform" => property(GetColorTransform, SetColorTransform; VERSION_8);
+    "concatenatedColorTransform" => property(GetConcatenatedColorTransform; VERSION_8);
+    "pixelBounds" => property(GetPixelBounds; VERSION_8);
 };
 
 pub fn create_class<'gc>(
@@ -49,7 +50,7 @@ pub fn create_class<'gc>(
     super_proto: Object<'gc>,
 ) -> SystemClass<'gc> {
     let class = context.native_class(
-        table_constructor!(method),
+        table_constructor!(method, Constructor),
         None,
         super_proto,
         PropertyOrder::PrototypeFirst,
@@ -58,15 +59,23 @@ pub fn create_class<'gc>(
     class
 }
 
+/// The ids of the Transform natives, `ASnative(1106, id)`. Flash fixes the values.
+#[derive(Clone, Copy, PartialEq, Eq, FromPrimitive)]
+#[repr(u16)]
+pub enum Method {
+    Constructor = 0,
+    GetMatrix = 101,
+    SetMatrix = 102,
+    GetConcatenatedMatrix = 103,
+    GetColorTransform = 105,
+    SetColorTransform = 106,
+    GetConcatenatedColorTransform = 107,
+    GetPixelBounds = 109,
+}
+
+/// `Method`'s variants, under the path `declare_static_properties!` and `table_constructor!` use.
 pub mod method {
-    pub const CONSTRUCTOR: u16 = 0;
-    pub const GET_MATRIX: u16 = 101;
-    pub const SET_MATRIX: u16 = 102;
-    pub const GET_CONCATENATED_MATRIX: u16 = 103;
-    pub const GET_COLOR_TRANSFORM: u16 = 105;
-    pub const SET_COLOR_TRANSFORM: u16 = 106;
-    pub const GET_CONCATENATED_COLOR_TRANSFORM: u16 = 107;
-    pub const GET_PIXEL_BOUNDS: u16 = 109;
+    pub use super::Method::*;
 }
 
 pub fn method<'gc>(
@@ -75,9 +84,9 @@ pub fn method<'gc>(
     args: &[Value<'gc>],
     index: u16,
 ) -> Result<Value<'gc>, Error<'gc>> {
-    use method::*;
+    let method = Method::from_u16(index);
 
-    if index == CONSTRUCTOR {
+    if method == Some(Method::Constructor) {
         let Some(transform) = TransformObject::new(activation, args) else {
             return Ok(Value::Undefined);
         };
@@ -88,13 +97,17 @@ pub fn method<'gc>(
     let NativeObject::Transform(this) = this.native() else {
         return Ok(Value::Undefined);
     };
+    // Resolve the clip before rejecting an unknown id: resolving refreshes the reference's cache.
     let Some(clip) = this.clip(activation) else {
         return Ok(Value::Undefined);
     };
+    let Some(method) = method else {
+        return Ok(Value::Undefined);
+    };
 
-    Ok(match index {
-        GET_MATRIX => matrix_to_value(&clip.base().matrix(), activation)?,
-        SET_MATRIX => {
+    Ok(match method {
+        Method::GetMatrix => matrix_to_value(&clip.base().matrix(), activation)?,
+        Method::SetMatrix => {
             let matrix_props: &[AvmString<'_>] = &[
                 istr!("a"),
                 istr!("b"),
@@ -123,7 +136,7 @@ pub fn method<'gc>(
             }
             Value::Undefined
         }
-        GET_CONCATENATED_MATRIX => {
+        Method::GetConcatenatedMatrix => {
             // Testing shows that 'concatenatedMatrix' does *not* include the 'scrollRect' translation
             // for the object itself, but *does* include the 'scrollRect' translation for ancestors.
             matrix_to_value(
@@ -131,10 +144,10 @@ pub fn method<'gc>(
                 activation,
             )?
         }
-        GET_COLOR_TRANSFORM => {
+        Method::GetColorTransform => {
             ColorTransformObject::construct(activation, &clip.base().color_transform())?
         }
-        SET_COLOR_TRANSFORM => {
+        Method::SetColorTransform => {
             if let [value] = args {
                 // Set only occurs for an object with actual ColorTransform data.
                 if let Some(color_transform) = ColorTransformObject::cast(*value) {
@@ -145,7 +158,7 @@ pub fn method<'gc>(
             }
             Value::Undefined
         }
-        GET_CONCATENATED_COLOR_TRANSFORM => {
+        Method::GetConcatenatedColorTransform => {
             // Walk through parents to get combined color transform.
             let mut color_transform = clip.base().color_transform();
             let mut node = clip.avm1_parent();
@@ -155,7 +168,7 @@ pub fn method<'gc>(
             }
             ColorTransformObject::construct(activation, &color_transform)?
         }
-        GET_PIXEL_BOUNDS => {
+        Method::GetPixelBounds => {
             // This is equivalent to `clip.getBounds()`.
             let world_bounds = clip.world_bounds(BoundsMode::Script);
 
@@ -182,6 +195,6 @@ pub fn method<'gc>(
                 ],
             )?
         }
-        _ => Value::Undefined,
+        Method::Constructor => unreachable!("handled above"),
     })
 }

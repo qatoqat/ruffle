@@ -4,6 +4,7 @@ use crate::avm1::object::NativeObject;
 use crate::avm1::property_decl::{DeclContext, PropertyOrder, StaticDeclarations, SystemClass};
 use crate::avm1::{Activation, Error, Object, Value};
 use gc_arena::{Collect, Gc, Mutation};
+use num_traits::FromPrimitive;
 use std::cell::Cell;
 use swf::{Color, DropShadowFilterFlags, Fixed8, Fixed16};
 
@@ -310,17 +311,17 @@ impl<'gc> DropShadowFilter<'gc> {
 
 const PROTO_DECLS: StaticDeclarations = declare_static_properties! {
     use fn method;
-    "distance" => property(GET_DISTANCE, SET_DISTANCE; VERSION_8);
-    "angle" => property(GET_ANGLE, SET_ANGLE; VERSION_8);
-    "color" => property(GET_COLOR, SET_COLOR; VERSION_8);
-    "alpha" => property(GET_ALPHA, SET_ALPHA; VERSION_8);
-    "quality" => property(GET_QUALITY, SET_QUALITY; VERSION_8);
-    "inner" => property(GET_INNER, SET_INNER; VERSION_8);
-    "knockout" => property(GET_KNOCKOUT, SET_KNOCKOUT; VERSION_8);
-    "blurX" => property(GET_BLUR_X, SET_BLUR_X; VERSION_8);
-    "blurY" => property(GET_BLUR_Y, SET_BLUR_Y; VERSION_8);
-    "strength" => property(GET_STRENGTH, SET_STRENGTH; VERSION_8);
-    "hideObject" => property(GET_HIDE_OBJECT, SET_HIDE_OBJECT; VERSION_8);
+    "distance" => property(GetDistance, SetDistance; VERSION_8);
+    "angle" => property(GetAngle, SetAngle; VERSION_8);
+    "color" => property(GetColor, SetColor; VERSION_8);
+    "alpha" => property(GetAlpha, SetAlpha; VERSION_8);
+    "quality" => property(GetQuality, SetQuality; VERSION_8);
+    "inner" => property(GetInner, SetInner; VERSION_8);
+    "knockout" => property(GetKnockout, SetKnockout; VERSION_8);
+    "blurX" => property(GetBlurX, SetBlurX; VERSION_8);
+    "blurY" => property(GetBlurY, SetBlurY; VERSION_8);
+    "strength" => property(GetStrength, SetStrength; VERSION_8);
+    "hideObject" => property(GetHideObject, SetHideObject; VERSION_8);
 };
 
 pub fn create_class<'gc>(
@@ -328,7 +329,7 @@ pub fn create_class<'gc>(
     super_proto: Object<'gc>,
 ) -> SystemClass<'gc> {
     let class = context.native_class(
-        table_constructor!(method),
+        table_constructor!(method, Constructor),
         None,
         super_proto,
         PropertyOrder::PrototypeFirst,
@@ -337,30 +338,38 @@ pub fn create_class<'gc>(
     class
 }
 
+/// The ids of the DropShadowFilter natives, `ASnative(1101, id)`. Flash fixes the values.
+#[derive(Clone, Copy, PartialEq, Eq, FromPrimitive)]
+#[repr(u16)]
+pub enum Method {
+    Constructor = 0,
+    GetDistance = 1,
+    SetDistance = 2,
+    GetAngle = 3,
+    SetAngle = 4,
+    GetColor = 5,
+    SetColor = 6,
+    GetAlpha = 7,
+    SetAlpha = 8,
+    GetQuality = 9,
+    SetQuality = 10,
+    GetInner = 11,
+    SetInner = 12,
+    GetKnockout = 13,
+    SetKnockout = 14,
+    GetBlurX = 15,
+    SetBlurX = 16,
+    GetBlurY = 17,
+    SetBlurY = 18,
+    GetStrength = 19,
+    SetStrength = 20,
+    GetHideObject = 21,
+    SetHideObject = 22,
+}
+
+/// `Method`'s variants, under the path `declare_static_properties!` and `table_constructor!` use.
 pub mod method {
-    pub const CONSTRUCTOR: u16 = 0;
-    pub const GET_DISTANCE: u16 = 1;
-    pub const SET_DISTANCE: u16 = 2;
-    pub const GET_ANGLE: u16 = 3;
-    pub const SET_ANGLE: u16 = 4;
-    pub const GET_COLOR: u16 = 5;
-    pub const SET_COLOR: u16 = 6;
-    pub const GET_ALPHA: u16 = 7;
-    pub const SET_ALPHA: u16 = 8;
-    pub const GET_QUALITY: u16 = 9;
-    pub const SET_QUALITY: u16 = 10;
-    pub const GET_INNER: u16 = 11;
-    pub const SET_INNER: u16 = 12;
-    pub const GET_KNOCKOUT: u16 = 13;
-    pub const SET_KNOCKOUT: u16 = 14;
-    pub const GET_BLUR_X: u16 = 15;
-    pub const SET_BLUR_X: u16 = 16;
-    pub const GET_BLUR_Y: u16 = 17;
-    pub const SET_BLUR_Y: u16 = 18;
-    pub const GET_STRENGTH: u16 = 19;
-    pub const SET_STRENGTH: u16 = 20;
-    pub const GET_HIDE_OBJECT: u16 = 21;
-    pub const SET_HIDE_OBJECT: u16 = 22;
+    pub use super::Method::*;
 }
 
 pub fn method<'gc>(
@@ -369,9 +378,11 @@ pub fn method<'gc>(
     args: &[Value<'gc>],
     index: u16,
 ) -> Result<Value<'gc>, Error<'gc>> {
-    use method::*;
+    let Some(method) = Method::from_u16(index) else {
+        return Ok(Value::Undefined);
+    };
 
-    if index == CONSTRUCTOR {
+    if method == Method::Constructor {
         let drop_shadow_filter = DropShadowFilter::new(activation, args)?;
         this.set_native(
             activation.gc(),
@@ -384,62 +395,62 @@ pub fn method<'gc>(
         return Ok(Value::Undefined);
     };
 
-    Ok(match index {
-        GET_DISTANCE => this.distance().into(),
-        SET_DISTANCE => {
+    Ok(match method {
+        Method::GetDistance => this.distance().into(),
+        Method::SetDistance => {
             this.set_distance(activation, args.get(0))?;
             Value::Undefined
         }
-        GET_ANGLE => this.angle().into(),
-        SET_ANGLE => {
+        Method::GetAngle => this.angle().into(),
+        Method::SetAngle => {
             this.set_angle(activation, args.get(0))?;
             Value::Undefined
         }
-        GET_COLOR => this.color().into(),
-        SET_COLOR => {
+        Method::GetColor => this.color().into(),
+        Method::SetColor => {
             this.set_color(activation, args.get(0))?;
             Value::Undefined
         }
-        GET_ALPHA => this.alpha().into(),
-        SET_ALPHA => {
+        Method::GetAlpha => this.alpha().into(),
+        Method::SetAlpha => {
             this.set_alpha(activation, args.get(0))?;
             Value::Undefined
         }
-        GET_QUALITY => this.quality().into(),
-        SET_QUALITY => {
+        Method::GetQuality => this.quality().into(),
+        Method::SetQuality => {
             this.set_quality(activation, args.get(0))?;
             Value::Undefined
         }
-        GET_INNER => this.inner().into(),
-        SET_INNER => {
+        Method::GetInner => this.inner().into(),
+        Method::SetInner => {
             this.set_inner(activation, args.get(0))?;
             Value::Undefined
         }
-        GET_KNOCKOUT => this.knockout().into(),
-        SET_KNOCKOUT => {
+        Method::GetKnockout => this.knockout().into(),
+        Method::SetKnockout => {
             this.set_knockout(activation, args.get(0))?;
             Value::Undefined
         }
-        GET_BLUR_X => this.blur_x().into(),
-        SET_BLUR_X => {
+        Method::GetBlurX => this.blur_x().into(),
+        Method::SetBlurX => {
             this.set_blur_x(activation, args.get(0))?;
             Value::Undefined
         }
-        GET_BLUR_Y => this.blur_y().into(),
-        SET_BLUR_Y => {
+        Method::GetBlurY => this.blur_y().into(),
+        Method::SetBlurY => {
             this.set_blur_y(activation, args.get(0))?;
             Value::Undefined
         }
-        GET_STRENGTH => this.strength().into(),
-        SET_STRENGTH => {
+        Method::GetStrength => this.strength().into(),
+        Method::SetStrength => {
             this.set_strength(activation, args.get(0))?;
             Value::Undefined
         }
-        GET_HIDE_OBJECT => this.hide_object().into(),
-        SET_HIDE_OBJECT => {
+        Method::GetHideObject => this.hide_object().into(),
+        Method::SetHideObject => {
             this.set_hide_object(activation, args.get(0))?;
             Value::Undefined
         }
-        _ => Value::Undefined,
+        Method::Constructor => unreachable!("handled above"),
     })
 }

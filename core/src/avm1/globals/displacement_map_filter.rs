@@ -9,6 +9,7 @@ use crate::context::UpdateContext;
 use gc_arena::barrier::unlock;
 use gc_arena::lock::Lock;
 use gc_arena::{Collect, Gc, Mutation};
+use num_traits::FromPrimitive;
 use ruffle_macros::istr;
 use ruffle_render::filters::DisplacementMapFilterMode;
 use std::cell::Cell;
@@ -307,15 +308,15 @@ impl<'gc> DisplacementMapFilter<'gc> {
 
 const PROTO_DECLS: StaticDeclarations = declare_static_properties! {
     use fn method;
-    "mapBitmap" => property(GET_MAP_BITMAP, SET_MAP_BITMAP; VERSION_8);
-    "mapPoint" => property(GET_MAP_POINT, SET_MAP_POINT; VERSION_8);
-    "componentX" => property(GET_COMPONENT_X, SET_COMPONENT_X; VERSION_8);
-    "componentY" => property(GET_COMPONENT_Y, SET_COMPONENT_Y; VERSION_8);
-    "scaleX" => property(GET_SCALE_X, SET_SCALE_X; VERSION_8);
-    "scaleY" => property(GET_SCALE_Y, SET_SCALE_Y; VERSION_8);
-    "mode" => property(GET_MODE, SET_MODE; VERSION_8);
-    "color" => property(GET_COLOR, SET_COLOR; VERSION_8);
-    "alpha" => property(GET_ALPHA, SET_ALPHA; VERSION_8);
+    "mapBitmap" => property(GetMapBitmap, SetMapBitmap; VERSION_8);
+    "mapPoint" => property(GetMapPoint, SetMapPoint; VERSION_8);
+    "componentX" => property(GetComponentX, SetComponentX; VERSION_8);
+    "componentY" => property(GetComponentY, SetComponentY; VERSION_8);
+    "scaleX" => property(GetScaleX, SetScaleX; VERSION_8);
+    "scaleY" => property(GetScaleY, SetScaleY; VERSION_8);
+    "mode" => property(GetMode, SetMode; VERSION_8);
+    "color" => property(GetColor, SetColor; VERSION_8);
+    "alpha" => property(GetAlpha, SetAlpha; VERSION_8);
 };
 
 pub fn create_class<'gc>(
@@ -323,7 +324,7 @@ pub fn create_class<'gc>(
     super_proto: Object<'gc>,
 ) -> SystemClass<'gc> {
     let class = context.native_class(
-        table_constructor!(method),
+        table_constructor!(method, Constructor),
         None,
         super_proto,
         PropertyOrder::PrototypeFirst,
@@ -332,26 +333,34 @@ pub fn create_class<'gc>(
     class
 }
 
+/// The ids of the DisplacementMapFilter natives, `ASnative(1111, id)`. Flash fixes the values.
+#[derive(Clone, Copy, PartialEq, Eq, FromPrimitive)]
+#[repr(u16)]
+pub enum Method {
+    Constructor = 0,
+    GetMapBitmap = 1,
+    SetMapBitmap = 2,
+    GetMapPoint = 3,
+    SetMapPoint = 4,
+    GetComponentX = 5,
+    SetComponentX = 6,
+    GetComponentY = 7,
+    SetComponentY = 8,
+    GetScaleX = 9,
+    SetScaleX = 10,
+    GetScaleY = 11,
+    SetScaleY = 12,
+    GetMode = 13,
+    SetMode = 14,
+    GetColor = 15,
+    SetColor = 16,
+    GetAlpha = 17,
+    SetAlpha = 18,
+}
+
+/// `Method`'s variants, under the path `declare_static_properties!` and `table_constructor!` use.
 pub mod method {
-    pub const CONSTRUCTOR: u16 = 0;
-    pub const GET_MAP_BITMAP: u16 = 1;
-    pub const SET_MAP_BITMAP: u16 = 2;
-    pub const GET_MAP_POINT: u16 = 3;
-    pub const SET_MAP_POINT: u16 = 4;
-    pub const GET_COMPONENT_X: u16 = 5;
-    pub const SET_COMPONENT_X: u16 = 6;
-    pub const GET_COMPONENT_Y: u16 = 7;
-    pub const SET_COMPONENT_Y: u16 = 8;
-    pub const GET_SCALE_X: u16 = 9;
-    pub const SET_SCALE_X: u16 = 10;
-    pub const GET_SCALE_Y: u16 = 11;
-    pub const SET_SCALE_Y: u16 = 12;
-    pub const GET_MODE: u16 = 13;
-    pub const SET_MODE: u16 = 14;
-    pub const GET_COLOR: u16 = 15;
-    pub const SET_COLOR: u16 = 16;
-    pub const GET_ALPHA: u16 = 17;
-    pub const SET_ALPHA: u16 = 18;
+    pub use super::Method::*;
 }
 
 pub fn method<'gc>(
@@ -360,9 +369,11 @@ pub fn method<'gc>(
     args: &[Value<'gc>],
     index: u16,
 ) -> Result<Value<'gc>, Error<'gc>> {
-    use method::*;
+    let Some(method) = Method::from_u16(index) else {
+        return Ok(Value::Undefined);
+    };
 
-    if index == CONSTRUCTOR {
+    if method == Method::Constructor {
         let displacement_map_filter = DisplacementMapFilter::new(activation, args)?;
         this.set_native(
             activation.gc(),
@@ -375,40 +386,40 @@ pub fn method<'gc>(
         return Ok(Value::Undefined);
     };
 
-    Ok(match index {
-        GET_MAP_BITMAP => this
+    Ok(match method {
+        Method::GetMapBitmap => this
             .map_bitmap(activation)
             .map_or(Value::Undefined, Value::from),
-        SET_MAP_BITMAP => {
+        Method::SetMapBitmap => {
             this.set_map_bitmap(activation, args.get(0))?;
             Value::Undefined
         }
-        GET_MAP_POINT => this.map_point(activation)?,
-        SET_MAP_POINT => {
+        Method::GetMapPoint => this.map_point(activation)?,
+        Method::SetMapPoint => {
             this.set_map_point(activation, args.get(0))?;
             Value::Undefined
         }
-        GET_COMPONENT_X => this.component_x().into(),
-        SET_COMPONENT_X => {
+        Method::GetComponentX => this.component_x().into(),
+        Method::SetComponentX => {
             this.set_component_x(activation, args.get(0))?;
             Value::Undefined
         }
-        GET_COMPONENT_Y => this.component_y().into(),
-        SET_COMPONENT_Y => {
+        Method::GetComponentY => this.component_y().into(),
+        Method::SetComponentY => {
             this.set_component_y(activation, args.get(0))?;
             Value::Undefined
         }
-        GET_SCALE_X => this.scale_x().into(),
-        SET_SCALE_X => {
+        Method::GetScaleX => this.scale_x().into(),
+        Method::SetScaleX => {
             this.set_scale_x(activation, args.get(0))?;
             Value::Undefined
         }
-        GET_SCALE_Y => this.scale_y().into(),
-        SET_SCALE_Y => {
+        Method::GetScaleY => this.scale_y().into(),
+        Method::SetScaleY => {
             this.set_scale_y(activation, args.get(0))?;
             Value::Undefined
         }
-        GET_MODE => {
+        Method::GetMode => {
             let mode = match this.mode() {
                 DisplacementMapFilterMode::Wrap => istr!("wrap"),
                 DisplacementMapFilterMode::Clamp => istr!("clamp"),
@@ -418,20 +429,20 @@ pub fn method<'gc>(
 
             mode.into()
         }
-        SET_MODE => {
+        Method::SetMode => {
             this.set_mode(activation, args.get(0))?;
             Value::Undefined
         }
-        GET_COLOR => this.color().to_rgb().into(),
-        SET_COLOR => {
+        Method::GetColor => this.color().to_rgb().into(),
+        Method::SetColor => {
             this.set_color(activation, args.get(0))?;
             Value::Undefined
         }
-        GET_ALPHA => (this.color().a as f64 / 255.0).into(),
-        SET_ALPHA => {
+        Method::GetAlpha => (this.color().a as f64 / 255.0).into(),
+        Method::SetAlpha => {
             this.set_alpha(activation, args.get(0))?;
             Value::Undefined
         }
-        _ => Value::Undefined,
+        Method::Constructor => unreachable!("handled above"),
     })
 }

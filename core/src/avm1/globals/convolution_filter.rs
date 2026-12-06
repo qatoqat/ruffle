@@ -5,6 +5,7 @@ use crate::avm1::object::NativeObject;
 use crate::avm1::property_decl::{DeclContext, PropertyOrder, StaticDeclarations, SystemClass};
 use crate::avm1::{Activation, ArrayBuilder, Error, Object, Value};
 use gc_arena::{Collect, Gc, Mutation};
+use num_traits::FromPrimitive;
 use std::cell::{Cell, RefCell};
 use swf::{Color, ConvolutionFilterFlags};
 
@@ -297,15 +298,15 @@ impl<'gc> ConvolutionFilter<'gc> {
 
 const PROTO_DECLS: StaticDeclarations = declare_static_properties! {
     use fn method;
-    "matrixX" => property(GET_MATRIX_X, SET_MATRIX_X; VERSION_8);
-    "matrixY" => property(GET_MATRIX_Y, SET_MATRIX_Y; VERSION_8);
-    "matrix" => property(GET_MATRIX, SET_MATRIX; VERSION_8);
-    "divisor" => property(GET_DIVISOR, SET_DIVISOR; VERSION_8);
-    "bias" => property(GET_BIAS, SET_BIAS; VERSION_8);
-    "preserveAlpha" => property(GET_PRESERVE_ALPHA, SET_PRESERVE_ALPHA; VERSION_8);
-    "clamp" => property(GET_CLAMP, SET_CLAMP; VERSION_8);
-    "color" => property(GET_COLOR, SET_COLOR; VERSION_8);
-    "alpha" => property(GET_ALPHA, SET_ALPHA; VERSION_8);
+    "matrixX" => property(GetMatrixX, SetMatrixX; VERSION_8);
+    "matrixY" => property(GetMatrixY, SetMatrixY; VERSION_8);
+    "matrix" => property(GetMatrix, SetMatrix; VERSION_8);
+    "divisor" => property(GetDivisor, SetDivisor; VERSION_8);
+    "bias" => property(GetBias, SetBias; VERSION_8);
+    "preserveAlpha" => property(GetPreserveAlpha, SetPreserveAlpha; VERSION_8);
+    "clamp" => property(GetClamp, SetClamp; VERSION_8);
+    "color" => property(GetColor, SetColor; VERSION_8);
+    "alpha" => property(GetAlpha, SetAlpha; VERSION_8);
 };
 
 pub fn create_class<'gc>(
@@ -313,7 +314,7 @@ pub fn create_class<'gc>(
     super_proto: Object<'gc>,
 ) -> SystemClass<'gc> {
     let class = context.native_class(
-        table_constructor!(method),
+        table_constructor!(method, Constructor),
         None,
         super_proto,
         PropertyOrder::PrototypeFirst,
@@ -321,26 +322,34 @@ pub fn create_class<'gc>(
     context.define_properties_on(class.proto, PROTO_DECLS(context));
     class
 }
+/// The ids of the ConvolutionFilter natives, `ASnative(1109, id)`. Flash fixes the values.
+#[derive(Clone, Copy, PartialEq, Eq, FromPrimitive)]
+#[repr(u16)]
+pub enum Method {
+    Constructor = 0,
+    GetMatrixX = 1,
+    SetMatrixX = 2,
+    GetMatrixY = 3,
+    SetMatrixY = 4,
+    GetMatrix = 5,
+    SetMatrix = 6,
+    GetDivisor = 7,
+    SetDivisor = 8,
+    GetBias = 9,
+    SetBias = 10,
+    GetPreserveAlpha = 11,
+    SetPreserveAlpha = 12,
+    GetClamp = 13,
+    SetClamp = 14,
+    GetColor = 15,
+    SetColor = 16,
+    GetAlpha = 17,
+    SetAlpha = 18,
+}
+
+/// `Method`'s variants, under the path `declare_static_properties!` and `table_constructor!` use.
 pub mod method {
-    pub const CONSTRUCTOR: u16 = 0;
-    pub const GET_MATRIX_X: u16 = 1;
-    pub const SET_MATRIX_X: u16 = 2;
-    pub const GET_MATRIX_Y: u16 = 3;
-    pub const SET_MATRIX_Y: u16 = 4;
-    pub const GET_MATRIX: u16 = 5;
-    pub const SET_MATRIX: u16 = 6;
-    pub const GET_DIVISOR: u16 = 7;
-    pub const SET_DIVISOR: u16 = 8;
-    pub const GET_BIAS: u16 = 9;
-    pub const SET_BIAS: u16 = 10;
-    pub const GET_PRESERVE_ALPHA: u16 = 11;
-    pub const SET_PRESERVE_ALPHA: u16 = 12;
-    pub const GET_CLAMP: u16 = 13;
-    pub const SET_CLAMP: u16 = 14;
-    pub const GET_COLOR: u16 = 15;
-    pub const SET_COLOR: u16 = 16;
-    pub const GET_ALPHA: u16 = 17;
-    pub const SET_ALPHA: u16 = 18;
+    pub use super::Method::*;
 }
 
 pub fn method<'gc>(
@@ -349,9 +358,11 @@ pub fn method<'gc>(
     args: &[Value<'gc>],
     index: u16,
 ) -> Result<Value<'gc>, Error<'gc>> {
-    use method::*;
+    let Some(method) = Method::from_u16(index) else {
+        return Ok(Value::Undefined);
+    };
 
-    if index == CONSTRUCTOR {
+    if method == Method::Constructor {
         let convolution_filter = ConvolutionFilter::new(activation, args)?;
         this.set_native(
             activation.gc(),
@@ -364,52 +375,52 @@ pub fn method<'gc>(
         return Ok(Value::Undefined);
     };
 
-    Ok(match index {
-        GET_MATRIX_X => this.matrix_x().into(),
-        SET_MATRIX_X => {
+    Ok(match method {
+        Method::GetMatrixX => this.matrix_x().into(),
+        Method::SetMatrixX => {
             this.set_matrix_x(activation, args.get(0))?;
             Value::Undefined
         }
-        GET_MATRIX_Y => this.matrix_y().into(),
-        SET_MATRIX_Y => {
+        Method::GetMatrixY => this.matrix_y().into(),
+        Method::SetMatrixY => {
             this.set_matrix_y(activation, args.get(0))?;
             Value::Undefined
         }
-        GET_MATRIX => this.matrix(activation).into(),
-        SET_MATRIX => {
+        Method::GetMatrix => this.matrix(activation).into(),
+        Method::SetMatrix => {
             this.set_matrix(activation, args.get(0))?;
             Value::Undefined
         }
-        GET_DIVISOR => this.divisor().into(),
-        SET_DIVISOR => {
+        Method::GetDivisor => this.divisor().into(),
+        Method::SetDivisor => {
             this.set_divisor(activation, args.get(0))?;
             Value::Undefined
         }
-        GET_BIAS => this.bias().into(),
-        SET_BIAS => {
+        Method::GetBias => this.bias().into(),
+        Method::SetBias => {
             this.set_bias(activation, args.get(0))?;
             Value::Undefined
         }
-        GET_PRESERVE_ALPHA => this.preserve_alpha().into(),
-        SET_PRESERVE_ALPHA => {
+        Method::GetPreserveAlpha => this.preserve_alpha().into(),
+        Method::SetPreserveAlpha => {
             this.set_preserve_alpha(activation, args.get(0))?;
             Value::Undefined
         }
-        GET_CLAMP => this.clamp().into(),
-        SET_CLAMP => {
+        Method::GetClamp => this.clamp().into(),
+        Method::SetClamp => {
             this.set_clamp(activation, args.get(0))?;
             Value::Undefined
         }
-        GET_COLOR => this.color().to_rgb().into(),
-        SET_COLOR => {
+        Method::GetColor => this.color().to_rgb().into(),
+        Method::SetColor => {
             this.set_color(activation, args.get(0))?;
             Value::Undefined
         }
-        GET_ALPHA => (this.color().a as f64 / 255.0).into(),
-        SET_ALPHA => {
+        Method::GetAlpha => (this.color().a as f64 / 255.0).into(),
+        Method::SetAlpha => {
             this.set_alpha(activation, args.get(0))?;
             Value::Undefined
         }
-        _ => Value::Undefined,
+        Method::Constructor => unreachable!("handled above"),
     })
 }

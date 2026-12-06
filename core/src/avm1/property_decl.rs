@@ -488,14 +488,14 @@ macro_rules! __declare_properties {
     (@kind [fn $($path:ident)::+] property($getter:ident, $setter:ident)) => {
         $crate::avm1::property_decl::DeclKind::TableProperty {
             native: $($path)::+,
-            getter: $($path::)+$getter,
-            setter: Some($($path::)+$setter),
+            getter: $($path::)+$getter as u16,
+            setter: Some($($path::)+$setter as u16),
         }
     };
     (@kind [fn $($path:ident)::+] property($getter:ident)) => {
         $crate::avm1::property_decl::DeclKind::TableProperty {
             native: $($path)::+,
-            getter: $($path::)+$getter,
+            getter: $($path::)+$getter as u16,
             setter: None,
         }
     };
@@ -509,7 +509,7 @@ macro_rules! __declare_properties {
         $crate::avm1::property_decl::DeclKind::TableMethod(
             __declare_properties!(@fn_kind $($fn_kind)?),
             $($path)::+,
-            $($path::)+$method,
+            $($path::)+$method as u16,
         )
     };
     (@kind $_mode:tt value(null)) => {
@@ -534,7 +534,7 @@ macro_rules! table_constructor {
     };
     ($($method:ident)::+, $index:ident) => {
         // TODO: add support to ASnative-style table constructors to FunctionObject.
-        |activation, this, args| $($method)::+(activation, this, args, ($($method::)+$index))
+        |activation, this, args| $($method)::+(activation, this, args, $($method::)+$index as u16)
     };
 }
 
