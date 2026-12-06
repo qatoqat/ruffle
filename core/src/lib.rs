@@ -6,7 +6,7 @@
 #![allow(clippy::get_first)]
 
 #[macro_use]
-pub mod alloc_hint;
+pub use ruffle_common::alloc_hint;
 pub mod background_tessellation;
 mod display_object;
 pub use display_object::motion::Ease;

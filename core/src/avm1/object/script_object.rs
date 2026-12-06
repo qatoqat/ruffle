@@ -1175,7 +1175,10 @@ impl<'gc> Object<'gc> {
             return Value::Undefined;
         }
 
-        let index_str = AvmString::new_utf8(activation.gc(), index.to_string());
+        // Only for this lookup: placed with other short-lived strings (see `alloc_hint`).
+        let index_str = crate::alloc_hint::with(crate::alloc_hint::TRANSIENT, || {
+            AvmString::new_utf8(activation.gc(), index.to_string())
+        });
         self.get_data(index_str, activation)
             .unwrap_or(Value::Undefined)
     }

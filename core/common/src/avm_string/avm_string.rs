@@ -82,7 +82,19 @@ impl<'gc> AvmString<'gc> {
         } else if right.is_empty() {
             left
         } else {
-            Self::concat_wstr(mc, left, &right, false)
+            Self::concat_wstr(mc, left, &right, false, 0)
+        }
+    }
+
+    /// [`Self::concat`] for AS3's `+`: a result that needs a new buffer is usually the first step
+    /// of a longer chain, and dies when the next step takes its buffer over (placement hint only).
+    pub fn concat_chain(mc: &Mutation<'gc>, left: AvmString<'gc>, right: AvmString<'gc>) -> AvmString<'gc> {
+        if left.is_empty() {
+            right
+        } else if right.is_empty() {
+            left
+        } else {
+            Self::concat_wstr(mc, left, &right, false, crate::alloc_hint::TRANSIENT)
         }
     }
 
@@ -94,10 +106,10 @@ impl<'gc> AvmString<'gc> {
         let mut cur = std::io::Cursor::new(&mut buf[..]);
         let _ = write!(cur, "{n}");
         let len = cur.position() as usize;
-        Self::concat_wstr(mc, s, WStr::from_units(&buf[..len]), int_first)
+        Self::concat_wstr(mc, s, WStr::from_units(&buf[..len]), int_first, 0)
     }
 
-    fn concat_wstr(mc: &Mutation<'gc>, s: AvmString<'gc>, other: &WStr, other_first: bool) -> Self {
+    fn concat_wstr(mc: &Mutation<'gc>, s: AvmString<'gc>, other: &WStr, other_first: bool, fresh_hint: u8) -> Self {
         let (left, right): (&WStr, &WStr) = if other_first { (other, &s) } else { (&s, other) };
         let inline = if other_first { None } else { AvmStringRepr::try_append_inline(mc, s.0, other) };
         if let Some(repr) = inline {
@@ -121,7 +133,8 @@ impl<'gc> AvmString<'gc> {
             out.push_str(left);
             out.push_str(right);
             // Keeps the spare capacity, for in-place appends.
-            Self(Gc::new(mc, AvmStringRepr::from_raw(out, false)))
+            let repr = AvmStringRepr::from_raw(out, false);
+            Self(crate::alloc_hint::with(fresh_hint, || Gc::new(mc, repr)))
         }
     }
 

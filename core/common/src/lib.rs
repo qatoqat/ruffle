@@ -1,5 +1,6 @@
 //! Methods and types used across Ruffle
 
+pub mod alloc_hint;
 pub mod avm_string;
 pub mod buffer;
 pub mod duration;

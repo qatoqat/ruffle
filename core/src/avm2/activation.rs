@@ -2016,12 +2016,12 @@ impl<'a, 'gc> Activation<'a, 'gc> {
             (Value::Number(n1), Value::Number(n2)) => (n1 + n2).into(),
             (Value::String(s), Value::Integer(i)) => AvmString::concat_int(self.gc(), s, i, false).into(),
             (Value::Integer(i), Value::String(s)) => AvmString::concat_int(self.gc(), s, i, true).into(),
-            (Value::String(s), value2) => Value::String(AvmString::concat(
+            (Value::String(s), value2) => Value::String(AvmString::concat_chain(
                 self.gc(),
                 s,
                 value2.coerce_to_string(self)?,
             )),
-            (value1, Value::String(s)) => Value::String(AvmString::concat(
+            (value1, Value::String(s)) => Value::String(AvmString::concat_chain(
                 self.gc(),
                 value1.coerce_to_string(self)?,
                 s,
@@ -2042,12 +2042,12 @@ impl<'a, 'gc> Activation<'a, 'gc> {
                 let prim_value2 = value2.coerce_to_primitive(None, self)?;
 
                 match (prim_value1, prim_value2) {
-                    (Value::String(s), value2) => Value::String(AvmString::concat(
+                    (Value::String(s), value2) => Value::String(AvmString::concat_chain(
                         self.gc(),
                         s,
                         value2.coerce_to_string(self)?,
                     )),
-                    (value1, Value::String(s)) => Value::String(AvmString::concat(
+                    (value1, Value::String(s)) => Value::String(AvmString::concat_chain(
                         self.gc(),
                         value1.coerce_to_string(self)?,
                         s,

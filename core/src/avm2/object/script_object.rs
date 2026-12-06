@@ -28,7 +28,7 @@ pub fn scriptobject_allocator<'gc>(
     // a class's short-lived instances (parser tokens) then don't pin the pages of long-lived
     // plain objects made at the same time. Placement only (see `alloc_hint`).
     let slots = class.instance_vtable().slot_table().len();
-    let hint = if slots == 0 { 0 } else { 1 + ((slots - 1) % (crate::alloc_hint::BUCKETS as usize - 1)) as u8 };
+    let hint = if slots == 0 { 0 } else { 1 + ((slots - 1) % (crate::alloc_hint::OBJECT_BUCKETS as usize - 1)) as u8 };
     crate::alloc_hint::with(hint, || {
         let base = ScriptObjectData::new(class);
         Ok(ScriptObject(Gc::new(activation.gc(), base)).into())
