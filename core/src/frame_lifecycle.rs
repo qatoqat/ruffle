@@ -77,6 +77,8 @@ pub fn run_all_phases_avm2(context: &mut UpdateContext<'_>) {
     if !stage.movie().is_action_script_3() {
         return;
     }
+    #[cfg(feature = "inspect")]
+    crate::inspect::count(&crate::inspect::FRAMES);
 
     *context.frame_phase = FramePhase::Enter;
     OrphanManager::each_orphan_obj(context, |orphan, context| {
@@ -137,6 +139,11 @@ pub fn run_inner_goto_frame<'gc>(
 
     let stage = context.stage;
     let old_phase = *context.frame_phase;
+    #[cfg(feature = "inspect")]
+    {
+        crate::inspect::count(&crate::inspect::INNER_GOTOS);
+        crate::inspect::goto_source(initial_clip.into());
+    }
 
     // When performing goto, frame scripts behave the same as when entering a new frame
     // so no separate cleanup is performed on ones registered during frame script phase

@@ -411,3 +411,88 @@ pub fn movies(player: &mut Player) -> String {
         out
     })
 }
+
+/// Frame-walk counters (inspect builds only): calls of each AVM2 frame pass per display object,
+/// and of full-stage goto walks.
+pub static ENTER_FRAME: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub static CONSTRUCT_FRAME: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub static FRAME_SCRIPTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub static INNER_GOTOS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub static FRAMES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+#[inline]
+pub(crate) fn count(c: &std::sync::atomic::AtomicU64) {
+    c.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+thread_local! {
+    /// Full-stage goto walks by the clip that ran the goto (its path and class).
+    static GOTO_SOURCES: RefCell<std::collections::HashMap<String, u64>> = RefCell::new(Default::default());
+}
+
+pub(crate) fn goto_source(clip: DisplayObject) {
+    let class = clip
+        .object2()
+        .map(|o| o.instance_class().name().local_name().to_string())
+        .unwrap_or_default();
+    let key = format!("{} ({class}) orphan_root={}", clip.path(), {
+        let mut top = clip;
+        while let Some(p) = top.parent() {
+            top = p;
+        }
+        top.as_stage().is_none()
+    });
+    GOTO_SOURCES.with(|g| *g.borrow_mut().entry(key).or_default() += 1);
+}
+
+/// Counters, orphans and broadcast lists: one summary line, then each live orphan's tree
+/// (`depth` levels) into `out`.
+pub fn walk(player: &mut Player, depth: usize) -> (String, String) {
+    use std::sync::atomic::Ordering::Relaxed;
+    player.mutate_with_update_context(|context| {
+        let (entries, live) = context.orphan_manager.live_orphans(context.gc());
+        let mut out = String::new();
+        let mut nodes = 0;
+        for (i, orphan) in live.iter().enumerate() {
+            let before = out.lines().count();
+            dump(context, *orphan, Some(i), 0, depth, &mut out);
+            nodes += out.lines().count() - before;
+        }
+        // AVM1 clips the AVM2 frame passes walk into (AVM2 content is, or once was, inside).
+        fn flagged<'gc>(o: DisplayObject<'gc>, out: &mut String, n: &mut usize) {
+            if !o.movie().is_action_script_3() && !o.avm1_only() {
+                *n += 1;
+                let kids = o.as_container().map_or(0, |c| c.num_children());
+                let _ = writeln!(out, "flagged {} children={kids}", o.path());
+            }
+            if let Some(c) = o.as_container() {
+                for child in c.iter_render_list() {
+                    flagged(child, out, n);
+                }
+            }
+        }
+        let mut flagged_text = String::new();
+        let mut flagged_n = 0;
+        flagged(context.stage.into(), &mut flagged_text, &mut flagged_n);
+        out.insert_str(0, &flagged_text);
+        let mut sources: Vec<(String, u64)> =
+            GOTO_SOURCES.with(|g| g.borrow().iter().map(|(k, v)| (k.clone(), *v)).collect());
+        sources.sort_by(|a, b| b.1.cmp(&a.1));
+        out.insert_str(0, &sources.iter().map(|(k, v)| format!("goto {v} {k}\n")).collect::<String>());
+        let mut bc = context.avm2.broadcast_counts();
+        bc.sort();
+        let line = format!(
+            "flagged_avm1={flagged_n} frames={} enter={} construct={} scripts={} inner_gotos={} orphan_entries={} live_orphans={} orphan_nodes={} broadcast={:?}",
+            FRAMES.load(Relaxed),
+            ENTER_FRAME.load(Relaxed),
+            CONSTRUCT_FRAME.load(Relaxed),
+            FRAME_SCRIPTS.load(Relaxed),
+            INNER_GOTOS.load(Relaxed),
+            entries,
+            live.len(),
+            nodes,
+            bc
+        );
+        (line, out)
+    })
+}

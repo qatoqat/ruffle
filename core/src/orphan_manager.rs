@@ -59,6 +59,13 @@ impl<'gc> OrphanManager<'gc> {
         }
     }
 
+    /// The orphans that still have frames run (inspect tools).
+    #[cfg(feature = "inspect")]
+    pub fn live_orphans(&self, mc: &Mutation<'gc>) -> (usize, Vec<DisplayObject<'gc>>) {
+        let live = self.orphans.iter().filter_map(|d| valid_orphan(*d, mc)).collect();
+        (self.orphans.len(), live)
+    }
+
     /// Called at the end of `run_all_phases_avm2` - removes any movies
     /// that have been garbage collected, or are no longer orphans
     /// (they've since acquired a parent).

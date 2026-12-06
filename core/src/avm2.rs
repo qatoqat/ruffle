@@ -451,6 +451,12 @@ impl<'gc> Avm2<'gc> {
         }
     }
 
+    /// Broadcast list lengths per event (inspect tools).
+    #[cfg(feature = "inspect")]
+    pub fn broadcast_counts(&self) -> Vec<(String, usize)> {
+        self.broadcast_list.iter().map(|(k, v)| (k.to_string(), v.len())).collect()
+    }
+
     /// Whether any object is registered for the given (whitelisted) broadcast event.
     pub fn has_broadcast_listeners(&self, event_name: AvmString<'gc>) -> bool {
         BROADCAST_WHITELIST.iter().any(|x| *x == &event_name)

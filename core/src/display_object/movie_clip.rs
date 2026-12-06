@@ -2678,6 +2678,8 @@ impl<'gc> TDisplayObject<'gc> for MovieClip<'gc> {
     }
 
     fn enter_frame(self, context: &mut UpdateContext<'gc>) {
+        #[cfg(feature = "inspect")]
+        crate::inspect::count(&crate::inspect::ENTER_FRAME);
         let skip_frame = self.base().should_skip_next_enter_frame();
         if self.avm1_only() {
             // Its children would only pass the skip on and clear it again.
@@ -2738,6 +2740,8 @@ impl<'gc> TDisplayObject<'gc> for MovieClip<'gc> {
 
     /// Construct objects placed on this frame.
     fn construct_frame(self, context: &mut UpdateContext<'gc>) {
+        #[cfg(feature = "inspect")]
+        crate::inspect::count(&crate::inspect::CONSTRUCT_FRAME);
         // AVM1 code expects to execute in line with timeline instructions, so
         // it's exempted from frame construction.
         if self.movie().is_action_script_3()
@@ -2802,6 +2806,8 @@ impl<'gc> TDisplayObject<'gc> for MovieClip<'gc> {
     }
 
     fn run_frame_scripts(self, context: &mut UpdateContext<'gc>) {
+        #[cfg(feature = "inspect")]
+        crate::inspect::count(&crate::inspect::FRAME_SCRIPTS);
         if self.avm1_only() {
             return;
         }
