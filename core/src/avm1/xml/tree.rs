@@ -272,8 +272,9 @@ impl<'gc> XmlNode<'gc> {
     /// Remove this node from its parent.
     pub fn remove_node(self, mc: &Mutation<'gc>) {
         if let Some(parent) = self.parent() {
-            // This is guaranteed to succeed, as `self` is a child of `parent`.
-            let position = parent.child_position(self).unwrap();
+            let position = parent
+                .child_position(self)
+                .expect("a node is among its parent's children");
             parent.children_mut(mc).remove(position);
 
             self.disown_siblings(mc);

@@ -159,7 +159,10 @@ impl<'gc> Xml<'gc> {
         let mut parser = Reader::from_str(&data_utf8);
         parser.config_mut().allow_dangling_amp = true;
         let mut text_coalescer = TextCoalescer::default();
-        let mut open_tags = vec![self.root()];
+        let root = self.root();
+        // The elements opened and not yet closed, innermost last; new nodes go in the last one,
+        // or in `root` when there is none.
+        let mut open_tags: Vec<XmlNode<'gc>> = Vec::new();
 
         self.0.status.set(XmlStatus::NoError);
 
@@ -213,7 +216,7 @@ impl<'gc> Xml<'gc> {
                             .map_err(|e| quick_xml::Error::Encoding(EncodingError::Utf8(e)))?
                             .as_bytes(),
                         ignore_white,
-                        &open_tags,
+                        open_tags.last().copied().unwrap_or(root),
                         activation,
                     );
                     continue;
@@ -224,25 +227,22 @@ impl<'gc> Xml<'gc> {
             match event {
                 Event::Start(bs) => {
                     let child = XmlNode::from_start_event(activation, bs, self.id_map())?;
-                    open_tags
-                        .last()
-                        .unwrap()
-                        .append_child(activation.gc(), child);
+                    let parent = open_tags.last().copied().unwrap_or(root);
+                    parent.append_child(activation.gc(), child);
                     open_tags.push(child);
                 }
                 Event::Empty(bs) => {
                     let child = XmlNode::from_start_event(activation, bs, self.id_map())?;
-                    open_tags
-                        .last()
-                        .unwrap()
-                        .append_child(activation.gc(), child);
+                    let parent = open_tags.last().copied().unwrap_or(root);
+                    parent.append_child(activation.gc(), child);
                 }
                 Event::End(_) => {
                     open_tags.pop();
                 }
                 Event::CData(bt) => {
                     // This is already unescaped
-                    Self::handle_text_cdata(&bt.into_inner(), ignore_white, &open_tags, activation);
+                    let parent = open_tags.last().copied().unwrap_or(root);
+                    Self::handle_text_cdata(&bt.into_inner(), ignore_white, parent, activation);
                 }
                 Event::Decl(bd) => {
                     let mut xml_decl = WString::from_buf(b"<?".to_vec());
@@ -263,7 +263,7 @@ impl<'gc> Xml<'gc> {
                     unlock!(Gc::write(activation.gc(), self.0), XmlData, doctype).set(doctype);
                 }
                 Event::Eof => {
-                    if open_tags.len() > 1 {
+                    if !open_tags.is_empty() {
                         self.0.status.set(XmlStatus::MismatchedStart);
                     }
                     break;
@@ -278,7 +278,7 @@ impl<'gc> Xml<'gc> {
     fn handle_text_cdata(
         text: &[u8],
         ignore_white: bool,
-        open_tags: &[XmlNode<'gc>],
+        parent: XmlNode<'gc>,
         activation: &mut Activation<'_, 'gc>,
     ) {
         let is_whitespace_char = |c: &u8| matches!(*c, b'\t' | b'\n' | b'\r' | b' ');
@@ -286,10 +286,7 @@ impl<'gc> Xml<'gc> {
         if !(text.is_empty() || ignore_white && is_whitespace_text) {
             let text = AvmString::new_utf8_bytes(activation.gc(), text);
             let child = XmlNode::new(activation.gc(), TEXT_NODE, Some(text));
-            open_tags
-                .last()
-                .unwrap()
-                .append_child(activation.gc(), child);
+            parent.append_child(activation.gc(), child);
         }
     }
 }

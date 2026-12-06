@@ -147,6 +147,10 @@ impl<'gc, V> Thin<'gc, V> {
     }
 
     #[inline(always)]
+    #[expect(
+        clippy::unwrap_used,
+        reason = "cap is at most SMALL_MAX, so the layout cannot overflow"
+    )]
     fn layout(cap: usize) -> (std::alloc::Layout, usize) {
         use std::alloc::Layout;
         // Header, then the entries (at a fixed offset), then their hashes: growing in place
@@ -262,7 +266,7 @@ impl<'gc, V> Thin<'gc, V> {
 
     fn push(&mut self, hash: u32, entry: SmallEntry<'gc, V>) {
         self.reserve_exact(1);
-        let p = self.ptr.unwrap();
+        let p = self.ptr.expect("reserve_exact(1) allocated");
         let (len, cap) = (self.len(), self.cap());
         unsafe {
             Self::hashes_ptr(p, cap).add(len).write(hash);
@@ -274,7 +278,7 @@ impl<'gc, V> Thin<'gc, V> {
     fn remove(&mut self, index: usize) -> SmallEntry<'gc, V> {
         let len = self.len();
         assert!(index < len);
-        let p = self.ptr.unwrap();
+        let p = self.ptr.expect("a non-empty map is allocated");
         let cap = self.cap();
         unsafe {
             let h = Self::hashes_ptr(p, cap);
@@ -509,7 +513,9 @@ impl<'gc, V> PropertyMap<'gc, V> {
                 (e.key.0, e.value)
             }
             Repr::Large(m) => {
-                let (k, v) = m.shift_remove_index(index).unwrap();
+                let (k, v) = m
+                    .shift_remove_index(index)
+                    .expect("the index comes from a lookup in this map");
                 (k.0, v)
             }
         }
@@ -520,6 +526,8 @@ pub enum Entry<'gc, 'a, V> {
     Occupied(OccupiedEntry<'gc, 'a, V>),
     Vacant(VacantEntry<'gc, 'a, V>),
 }
+
+const OCCUPIED: &str = "an occupied entry's index is in its map";
 
 pub struct OccupiedEntry<'gc, 'a, V> {
     map: &'a mut PropertyMap<'gc, V>,
@@ -532,15 +540,15 @@ impl<'gc, V> OccupiedEntry<'gc, '_, V> {
     }
 
     pub fn get(&self) -> &V {
-        self.map.value_at(self.index).unwrap()
+        self.map.value_at(self.index).expect(OCCUPIED)
     }
 
     pub fn get_mut(&mut self) -> &mut V {
-        self.map.value_at_mut(self.index).unwrap()
+        self.map.value_at_mut(self.index).expect(OCCUPIED)
     }
 
     pub fn insert(self, value: V) -> V {
-        std::mem::replace(self.map.value_at_mut(self.index).unwrap(), value)
+        std::mem::replace(self.map.value_at_mut(self.index).expect(OCCUPIED), value)
     }
 }
 

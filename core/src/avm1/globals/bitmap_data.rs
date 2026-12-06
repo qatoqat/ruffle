@@ -15,7 +15,7 @@ use crate::bitmap::{is_size_valid, operations};
 use crate::character::Character;
 use crate::display_object::DisplayObject;
 use crate::swf::BlendMode;
-use crate::{avm_error, avm1_stub};
+use crate::{avm_error, avm_warn, avm1_stub};
 use ruffle_macros::istr;
 use ruffle_render::transform::Transform;
 
@@ -1324,7 +1324,16 @@ fn load_bitmap<'gc>(
     let Some((_id, Character::Bitmap(bitmap))) = character else {
         return Ok(Value::Undefined);
     };
-    let bitmap = bitmap.compressed().decode().unwrap();
+    let bitmap = match bitmap.compressed().decode() {
+        Ok(bitmap) => bitmap,
+        Err(e) => {
+            avm_warn!(
+                activation,
+                "BitmapData.loadBitmap: can't decode {name}: {e}"
+            );
+            return Ok(Value::Undefined);
+        }
+    };
 
     let transparency = true;
     let bitmap_data = BitmapData::new_with_pixels(

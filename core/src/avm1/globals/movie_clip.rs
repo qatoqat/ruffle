@@ -233,13 +233,12 @@ pub fn hit_test<'gc>(
     activation: &mut Activation<'_, 'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    if args.len() > 1 {
-        let x = args.get(0).unwrap().coerce_to_f64(activation)?;
-        let y = args.get(1).unwrap().coerce_to_f64(activation)?;
-        let shape = args
-            .get(2)
-            .map(|v| v.as_bool(activation.swf_version()))
-            .unwrap_or(false);
+    if let [x, y, rest @ ..] = args {
+        let x = x.coerce_to_f64(activation)?;
+        let y = y.coerce_to_f64(activation)?;
+        let shape = rest
+            .first()
+            .is_some_and(|v| v.as_bool(activation.swf_version()));
         if x.is_finite() && y.is_finite() {
             // The docs say the point is in "Stage coordinates", but actually they are in root coordinates.
             // root can be moved via _root._x etc., so we actually have to transform from root to world space.
@@ -252,12 +251,8 @@ pub fn hit_test<'gc>(
             };
             return Ok(ret.into());
         }
-    } else if args.len() == 1 {
-        let other = activation.resolve_target_display_object(
-            movie_clip.into(),
-            *args.get(0).unwrap(),
-            false,
-        )?;
+    } else if let [target] = *args {
+        let other = activation.resolve_target_display_object(movie_clip.into(), target, false)?;
         if let Some(other) = other {
             return Ok(movie_clip.hit_test_object(other).into());
         }
@@ -981,8 +976,7 @@ pub fn clone_sprite<'gc>(
         context
             .library
             .library_for_movie_mut(movie)
-            .instantiate_by_id(sprite.id(), mc)
-            .unwrap()
+            .instantiate_by_id(sprite.id(), mc)?
     } else if sprite.as_movie_clip().is_some() {
         // Dynamically created MovieClip; create a new empty movie clip.
         MovieClip::new(movie, context.gc()).as_displayobject()

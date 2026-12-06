@@ -323,13 +323,13 @@ fn substring<'gc>(
     this: Object<'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    if args.is_empty() {
+    let [start, ..] = args else {
         return Ok(Value::Undefined);
-    }
+    };
 
     let this_val = Value::from(this);
     let this = this_val.coerce_to_string(activation)?;
-    let mut start_index = string_index(args.get(0).unwrap().coerce_to_i32(activation)?, this.len());
+    let mut start_index = string_index(start.coerce_to_i32(activation)?, this.len());
 
     let mut end_index = match args.get(1) {
         None | Some(Value::Undefined) => this.len(),

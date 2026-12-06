@@ -48,22 +48,20 @@ pub fn add_callback<'gc>(
     _this: Object<'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    if !activation.context.external_interface.available() || args.len() < 3 {
+    let [name, this, method, ..] = *args else {
+        return Ok(false.into());
+    };
+    if !activation.context.external_interface.available() {
         return Ok(false.into());
     }
 
-    let name = args.get(0).unwrap().coerce_to_string(activation)?;
-    let this = args.get(1).unwrap().to_owned();
-    let method = args.get(2).unwrap();
+    let name = name.coerce_to_string(activation)?;
 
     if let Value::Object(method) = method {
-        activation.context.external_interface.add_callback(
-            name.to_string(),
-            Callback::Avm1 {
-                this,
-                method: *method,
-            },
-        );
+        activation
+            .context
+            .external_interface
+            .add_callback(name.to_string(), Callback::Avm1 { this, method });
         Ok(true.into())
     } else {
         Ok(false.into())

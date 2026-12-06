@@ -43,7 +43,10 @@ impl<'gc> Watcher<'gc> {
         this: Object<'gc>,
     ) -> Result<Value<'gc>, Error<'gc>> {
         let args = [Value::String(name), old_value, new_value, self.user_data];
-        let exec = self.callback.as_function().unwrap();
+        let exec = self
+            .callback
+            .as_function()
+            .expect("Object.watch only stores function callbacks");
         exec.exec(
             ExecutionName::Dynamic(name),
             activation,

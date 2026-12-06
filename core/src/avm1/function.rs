@@ -158,13 +158,11 @@ impl<'gc> Avm1Function<'gc> {
             ExecutionName::Dynamic(n) => n.to_utf8_lossy().into_owned(),
         };
         result.push('(');
-        for i in 0..args.len() {
-            let arg_type = args.get(i).unwrap().type_of(activation);
-            result.push_str(&arg_type.to_string());
-
-            if i < args.len() - 1 {
+        for (i, arg) in args.iter().enumerate() {
+            if i > 0 {
                 result.push_str(", ");
             }
+            result.push_str(&arg.type_of(activation).to_string());
         }
         result.push(')');
         result
@@ -186,6 +184,7 @@ impl<'gc> Avm1Function<'gc> {
         &self,
         frame: &mut Activation<'_, 'gc>,
         args: &[Value<'gc>],
+        callee: Object<'gc>,
         caller: Option<Object<'gc>>,
         preload_r: &mut u8,
     ) {
@@ -201,7 +200,7 @@ impl<'gc> Avm1Function<'gc> {
         arguments.define_value(
             frame.gc(),
             istr!(frame, "callee"),
-            frame.callee.unwrap().into(),
+            callee.into(),
             Attribute::DONT_ENUM,
         );
 
@@ -325,7 +324,9 @@ impl<'gc> Avm1Function<'gc> {
             // * Use the base clip of `this`.
             // * Allocate a new scope using the given base clip. No previous scope is closed over.
             let swf_version = base_clip.swf_version().max(5);
-            let base_clip_obj = base_clip.object1().unwrap();
+            let base_clip_obj = base_clip
+                .object1()
+                .expect("an AVM1 base clip has an AVM1 object");
             // TODO: It would be nice to avoid these extra Scope allocs.
             let scope = Gc::new(
                 activation.gc(),
@@ -379,7 +380,7 @@ impl<'gc> Avm1Function<'gc> {
         // Local register #0 is always left free.
         let mut preload_r = 1;
         self.load_this(&mut frame, this, &mut preload_r);
-        self.load_arguments(&mut frame, args, arguments_caller, &mut preload_r);
+        self.load_arguments(&mut frame, args, callee, arguments_caller, &mut preload_r);
         self.load_super(&mut frame, this_obj, depth, &mut preload_r);
         self.load_root(&mut frame, &mut preload_r);
         self.load_parent(&mut frame, &mut preload_r);
