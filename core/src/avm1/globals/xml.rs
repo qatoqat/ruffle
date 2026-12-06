@@ -132,7 +132,24 @@ impl<'gc> Xml<'gc> {
     /// Replace the contents of this document with the result of parsing a string.
     ///
     /// This method does not yet actually remove existing node contents.
+    /// A malformed document only logs a warning; the error is for exceptions thrown
+    /// by script while `childNodes` is rebuilt.
     fn parse(
+        self,
+        activation: &mut Activation<'_, 'gc>,
+        data: &WStr,
+        ignore_white: bool,
+    ) -> Result<(), Error<'gc>> {
+        match self.parse_nodes(activation, data, ignore_white) {
+            Ok(()) => self.root().refresh_cached_child_nodes(activation),
+            Err(e) => {
+                avm_warn!(activation, "XML parsing error: {}", e);
+                Ok(())
+            }
+        }
+    }
+
+    fn parse_nodes(
         self,
         activation: &mut Activation<'_, 'gc>,
         data: &WStr,
@@ -255,8 +272,6 @@ impl<'gc> Xml<'gc> {
             }
         }
 
-        self.root().refresh_cached_child_nodes(activation).unwrap(); // :(
-
         Ok(())
     }
 
@@ -326,9 +341,7 @@ fn constructor<'gc>(
             .get(istr!("ignoreWhite"), activation)?
             .as_bool(activation.swf_version());
 
-        if let Err(e) = xml.parse(activation, &text, ignore_whitespace) {
-            avm_warn!(activation, "XML parsing error: {}", e);
-        }
+        xml.parse(activation, &text, ignore_whitespace)?;
     }
 
     Ok(this.into())
@@ -397,10 +410,7 @@ fn parse_xml<'gc>(
                 .get(istr!("ignoreWhite"), activation)?
                 .as_bool(activation.swf_version());
 
-            let result = xml.parse(activation, &text, ignore_whitespace);
-            if let Err(e) = result {
-                avm_warn!(activation, "XML parsing error: {}", e);
-            }
+            xml.parse(activation, &text, ignore_whitespace)?;
         }
     }
 
