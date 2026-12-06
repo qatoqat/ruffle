@@ -45,7 +45,7 @@ pub struct TranslationUnit<'gc>(Gc<'gc, TranslationUnitData<'gc>>);
 /// names preloaded. This roughly corresponds to the logical "loading" phase of
 /// ABC execution as documented in the AVM2 Overview. "Linking" takes place by
 /// constructing the appropriate runtime object for that item.
-#[derive(Clone, Collect)]
+#[derive(Collect)]
 #[collect(no_drop)]
 struct TranslationUnitData<'gc> {
     /// The domain that all scripts in the translation unit export defs to.
@@ -59,25 +59,25 @@ struct TranslationUnitData<'gc> {
     abc: Rc<AbcFile>,
 
     /// All classes loaded from the ABC's class list.
-    classes: Box<[OnceLock<Class<'gc>>]>,
+    classes: Slots<Class<'gc>>,
 
     /// All methods loaded from the ABC's method list.
-    methods: Box<[OnceLock<Method<'gc>>]>,
+    methods: Slots<Method<'gc>>,
 
     /// All scripts loaded from the ABC's scripts list.
     scripts: Box<[OnceLock<Script<'gc>>]>,
 
     /// All strings loaded from the ABC's strings list.
     /// They're lazy loaded and offset by 1, with the 0th element being always the empty string.
-    strings: Box<[OnceLock<AvmAtom<'gc>>]>,
+    strings: Slots<AvmAtom<'gc>>,
 
     /// All namespaces loaded from the ABC's scripts list.
-    namespaces: Box<[OnceLock<Namespace<'gc>>]>,
+    namespaces: Slots<Namespace<'gc>>,
 
     /// All multinames loaded from the ABC's multiname list
     /// Note that some of these may have a runtime (lazy) component.
     /// Make sure to check for that before using them.
-    multinames: Box<[OnceLock<Gc<'gc, Multiname<'gc>>>]>,
+    multinames: Slots<Gc<'gc, Multiname<'gc>>>,
 
     /// The movie that this TranslationUnit was loaded from.
     movie: SwfMovie<'gc>,
@@ -86,6 +86,57 @@ struct TranslationUnitData<'gc> {
     /// range into them instead of a copy.
     #[collect(require_static)]
     abc_bytes: Option<crate::tag_utils::SwfBytes>,
+}
+
+/// Slots per chunk of a `Slots` table.
+const SLOT_CHUNK: usize = 16;
+
+/// A table of lazily loaded items of an ABC file, by index. Slots are allocated 16 at a time
+/// when one of them is first filled: a unit loads only some of its classes, methods and
+/// constant-pool entries (often few: the playerglobal and a client's libraries), and those it
+/// loads are mostly near each other in the file (an ABC compiler writes a class's entries
+/// together).
+#[derive(Collect)]
+#[collect(no_drop)]
+struct Slots<T> {
+    chunks: Box<[OnceLock<Box<[OnceLock<T>; SLOT_CHUNK]>>]>,
+    len: u32,
+}
+
+impl<'gc, T: Copy + Collect<'gc>> Slots<T> {
+    fn new(len: usize) -> Self {
+        Self {
+            chunks: std::iter::repeat_with(OnceLock::new)
+                .take(len.div_ceil(SLOT_CHUNK))
+                .collect(),
+            len: len as u32,
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.len as usize
+    }
+
+    #[inline]
+    fn get(&self, i: usize) -> Option<T> {
+        let chunk = self.chunks.get(i / SLOT_CHUNK)?.get()?;
+        chunk[i % SLOT_CHUNK].get().copied()
+    }
+
+    /// Fills slot `i` (out of range: ignored). Panics if it was filled already.
+    fn set(this: &gc_arena::barrier::Write<Self>, i: usize, value: T) {
+        if i >= this.len() {
+            return;
+        }
+        let chunk = field!(this, Slots, chunks)
+            .as_deref()[i / SLOT_CHUNK]
+            .unlock()
+            .get_or_init(|| Box::new(std::array::from_fn(|_| OnceLock::new())));
+        // SAFETY: the chunk is owned by the table behind `this`, so the write barrier that gave
+        // `this` covers it.
+        let slot = unsafe { gc_arena::barrier::Write::assume(&chunk[i % SLOT_CHUNK]) };
+        slot.unlock().set(value).ok().expect("slot filled twice");
+    }
 }
 
 impl TranslationUnitData<'_> {
@@ -128,12 +179,12 @@ impl<'gc> TranslationUnit<'gc> {
         let this = TranslationUnitData {
             domain,
             name,
-            classes: repeat_n(OnceLock::new(), abc.classes.len()).collect(),
-            methods: repeat_n(OnceLock::new(), abc.methods.len()).collect(),
+            classes: Slots::new(abc.classes.len()),
+            methods: Slots::new(abc.method_count()),
             scripts: repeat_n(OnceLock::new(), abc.scripts.len()).collect(),
-            strings: repeat_n(OnceLock::new(), abc.constant_pool.strings.len() + 1).collect(),
-            namespaces: repeat_n(OnceLock::new(), abc.constant_pool.namespaces.len() + 1).collect(),
-            multinames: repeat_n(OnceLock::new(), abc.constant_pool.multinames.len() + 1).collect(),
+            strings: Slots::new(abc.constant_pool.strings.len() + 1),
+            namespaces: Slots::new(abc.constant_pool.namespaces.len() + 1),
+            multinames: Slots::new(abc.constant_pool.multiname_count() + 1),
             movie,
             abc,
             abc_bytes,
@@ -178,8 +229,7 @@ impl<'gc> TranslationUnit<'gc> {
     /// Manually set a loaded class in this TranslationUnit. This is useful for
     /// early class setup.
     pub fn set_class(self, mc: &Mutation<'gc>, index: usize, class: Class<'gc>) {
-        let classes = field!(Gc::write(mc, self.0), TranslationUnitData, classes).as_deref();
-        classes[index].unlock().set(class).unwrap();
+        Slots::set(field!(Gc::write(mc, self.0), TranslationUnitData, classes), index, class);
     }
 
     pub fn domain(self) -> Domain<'gc> {
@@ -198,6 +248,11 @@ impl<'gc> TranslationUnit<'gc> {
 
     pub fn abc_ref(&self) -> &AbcFile {
         &self.0.abc
+    }
+
+    /// The ABC bytes this unit's `AbcFile` was read from (empty if it was read owned).
+    pub fn abc_bytes(&self) -> &[u8] {
+        self.0.abc_bytes.as_deref().unwrap_or_default()
     }
 
     /// The bytecode of a method body of this unit's ABC file.
@@ -235,14 +290,13 @@ impl<'gc> TranslationUnit<'gc> {
         activation: &mut Activation<'_, 'gc>,
     ) -> Result<Method<'gc>, Error<'gc>> {
         let idx = method_index.0 as usize;
-        if let Some(method) = self.0.methods.get(idx).and_then(|m| m.get()) {
-            return Ok(*method);
+        if let Some(method) = self.0.methods.get(idx) {
+            return Ok(method);
         }
 
-        let write = Gc::write(activation.gc(), self.0);
-        let methods = field!(write, TranslationUnitData, methods).as_deref();
         let method = Method::from_method_index(self, method_index, is_function, activation)?;
-        methods[idx].unlock().set(method).unwrap();
+        let write = Gc::write(activation.gc(), self.0);
+        Slots::set(field!(write, TranslationUnitData, methods), idx, method);
         Ok(method)
     }
 
@@ -253,14 +307,13 @@ impl<'gc> TranslationUnit<'gc> {
         activation: &mut Activation<'_, 'gc>,
     ) -> Result<Class<'gc>, Error<'gc>> {
         let idx = class_index as usize;
-        if let Some(class) = self.0.classes.get(idx).and_then(|c| c.get()) {
-            return Ok(*class);
+        if let Some(class) = self.0.classes.get(idx) {
+            return Ok(class);
         }
 
-        let write = Gc::write(activation.gc(), self.0);
-        let classes = field!(write, TranslationUnitData, classes).as_deref();
         let class = Class::from_abc_index(self, class_index, activation)?;
-        classes[idx].unlock().set(class).unwrap();
+        let write = Gc::write(activation.gc(), self.0);
+        Slots::set(field!(write, TranslationUnitData, classes), idx, class);
 
         class.load_traits(activation, self, class_index)?;
 
@@ -348,8 +401,8 @@ impl<'gc> TranslationUnit<'gc> {
         activation: &mut Activation<'_, 'gc>,
     ) -> Result<AvmAtom<'gc>, Error<'gc>> {
         let idx = string_index.0 as usize;
-        if let Some(atom) = self.0.strings.get(idx).and_then(|a| a.get()) {
-            return Ok(*atom);
+        if let Some(atom) = self.0.strings.get(idx) {
+            return Ok(atom);
         }
 
         let raw = if idx == 0 {
@@ -365,8 +418,7 @@ impl<'gc> TranslationUnit<'gc> {
             .intern_wstr(ruffle_wstr::from_utf8_bytes(raw));
 
         let write = Gc::write(activation.gc(), self.0);
-        let strings = field!(write, TranslationUnitData, strings).as_deref();
-        strings[idx].unlock().set(atom).unwrap();
+        Slots::set(field!(write, TranslationUnitData, strings), idx, atom);
         Ok(atom)
     }
 
@@ -380,14 +432,13 @@ impl<'gc> TranslationUnit<'gc> {
         ns_index: Index<AbcNamespace>,
     ) -> Result<Namespace<'gc>, Error<'gc>> {
         let idx = ns_index.0 as usize;
-        if let Some(namespace) = self.0.namespaces.get(idx).and_then(|ns| ns.get()) {
-            return Ok(*namespace);
+        if let Some(namespace) = self.0.namespaces.get(idx) {
+            return Ok(namespace);
         }
 
-        let write = Gc::write(activation.gc(), self.0);
-        let namespaces = field!(write, TranslationUnitData, namespaces).as_deref();
         let namespace = Namespace::from_abc_namespace(activation, self, ns_index)?;
-        namespaces[idx].unlock().set(namespace).unwrap();
+        let write = Gc::write(activation.gc(), self.0);
+        Slots::set(field!(write, TranslationUnitData, namespaces), idx, namespace);
         Ok(namespace)
     }
 
@@ -399,15 +450,14 @@ impl<'gc> TranslationUnit<'gc> {
         multiname_index: Index<AbcMultiname>,
     ) -> Result<Gc<'gc, Multiname<'gc>>, Error<'gc>> {
         let idx = multiname_index.0 as usize;
-        if let Some(multiname) = self.0.multinames.get(idx).and_then(|mn| mn.get()) {
-            return Ok(*multiname);
+        if let Some(multiname) = self.0.multinames.get(idx) {
+            return Ok(multiname);
         }
 
-        let write = Gc::write(activation.gc(), self.0);
-        let multinames = field!(write, TranslationUnitData, multinames).as_deref();
         let multiname = Multiname::from_abc_index(activation, self, multiname_index)?;
         let multiname = Gc::new(activation.gc(), multiname);
-        multinames[idx].unlock().set(multiname).unwrap();
+        let write = Gc::write(activation.gc(), self.0);
+        Slots::set(field!(write, TranslationUnitData, multinames), idx, multiname);
         Ok(multiname)
     }
 

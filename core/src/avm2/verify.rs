@@ -68,7 +68,7 @@ pub fn verify_method<'gc>(
         .expect("Cannot verify non-native method without body!");
     let code: &[u8] = method.code();
 
-    let param_count = method.method().params.len();
+    let param_count = method.signature().len();
     let max_locals = body.num_locals;
 
     // Ensure there are enough local variables
@@ -533,14 +533,13 @@ fn create_activation_class<'gc>(
     method: Method<'gc>,
 ) -> Result<Option<Class<'gc>>, Error<'gc>> {
     let translation_unit = method.translation_unit();
-    let abc_method = method.method();
-    let body = method
-        .body()
-        .expect("Cannot verify non-native method without body!");
-
-    if abc_method.flags.contains(AbcMethodFlags::NEED_ACTIVATION) {
+    if method.flags().contains(AbcMethodFlags::NEED_ACTIVATION) {
+        let abc_method = method.method();
+        let body = method
+            .body()
+            .expect("Cannot verify non-native method without body!");
         let activation_class =
-            Class::for_activation(activation, translation_unit, abc_method, body)?;
+            Class::for_activation(activation, translation_unit, &abc_method, &body)?;
 
         Ok(Some(activation_class))
     } else {

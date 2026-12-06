@@ -110,11 +110,7 @@ pub fn eliminate_dead_stores<'gc>(
     // of blocks.
     let (block_list, op_index_to_block_index_table) = assemble_blocks(code_slice, jump_targets);
 
-    let method_body = method
-        .body()
-        .expect("Cannot verify non-native method without body!");
-
-    let entry_state = Locals::new(method_body.num_locals as usize);
+    let entry_state = Locals::new(method.num_locals() as usize);
 
     // A map associating the op index of a store to whether that store is known
     // to be live.

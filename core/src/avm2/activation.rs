@@ -295,16 +295,13 @@ impl<'a, 'gc> Activation<'a, 'gc> {
     ) -> ArrayObject<'gc> {
         let all_arguments = self.collect_all_arguments(signature, user_arguments);
 
-        let args_array = if method.method().flags.contains(AbcMethodFlags::NEED_REST) {
+        let args_array = if method.flags().contains(AbcMethodFlags::NEED_REST) {
             if let Some(rest_args) = all_arguments.get(signature.len()..) {
                 ArrayStorage::from_args(rest_args)
             } else {
                 ArrayStorage::new(0)
             }
-        } else if method
-            .method()
-            .flags
-            .contains(AbcMethodFlags::NEED_ARGUMENTS)
+        } else if method.flags().contains(AbcMethodFlags::NEED_ARGUMENTS)
         {
             ArrayStorage::from_args(&all_arguments[..user_arguments.len()])
         } else {
@@ -313,10 +310,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
 
         let args_object = ArrayObject::from_storage(self.context, args_array);
 
-        if method
-            .method()
-            .flags
-            .contains(AbcMethodFlags::NEED_ARGUMENTS)
+        if method.flags().contains(AbcMethodFlags::NEED_ARGUMENTS)
         {
             let string_callee = istr!(self, "callee");
             let callee = callee
@@ -346,11 +340,9 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         callee: Option<FunctionObject<'gc>>,
         caller_dxns: Option<AvmString<'gc>>,
     ) -> Result<(), Error<'gc>> {
-        let body = method
-            .body()
-            .expect("Cannot execute non-native method without body");
+        assert!(method.has_body(), "Cannot execute non-native method without body");
 
-        let num_locals = body.num_locals as usize;
+        let num_locals = method.num_locals() as usize;
 
         if let Some(bound_class) = method.bound_class() {
             assert!(this.is_of_type(bound_class));
@@ -894,8 +886,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
                     }
 
                     // Reset stack pointer to the first stack entry.
-                    let body = method.body().expect("non-native method should have a body");
-                    self.stack.set_stack_pointer(body.num_locals as usize);
+                    self.stack.set_stack_pointer(method.num_locals() as usize);
 
                     self.push_stack(error);
                     self.clear_scope();

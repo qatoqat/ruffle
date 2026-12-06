@@ -107,8 +107,16 @@ struct MethodData<'gc> {
     /// The ABC method this function uses.
     abc_method: u32,
 
-    /// The ABC method body this function uses.
-    abc_method_body: Option<u32>,
+    /// The ABC method body this function uses (`u32::MAX` without one).
+    abc_method_body: u32,
+
+    /// The body's `max_stack` and `num_locals`, needed on every call (the ABC method and body
+    /// are parsed again from the unit's bytes when wanted otherwise).
+    max_stack: u32,
+    num_locals: u32,
+
+    /// The ABC method's flags.
+    flags: AbcMethodFlags,
 
     method_kind: MethodKind<'gc>,
 
@@ -152,6 +160,10 @@ struct BoundCache<'gc> {
     /// number's bits): traced weakly too, a live closure holding its receiver.
     primitives: HashMap<(u8, u64), FunctionObjectWeak<'gc>>,
 }
+
+// 112 B before the cached body header and flags; with them 120 B, whose Gc box (16 B header)
+// still takes the same 144 B glibc chunk (a request of up to 136 B).
+const _: () = assert!(std::mem::size_of::<MethodData<'static>>() <= 120);
 
 unsafe impl<'gc> Collect<'gc> for MethodData<'gc> {
     fn trace<C: Trace<'gc>>(&self, cc: &mut C) {
@@ -198,11 +210,14 @@ impl<'gc> Method<'gc> {
         let method_index = abc_method.0 as usize;
         let abc = txunit.abc();
 
-        let Some(method) = abc.methods.get(method_index) else {
+        let Some(method) = abc
+            .method_in(method_index, txunit.abc_bytes())
+            .map_err(|_| make_error_1107(activation))?
+        else {
             return Err(make_error_1027(
                 activation,
                 abc_method,
-                abc.methods.len() as u32,
+                abc.method_count() as u32,
             ));
         };
 
@@ -213,7 +228,13 @@ impl<'gc> Method<'gc> {
 
         let return_type = txunit.pool_multiname_static_any(activation, method.return_type)?;
 
-        let abc_method_body = method.body.map(|b| b.0);
+        let abc_method_body = method.body.map_or(u32::MAX, |b| b.0);
+        let header = match method.body {
+            Some(b) => abc
+                .method_body_header_in(b.0 as usize, txunit.abc_bytes())
+                .map_err(|_| make_error_1107(activation))?,
+            None => None,
+        };
 
         let mut all_params_unchecked = true;
         for param in &signature {
@@ -257,6 +278,9 @@ impl<'gc> Method<'gc> {
                 txunit,
                 abc_method: abc_method.0,
                 abc_method_body,
+                max_stack: header.map_or(0, |h| h.max_stack),
+                num_locals: header.map_or(0, |h| h.num_locals),
+                flags: method.flags,
                 method_kind,
                 signature: signature.into_boxed_slice(),
                 return_type,
@@ -283,9 +307,20 @@ impl<'gc> Method<'gc> {
         self.0.abc_method
     }
 
-    /// Get a reference to the ABC method entry this refers to.
-    pub fn method(&self) -> &AbcMethod {
-        &self.0.txunit.abc_ref().methods[self.0.abc_method as usize]
+    /// The ABC method entry this refers to (parsed again from the unit's bytes).
+    pub fn method(&self) -> Cow<'_, AbcMethod> {
+        self.0
+            .txunit
+            .abc_ref()
+            .method_in(self.0.abc_method as usize, self.0.txunit.abc_bytes())
+            .ok()
+            .flatten()
+            .expect("method was read when loaded")
+    }
+
+    /// The ABC method's flags.
+    pub fn flags(self) -> AbcMethodFlags {
+        self.0.flags
     }
 
     /// Get a reference to the SwfMovie this method came from.
@@ -293,21 +328,52 @@ impl<'gc> Method<'gc> {
         self.0.txunit.movie()
     }
 
-    /// Get a reference to the ABC method body entry this refers to.
+    /// The ABC method body entry this refers to (parsed again from the unit's bytes).
     ///
     /// Some methods do not have bodies; this returns `None` in that case.
-    pub fn body(&self) -> Option<&AbcMethodBody> {
-        if let Some(abc_method_body) = self.0.abc_method_body {
-            self.0.txunit.abc_ref().method_bodies.get(abc_method_body as usize)
-        } else {
-            None
+    pub fn body(&self) -> Option<Cow<'_, AbcMethodBody>> {
+        if !self.has_body() {
+            return None;
         }
+        self.0
+            .txunit
+            .abc_ref()
+            .method_body_in(self.0.abc_method_body as usize, self.0.txunit.abc_bytes())
+            .ok()
+            .flatten()
+    }
+
+    /// Whether this method has a body.
+    #[inline]
+    pub fn has_body(self) -> bool {
+        self.0.abc_method_body != u32::MAX
+    }
+
+    /// The body's `max_stack` (0 without one).
+    #[inline]
+    pub fn max_stack(self) -> u32 {
+        self.0.max_stack
+    }
+
+    /// The body's `num_locals` (0 without one).
+    #[inline]
+    pub fn num_locals(self) -> u32 {
+        self.0.num_locals
     }
 
     /// The bytecode of this method's body (empty without one).
     pub fn code(&self) -> &[u8] {
+        let unit = &self.0.txunit;
         match self.body() {
-            Some(body) => self.0.txunit.body_code(body),
+            Some(Cow::Borrowed(body)) => unit.body_code(body),
+            Some(Cow::Owned(body)) => match body.code {
+                swf::avm2::types::MethodCode::Range(start, end) => unit
+                    .abc_bytes()
+                    .get(start as usize..end as usize)
+                    .unwrap_or_default(),
+                // An owned body is only in an owned `AbcFile` (borrowed above).
+                swf::avm2::types::MethodCode::Owned(_) => &[],
+            },
             None => &[],
         }
     }
@@ -397,20 +463,20 @@ impl<'gc> Method<'gc> {
     ///
     /// Variadic methods shove excess parameters into a final register.
     pub fn is_variadic(self) -> bool {
-        self.method()
+        self.0
             .flags
             .intersects(AbcMethodFlags::NEED_ARGUMENTS | AbcMethodFlags::NEED_REST)
     }
 
     /// Check if this method needs `arguments`.
     pub fn needs_arguments_object(self) -> bool {
-        self.method().flags.contains(AbcMethodFlags::NEED_ARGUMENTS)
+        self.0.flags.contains(AbcMethodFlags::NEED_ARGUMENTS)
     }
 
     /// Check if this method sets the default XML namespace (uses dxns/dxnslate opcodes).
     /// Methods with this flag are allowed to use the dxns and dxnslate opcodes.
     pub fn sets_dxns(self) -> bool {
-        self.method().flags.contains(AbcMethodFlags::SET_DXNS)
+        self.0.flags.contains(AbcMethodFlags::SET_DXNS)
     }
 
     pub fn method_kind(&self) -> &MethodKind<'gc> {

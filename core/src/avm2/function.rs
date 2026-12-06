@@ -312,7 +312,7 @@ pub fn exec<'gc>(
             result
         }
         MethodKind::Bytecode { .. } => {
-            if method.body().is_none() {
+            if !method.has_body() {
                 return Err(make_error_1001(activation, method));
             }
 

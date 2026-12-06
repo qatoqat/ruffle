@@ -58,6 +58,9 @@ impl<'a> Reader<'a> {
         let major_version = self.read_u16()?;
         let constant_pool = self.read_constant_pool()?;
 
+        if self.ranges {
+            return self.read_ranged_rest(major_version, minor_version, constant_pool);
+        }
         let mut methods = self.read_vec_with_len(Self::read_method)?;
         let metadata = self.read_vec_with_len(Self::read_metadata_entry)?;
         let instances = self.read_vec_with_len(Self::read_instance)?;
@@ -91,6 +94,69 @@ impl<'a> Reader<'a> {
             classes,
             scripts,
             method_bodies,
+            method_refs: Vec::new(),
+            method_body_offsets: Vec::new(),
+        })
+    }
+
+    /// The offset of the read position in the data the reader started on.
+    fn offset(&self) -> u32 {
+        (self.input.as_ptr() as usize - self.base.as_ptr() as usize) as u32
+    }
+
+    /// The rest of a ranged read: method infos and bodies are checked and kept as offsets.
+    fn read_ranged_rest(
+        &mut self,
+        major_version: u16,
+        minor_version: u16,
+        constant_pool: ConstantPool,
+    ) -> Result<AbcFile> {
+        let mut method_refs = self.read_vec_with_len(|this| {
+            let pos = this.offset();
+            this.read_method()?;
+            Ok(MethodRef {
+                pos,
+                body: u32::MAX,
+            })
+        })?;
+        let metadata = self.read_vec_with_len(Self::read_metadata_entry)?;
+        let instances = self.read_vec_with_len(Self::read_instance)?;
+        let classes = self.read_vec(instances.len(), Self::read_class)?;
+        let scripts = self.read_vec_with_len(Self::read_script)?;
+        let num_bodies = self.read_u30()? as usize;
+        let mut method_body_offsets = Vec::with_capacity(num_bodies.min(self.input.len()));
+        for body_idx in 0..num_bodies {
+            let pos = self.offset();
+            let method = self.read_method_body()?.method;
+            let method_count = method_refs.len() as u32;
+            let Some(dst) = method_refs.get_mut(method.0 as usize) else {
+                return Err(AbcParseError::MethodInfoOutOfBounds {
+                    method_count,
+                    method_index: method,
+                });
+            };
+            if dst.body != u32::MAX {
+                return Err(AbcParseError::DuplicateMethodBody {
+                    method_index: method,
+                });
+            }
+            dst.body = body_idx as u32;
+            method_body_offsets.push(pos);
+        }
+
+        Ok(AbcFile {
+            major_version,
+            minor_version,
+
+            constant_pool,
+            methods: Vec::new(),
+            metadata,
+            instances,
+            classes,
+            scripts,
+            method_bodies: Vec::new(),
+            method_refs,
+            method_body_offsets,
         })
     }
 
@@ -160,6 +226,23 @@ impl<'a> Reader<'a> {
 
     fn read_namespace_set(&mut self) -> Result<NamespaceSet> {
         Ok(self.read_vec_with_len(Self::read_index)?.into_boxed_slice())
+    }
+
+    /// A multiname, with the parameter list of a `TypeName` (whose `parameters` is then 0).
+    pub fn read_multiname_with_params(
+        &mut self,
+    ) -> Result<(Multiname, Option<Vec<Index<Multiname>>>)> {
+        let mut params = Vec::new();
+        let multiname = self.read_multiname(&mut params)?;
+        let params = params.pop().map(Vec::from);
+        let multiname = match multiname {
+            Multiname::TypeName { base_type, .. } => Multiname::TypeName {
+                base_type,
+                parameters: 0,
+            },
+            other => other,
+        };
+        Ok((multiname, params))
     }
 
     fn read_multiname(
@@ -239,8 +322,17 @@ impl<'a> Reader<'a> {
         let namespaces = read_vec_with_len_sub_1(self, Self::read_namespace)?;
         let namespace_sets = read_vec_with_len_sub_1(self, Self::read_namespace_set)?;
         let mut type_parameters = Vec::new();
-        let multinames =
-            read_vec_with_len_sub_1(self, |this| this.read_multiname(&mut type_parameters))?;
+        let mut multiname_offsets = Vec::new();
+        let multinames = if self.ranges {
+            multiname_offsets = read_vec_with_len_sub_1(self, |this| {
+                let pos = this.offset();
+                this.read_multiname_with_params()?;
+                Ok(pos)
+            })?;
+            Vec::new()
+        } else {
+            read_vec_with_len_sub_1(self, |this| this.read_multiname(&mut type_parameters))?
+        };
         type_parameters.shrink_to_fit();
 
         Ok(ConstantPool {
@@ -252,10 +344,11 @@ impl<'a> Reader<'a> {
             namespace_sets,
             multinames,
             type_parameters,
+            multiname_offsets,
         })
     }
 
-    fn read_method(&mut self) -> Result<Method> {
+    pub fn read_method(&mut self) -> Result<Method> {
         let num_params = self.read_u30()?;
         let return_type = self.read_index()?;
         let mut params = self.read_vec(num_params as usize, |this| {
@@ -470,7 +563,18 @@ impl<'a> Reader<'a> {
         })
     }
 
-    fn read_method_body(&mut self) -> Result<MethodBody> {
+    /// The fixed fields at the start of a method body.
+    pub fn read_method_body_header(&mut self) -> Result<MethodBodyHeader> {
+        let _method: Index<Method> = self.read_index()?;
+        Ok(MethodBodyHeader {
+            max_stack: self.read_u30()?,
+            num_locals: self.read_u30()?,
+            init_scope_depth: self.read_u30()?,
+            max_scope_depth: self.read_u30()?,
+        })
+    }
+
+    pub fn read_method_body(&mut self) -> Result<MethodBody> {
         let method = self.read_index()?;
         let max_stack = self.read_u30()?;
         let num_locals = self.read_u30()?;
@@ -895,6 +999,42 @@ pub mod tests {
                 parsed, abc_file,
                 "Incorrectly parsed ABC.\nRead:\n{parsed:?}\n\nExpected:\n{abc_file:?}",
             );
+        }
+    }
+
+    #[test]
+    fn read_abc_ranged_methods() {
+        for (_, abc_file, bytes) in test_data::avm2_tests() {
+            let ranged = Reader::new_ranged(&bytes[..]).read().unwrap();
+            assert!(ranged.methods.is_empty() && ranged.method_bodies.is_empty());
+            assert_eq!(ranged.method_count(), abc_file.methods.len());
+            for (i, method) in abc_file.methods.iter().enumerate() {
+                let m = ranged.method_in(i, &bytes).unwrap().unwrap();
+                assert_eq!(*m, *method);
+                assert_eq!(ranged.method_body_index(i), method.body.map(|b| b.0));
+            }
+            let pool = &abc_file.constant_pool;
+            assert_eq!(ranged.constant_pool.multiname_count(), pool.multinames.len());
+            for (i, mn) in pool.multinames.iter().enumerate() {
+                let r = ranged.constant_pool.multiname_in(i, &bytes).unwrap().unwrap();
+                if !matches!(mn, Multiname::TypeName { .. }) {
+                    assert_eq!(*r, *mn);
+                }
+                assert_eq!(
+                    ranged.constant_pool.type_parameters_in(i, &bytes).unwrap(),
+                    pool.type_parameters_in(i, &[]).unwrap()
+                );
+            }
+            for (i, body) in abc_file.method_bodies.iter().enumerate() {
+                let b = ranged.method_body_in(i, &bytes).unwrap().unwrap();
+                assert_eq!(b.code.get_in(&bytes), body.code.owned());
+                assert_eq!((b.method, b.max_stack, b.num_locals), (body.method, body.max_stack, body.num_locals));
+                let h = ranged.method_body_header_in(i, &bytes).unwrap().unwrap();
+                assert_eq!(
+                    (h.max_stack, h.num_locals, h.init_scope_depth, h.max_scope_depth),
+                    (body.max_stack, body.num_locals, body.init_scope_depth, body.max_scope_depth)
+                );
+            }
         }
     }
 

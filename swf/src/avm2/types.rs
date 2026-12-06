@@ -12,6 +12,94 @@ pub struct AbcFile {
     pub classes: Vec<Class>,
     pub scripts: Vec<Script>,
     pub method_bodies: Vec<MethodBody>,
+    /// With `Reader::new_ranged`, `methods` and `method_bodies` stay empty: each method info is
+    /// kept as where it is in the data read (and its body's index), each body as its offset,
+    /// and parsed again when wanted (`method_in`, `method_body_in`). A loaded method is read
+    /// once, and most methods of a client's libraries never are.
+    pub method_refs: Vec<MethodRef>,
+    /// With `Reader::new_ranged`: the offset of each method body in the data read.
+    pub method_body_offsets: Vec<u32>,
+}
+
+/// A method info of a ranged read: where it is in the data read, and its body's index
+/// (`u32::MAX` without one).
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct MethodRef {
+    pub pos: u32,
+    pub body: u32,
+}
+
+/// The fixed fields at the start of a method body.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct MethodBodyHeader {
+    pub max_stack: u32,
+    pub num_locals: u32,
+    pub init_scope_depth: u32,
+    pub max_scope_depth: u32,
+}
+
+impl AbcFile {
+    /// The number of method infos.
+    pub fn method_count(&self) -> usize {
+        self.methods.len() + self.method_refs.len()
+    }
+
+    /// The index of method `i`'s body, if it has one.
+    pub fn method_body_index(&self, i: usize) -> Option<u32> {
+        if let Some(r) = self.method_refs.get(i) {
+            return (r.body != u32::MAX).then_some(r.body);
+        }
+        self.methods.get(i)?.body.map(|b| b.0)
+    }
+
+    /// Method info `i`, given the ABC bytes a ranged file was read from (ignored when owned).
+    pub fn method_in<'a>(
+        &'a self,
+        i: usize,
+        abc: &[u8],
+    ) -> Result<Option<std::borrow::Cow<'a, Method>>, crate::error::AbcParseError> {
+        if let Some(r) = self.method_refs.get(i) {
+            let mut reader = crate::avm2::read::Reader::new_ranged(abc);
+            reader.seek_absolute(abc, r.pos as usize);
+            let mut method = reader.read_method()?;
+            method.body = (r.body != u32::MAX).then(|| Index::new(r.body));
+            return Ok(Some(std::borrow::Cow::Owned(method)));
+        }
+        Ok(self.methods.get(i).map(std::borrow::Cow::Borrowed))
+    }
+
+    /// Method body `i`, given the ABC bytes a ranged file was read from (ignored when owned).
+    pub fn method_body_in<'a>(
+        &'a self,
+        i: usize,
+        abc: &[u8],
+    ) -> Result<Option<std::borrow::Cow<'a, MethodBody>>, crate::error::AbcParseError> {
+        if let Some(&pos) = self.method_body_offsets.get(i) {
+            let mut reader = crate::avm2::read::Reader::new_ranged(abc);
+            reader.seek_absolute(abc, pos as usize);
+            return Ok(Some(std::borrow::Cow::Owned(reader.read_method_body()?)));
+        }
+        Ok(self.method_bodies.get(i).map(std::borrow::Cow::Borrowed))
+    }
+
+    /// The fixed fields of method body `i` (see `method_body_in`).
+    pub fn method_body_header_in(
+        &self,
+        i: usize,
+        abc: &[u8],
+    ) -> Result<Option<MethodBodyHeader>, crate::error::AbcParseError> {
+        if let Some(&pos) = self.method_body_offsets.get(i) {
+            let mut reader = crate::avm2::read::Reader::new(abc);
+            reader.seek_absolute(abc, pos as usize);
+            return reader.read_method_body_header().map(Some);
+        }
+        Ok(self.method_bodies.get(i).map(|b| MethodBodyHeader {
+            max_stack: b.max_stack,
+            num_locals: b.num_locals,
+            init_scope_depth: b.init_scope_depth,
+            max_scope_depth: b.max_scope_depth,
+        }))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -26,6 +114,55 @@ pub struct ConstantPool {
     /// The parameter lists of `Multiname::TypeName`s, kept out of line so that a `Multiname`
     /// is 12 bytes.
     pub type_parameters: Vec<Box<[Index<Multiname>]>>,
+    /// With `Reader::new_ranged`, `multinames` and `type_parameters` stay empty: each
+    /// multiname is kept as its offset in the data read and parsed again when wanted
+    /// (`multiname_in`; a loaded multiname is read once, and most never are).
+    pub multiname_offsets: Vec<u32>,
+}
+
+impl ConstantPool {
+    /// The number of multinames (without the implicit 0th).
+    pub fn multiname_count(&self) -> usize {
+        self.multinames.len() + self.multiname_offsets.len()
+    }
+
+    /// Multiname `i` (0-based: pool index `i + 1`), given the ABC bytes a ranged pool was read
+    /// from (ignored when owned). The `parameters` of a ranged `TypeName` mean nothing: use
+    /// `type_parameters_in`.
+    pub fn multiname_in<'a>(
+        &'a self,
+        i: usize,
+        abc: &[u8],
+    ) -> Result<Option<std::borrow::Cow<'a, Multiname>>, crate::error::AbcParseError> {
+        if let Some(&pos) = self.multiname_offsets.get(i) {
+            let mut reader = crate::avm2::read::Reader::new(abc);
+            reader.seek_absolute(abc, pos as usize);
+            let (multiname, _) = reader.read_multiname_with_params()?;
+            return Ok(Some(std::borrow::Cow::Owned(multiname)));
+        }
+        Ok(self.multinames.get(i).map(std::borrow::Cow::Borrowed))
+    }
+
+    /// The parameters of multiname `i` (0-based), if it is a `TypeName` (see `multiname_in`).
+    pub fn type_parameters_in<'a>(
+        &'a self,
+        i: usize,
+        abc: &[u8],
+    ) -> Result<Option<std::borrow::Cow<'a, [Index<Multiname>]>>, crate::error::AbcParseError> {
+        if let Some(&pos) = self.multiname_offsets.get(i) {
+            let mut reader = crate::avm2::read::Reader::new(abc);
+            reader.seek_absolute(abc, pos as usize);
+            let (_, params) = reader.read_multiname_with_params()?;
+            return Ok(params.map(std::borrow::Cow::Owned));
+        }
+        Ok(match self.multinames.get(i) {
+            Some(Multiname::TypeName { parameters, .. }) => self
+                .type_parameters
+                .get(*parameters as usize)
+                .map(|p| std::borrow::Cow::Borrowed(&p[..])),
+            _ => None,
+        })
+    }
 }
 
 /// All constant-pool strings: stored in one buffer, or, when read with `Reader::new_ranged`, as

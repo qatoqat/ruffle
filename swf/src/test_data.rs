@@ -2824,6 +2824,7 @@ pub fn avm2_tests() -> Vec<Avm2TestData> {
                     },
                 ],
                 type_parameters: vec![],
+                multiname_offsets: vec![],
             },
             methods: vec![
                 Method {
@@ -2877,6 +2878,8 @@ pub fn avm2_tests() -> Vec<Avm2TestData> {
                     rare: None,
                 },
             ],
+            method_refs: vec![],
+            method_body_offsets: vec![],
         },
         read_abc_from_file("tests/swfs/Avm2Dummy.swf"),
     )]

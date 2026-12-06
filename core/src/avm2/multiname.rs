@@ -196,18 +196,21 @@ impl<'gc> Multiname<'gc> {
     ) -> Result<Self, Error<'gc>> {
         let mc = activation.gc();
 
-        let multinames = &translation_unit.abc().constant_pool.multinames;
+        let abc = translation_unit.abc();
+        let pool = &abc.constant_pool;
+        let count = pool.multiname_count();
 
         if multiname_index.0 == 0 {
-            return Err(make_error_1032(activation, 0, multinames.len()));
+            return Err(make_error_1032(activation, 0, count));
         }
 
         let idx = multiname_index.0 as usize;
-        let abc_multiname = multinames
-            .get(idx - 1)
-            .ok_or_else(|| make_error_1032(activation, idx, multinames.len()))?;
+        let abc_multiname = pool
+            .multiname_in(idx - 1, translation_unit.abc_bytes())
+            .map_err(|_| make_error_1107(activation))?
+            .ok_or_else(|| make_error_1032(activation, idx, count))?;
 
-        let mut multiname = match abc_multiname {
+        let mut multiname = match &*abc_multiname {
             AbcMultiname::QName { namespace, name } | AbcMultiname::QNameA { namespace, name } => {
                 Self {
                     ns: NamespaceSet::single(
@@ -258,22 +261,14 @@ impl<'gc> Multiname<'gc> {
                 param: None,
                 flags: MultinameFlags::HAS_LAZY_NAME | MultinameFlags::HAS_MULTIPLE_NS,
             },
-            AbcMultiname::TypeName {
-                base_type,
-                parameters,
-            } => {
+            AbcMultiname::TypeName { base_type, .. } => {
                 let mut base = translation_unit
                     .pool_multiname_static(activation, *base_type)?
                     .deref()
                     .clone();
 
-                let param = match translation_unit
-                    .abc_ref()
-                    .constant_pool
-                    .type_parameters
-                    .get(*parameters as usize)
-                {
-                    Some(params) if params.len() == 1 => params[0],
+                let param = match pool.type_parameters_in(idx - 1, translation_unit.abc_bytes()) {
+                    Ok(Some(params)) if params.len() == 1 => params[0],
                     _ => return Err(make_error_1107(activation)),
                 };
 
@@ -283,7 +278,7 @@ impl<'gc> Multiname<'gc> {
         };
 
         if matches!(
-            abc_multiname,
+            &*abc_multiname,
             AbcMultiname::QNameA { .. }
                 | AbcMultiname::RTQNameA { .. }
                 | AbcMultiname::RTQNameLA
