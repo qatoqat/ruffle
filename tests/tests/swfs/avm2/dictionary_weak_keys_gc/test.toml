@@ -1,0 +1,15 @@
+# The test runner frees everything unreachable after each tick (System.gc() does nothing in Ruffle).
+# The expected output was not made with Flash Player. What it should do there:
+# - known from avmplus (WeakKeyHashtable, DictionaryObject::init): everything but the two below.
+# - Ruffle differs on purpose: "function keys" would be 0 in Flash after a collection (Ruffle holds
+#   them strongly, see `is_weak_key` in dictionary_object.rs).
+# - unverified: "Vector class key" (avmplus caches the class strongly, so it should stay).
+num_ticks = 6
+gc = "every_tick"
+
+[[compilers]]
+type = "Asc"
+target = "test.swf"
+class = "Test"
+scripts = ["Test.as"]
+swf_version = 15

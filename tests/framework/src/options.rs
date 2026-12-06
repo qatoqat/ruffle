@@ -126,6 +126,18 @@ impl TestSharedOptions {
     }
 }
 
+/// How a test collects garbage, if not at the player's own pace.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "clap", derive(clap::ValueEnum))]
+pub enum GcMode {
+    /// Free everything unreachable after each tick.
+    EveryTick,
+
+    /// Never let the collector sleep, so that scripts run in all of its phases.
+    Incremental,
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct TestOptions {
@@ -143,6 +155,7 @@ pub struct TestOptions {
     pub tick_rate: Option<f64>,
     pub output_path: String,
     pub sleep_to_meet_frame_rate: bool,
+    pub gc: Option<GcMode>,
     pub image_comparisons: HashMap<String, ImageComparison>,
     pub audio_assertions: HashMap<String, AudioAssertion>,
     pub log_warnings: bool,
@@ -168,6 +181,7 @@ impl Default for TestOptions {
             tick_rate: None,
             output_path: "output.txt".to_string(),
             sleep_to_meet_frame_rate: false,
+            gc: None,
             image_comparisons: Default::default(),
             audio_assertions: Default::default(),
             log_warnings: true,

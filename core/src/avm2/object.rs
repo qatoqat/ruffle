@@ -22,7 +22,7 @@ use crate::display_object::DisplayObject;
 use crate::html::TextFormat;
 use crate::streams::NetStream;
 use crate::string::AvmString;
-use gc_arena::{Collect, Gc, GcWeak, Mutation};
+use gc_arena::{Collect, Finalization, Gc, GcWeak, Mutation};
 use ruffle_macros::enum_trait_object;
 use std::cell::{Ref, RefMut};
 use std::fmt::Debug;
@@ -945,6 +945,13 @@ macro_rules! define_weak_enum {
                 }
             }
 
+            /// Whether this collection found the object dead (or an earlier one dropped it).
+            $vis fn is_dead(self, fc: &Finalization<'gc>) -> bool {
+                match self {
+                    $( Self::$variant(o) => o.0.is_dead(fc), )*
+                }
+            }
+
             $vis fn upgrade(self, mc: &Mutation<'gc>) -> Option<$strong_enum<'gc>> {
                 match self {
                     $( Self::$variant(o) => $strong_enum::$variant($variant(o.0.upgrade(mc)?)).into(), )*
@@ -1020,6 +1027,22 @@ define_weak_enum! {
         Matrix3DObject(Matrix3DObjectWeak<'gc>),
         CollatorObject(CollatorObjectWeak<'gc>),
         TimerObject(TimerObjectWeak<'gc>),
+    }
+}
+
+// By address, which stays taken (even once the object is dropped) for as long as a traced weak
+// pointer refers to it: two equal `WeakObject`s always mean the same object.
+impl PartialEq for WeakObject<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self.as_ptr(), other.as_ptr())
+    }
+}
+
+impl Eq for WeakObject<'_> {}
+
+impl Hash for WeakObject<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.as_ptr().hash(state);
     }
 }
 

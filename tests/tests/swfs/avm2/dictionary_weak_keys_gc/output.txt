@@ -1,0 +1,34 @@
+// before any collection
+weak: 2, live key: live value, in: true
+strong: 1
+value refers to its key: 1
+  same key: true self
+function keys: 2, method: method
+mixed: 5, 1,2,3,5
+Vector class key: vector
+loop: 20
+read from AMF: 2
+// after a collection
+weak: 1, live key: live value, in: true
+strong: 1
+value refers to its key: 1
+  same key: true self
+function keys: 2, method: method
+mixed: 4, 1,2,3,5
+Vector class key: vector
+loop: 10
+read from AMF: 0
+deleted 10, ids 90, left 0
+set again: 11
+// after another collection
+weak: 2, live key: live value, in: true
+strong: 2
+value refers to its key: 0
+function keys: 2, method: method
+mixed: 4, 1,2,3,5
+Vector class key: vector
+loop: 10
+read from AMF: 0
+late: late value
+// all keys released
+weak: 0, loop: 0, mixed: 3

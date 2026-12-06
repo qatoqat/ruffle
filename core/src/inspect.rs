@@ -458,6 +458,11 @@ pub fn walk(player: &mut Player, depth: usize) -> (String, String) {
             dump(context, *orphan, Some(i), 0, depth, &mut out);
             nodes += out.lines().count() - before;
         }
+        // Weak-keyed Dictionaries: how many, and their entries.
+        let dicts = &context.avm2.weak_key_dicts;
+        let live_dicts = dicts.iter().filter_map(|d| d.0.upgrade(context.gc()));
+        let entries: usize = live_dicts.map(|d| crate::avm2::object::DictionaryObject(d).weak_len()).sum();
+        let _ = writeln!(out, "weak_dicts={} entries={entries}", dicts.len());
         // AVM1 clips the AVM2 frame passes walk into (AVM2 content is, or once was, inside).
         fn flagged<'gc>(o: DisplayObject<'gc>, out: &mut String, n: &mut usize) {
             if !o.movie().is_action_script_3() && !o.avm1_only() {

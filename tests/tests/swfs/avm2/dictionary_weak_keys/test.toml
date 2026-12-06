@@ -1,2 +1,3 @@
 num_ticks = 25
-known_failure = true
+# The output was recorded after Flash Player collected the dead keys.
+gc = "every_tick"

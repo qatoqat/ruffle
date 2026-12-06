@@ -10,7 +10,7 @@ use clap::Parser;
 use libtest_mimic::{Arguments, Trial};
 use ruffle_fs_tests_runner::FsTestsRunner;
 use ruffle_test_framework::environment::CompileMode;
-use ruffle_test_framework::options::TestOptions;
+use ruffle_test_framework::options::{GcMode, TestOptions};
 use ruffle_test_framework::runner::TestStatus;
 use ruffle_test_framework::test::Test;
 use ruffle_test_framework::vfs::VfsPath;
@@ -40,6 +40,10 @@ struct RuffleTestOpts {
     /// (asc-rs' corpus runner runs a test on a copy holding its own SWF)
     #[clap(long)]
     root_dir: Option<PathBuf>,
+
+    /// Collect garbage this way in every test that doesn't set its own `gc`
+    #[clap(long)]
+    gc: Option<GcMode>,
 }
 
 fn main() {
@@ -155,9 +159,10 @@ fn load_test_dir<'a>(test_dir: &'a VfsPath, name: &'a str) -> impl Iterator<Item
 fn trial_for_test(
     env: &Arc<NativeEnvironment>,
     opts: &RuffleTestOpts,
-    test: Test,
+    mut test: Test,
     list_only: bool,
 ) -> Trial {
+    test.options.gc = test.options.gc.or(opts.gc);
     let ignore = !test.should_run(opts.ignore_known_failures, !list_only, env.as_ref());
 
     // Put extra info into the test 'kind' instead of appending it to the test name,

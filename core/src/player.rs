@@ -2679,6 +2679,7 @@ impl Player {
                     return true;
                 }
                 data.borrow_mut(fc).library.drop_dead_movies(fc);
+                data.borrow_mut(fc).avm2.drop_dead_dictionary_keys(fc);
                 if let Some(defs) = data.borrow().avm2.try_class_defs() {
                     defs.generic_vector.drop_dead_applications(fc);
                 }

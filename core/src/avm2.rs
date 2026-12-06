@@ -13,7 +13,7 @@ use crate::avm2::globals::{
     init_native_system_classes,
 };
 use crate::avm2::method::{Method, NativeMethodImpl};
-use crate::avm2::object::{FunctionObject, WorkerObject};
+use crate::avm2::object::{DictionaryObject, DictionaryObjectWeak, FunctionObject, WorkerObject};
 use crate::avm2::scope::ScopeChain;
 use crate::avm2::script::{Script, TranslationUnit};
 use crate::avm2::stack::Stack;
@@ -176,6 +176,10 @@ pub struct Avm2<'gc> {
     /// currently present on the display list. This list keeps track of that.
     broadcast_list: FnvHashMap<AvmString<'gc>, Vec<WeakObject<'gc>>>,
 
+    /// The dictionaries made with `weakKeys`, so that each collection can free the entries whose
+    /// keys it found dead (`drop_dead_dictionary_keys`).
+    pub weak_key_dicts: Vec<DictionaryObjectWeak<'gc>>,
+
     alias_to_class_map: FnvHashMap<AvmString<'gc>, ClassObject<'gc>>,
     class_to_alias_map: FnvHashMap<Class<'gc>, AvmString<'gc>>,
 
@@ -236,6 +240,7 @@ impl<'gc> Avm2<'gc> {
             native_custom_constructor_table: Default::default(),
             native_fast_call_list: Default::default(),
             broadcast_list: Default::default(),
+            weak_key_dicts: Default::default(),
 
             alias_to_class_map: Default::default(),
             class_to_alias_map: Default::default(),
@@ -449,6 +454,21 @@ impl<'gc> Avm2<'gc> {
         for worker in std::mem::take(&mut context.avm2.pending_worker_updates) {
             worker.update_state(context);
         }
+    }
+
+    /// Removes the entries of weak-keyed dictionaries whose keys this collection found dead, and
+    /// forgets the dictionaries that are dead themselves (GC finalization). This only frees
+    /// memory: a dead key left in a dictionary is a `GcWeak` that no longer upgrades.
+    pub fn drop_dead_dictionary_keys(&mut self, fc: &gc_arena::Finalization<'gc>) {
+        self.weak_key_dicts.retain(|dict| {
+            if dict.0.is_dead(fc) {
+                return false;
+            }
+            if let Some(dict) = dict.0.upgrade(fc) {
+                DictionaryObject(dict).drop_dead_keys(fc);
+            }
+            true
+        });
     }
 
     /// Broadcast list lengths per event (inspect tools).

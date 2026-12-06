@@ -1,0 +1,16 @@
+# Weak-keyed dictionaries under constant collection: each tick makes, moves, deletes and drops keys
+# while the collector is in some phase. Checks invariants only; not verified in Flash Player.
+num_ticks = 400
+
+[subtests.incremental]
+gc = "incremental"
+
+[subtests.every_tick]
+gc = "every_tick"
+
+[[compilers]]
+type = "Asc"
+target = "test.swf"
+class = "Test"
+scripts = ["Test.as"]
+swf_version = 15

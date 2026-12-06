@@ -36,6 +36,12 @@ sleep_to_meet_frame_rate = false
 # used to disable warnings in case the output does not contain them.
 log_warnings = true
 
+# Collects garbage other than at the player's own pace, for tests that depend on it:
+# "every_tick" frees everything unreachable after each tick, "incremental" never lets the
+# collector sleep, so that scripts run in all of its phases.
+# `RUFFLE_TEST_OPTS="--gc every-tick"` (or `incremental`) does this for all tests.
+gc = "every_tick"
+
 # If true, ignore this test.
 # Please comment why, ideally link to an issue, so we know what's up.
 # Prefer setting `known_failure = true` to ignoring the test.

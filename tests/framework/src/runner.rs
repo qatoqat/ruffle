@@ -11,7 +11,7 @@ use crate::image_trigger::ImageTrigger;
 use crate::options::image_comparison::ImageComparison;
 use crate::options::known_failure::KnownFailure;
 use crate::options::shared_object::check_shared_objects;
-use crate::options::{AudioAssertion, TestOptions};
+use crate::options::{AudioAssertion, GcMode, TestOptions};
 use crate::runner::automation::perform_automated_event;
 use crate::runner::image_test::capture_and_compare_image;
 use crate::runner::trace::compare_trace_output;
@@ -129,6 +129,10 @@ impl TestRunner {
             .default_fonts
             .apply(&mut player.lock().unwrap());
 
+        if let Some(GcMode::Incremental) = test.options.gc {
+            player.lock().unwrap().set_gc_pacing(0.0, 1.0);
+        }
+
         let images = test.options.image_comparisons.clone();
 
         Ok(Self {
@@ -226,6 +230,9 @@ impl TestRunner {
         self.preloaded = true;
 
         self.player.lock().unwrap().tick(self.frame_time);
+        if let Some(GcMode::EveryTick) = self.options.gc {
+            self.player.lock().unwrap().collect_all();
+        }
         self.remaining_iterations -= 1;
         self.current_iteration += 1;
         self.executor.run();
