@@ -196,7 +196,13 @@ fn worker(shared: Arc<Shared>) {
             }
         };
         let (id, scale) = (job.id, job.scale);
-        let outcome = work(job);
+        // A panic (lyon on odd input, say) must still end the job: the main thread may be
+        // waiting for it. The shape is then made on the main thread.
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(job)))
+            .unwrap_or_else(|_| {
+                TESSELLATOR.with(|t| t.borrow_mut().take());
+                Outcome::Fallback
+            });
         let mut queue = shared.lock();
         queue.in_flight.retain(|&(i, _, _)| i != id);
         queue.done.push_back(Done { id, scale, outcome });
