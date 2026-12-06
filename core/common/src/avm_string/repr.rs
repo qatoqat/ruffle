@@ -243,7 +243,7 @@ impl<'gc> AvmStringRepr<'gc> {
                     // here: `origin` is not used below), and `dependent` switches the active
                     // variant together with it. `Owned` needs no drop (the buffer is now
                     // `owner`'s).
-                    unsafe { *left.extra.get() = Extra { owner } };
+                    *left.extra.get() = Extra { owner };
                     left.dependent.set(true);
                     return Some(owner);
                 }
