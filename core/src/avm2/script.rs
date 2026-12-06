@@ -739,11 +739,20 @@ impl<'gc> Script<'gc> {
         let scope = ScopeChain::new(domain);
         let object_class = activation.avm2().classes().object;
 
+        // The global class' own vtable (made by `create_class`) has the same traits: same
+        // class, no interfaces, and Object's instance traits are its class vtable's.
+        let shared_traits = global_class.try_vtable().filter(|_| {
+            global_class.has_no_interfaces()
+                && global_class.super_class().and_then(|c| c.try_vtable()).is_some_and(|v| {
+                    v.shares_traits_with(object_class.instance_vtable())
+                })
+        });
         let global_obj_vtable = VTable::new(
             global_class,
             Some(object_class),
             Some(scope),
             Some(object_class.instance_vtable()),
+            shared_traits,
             mc,
         );
         // If the vtable weren't valid, `global_scope::create_class` would have

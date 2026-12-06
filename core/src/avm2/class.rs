@@ -1057,6 +1057,16 @@ impl<'gc> Class<'gc> {
         *self.0.vtable.get().expect("VTable not yet initialized!")
     }
 
+    /// The class' vtable, if initialized.
+    pub fn try_vtable(self) -> Option<VTable<'gc>> {
+        self.0.vtable.get().copied()
+    }
+
+    /// Whether this class' interfaces are known and there are none.
+    pub fn has_no_interfaces(self) -> bool {
+        self.0.all_interfaces.get().is_some_and(|i| i.is_empty())
+    }
+
     pub fn dollar_removed_name(self, mc: &Mutation<'gc>) -> QName<'gc> {
         let name = self.name();
 

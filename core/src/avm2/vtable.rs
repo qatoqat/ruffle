@@ -89,11 +89,16 @@ impl<'gc> VTable<'gc> {
 
     /// Builds a new vtable by calculating the flattened list of instance traits
     /// that this class maintains.
+    ///
+    /// `shared_traits`, if given, must be a vtable built for the same class definition from a
+    /// superclass vtable with the same resolved traits (and no interface properties to copy);
+    /// its resolved traits are then shared instead of keeping an equal copy.
     pub fn new(
         defining_class_def: Class<'gc>,
         super_class_obj: Option<ClassObject<'gc>>,
         scope: Option<ScopeChain<'gc>>,
         superclass_vtable: Option<Self>,
+        shared_traits: Option<Self>,
         mc: &Mutation<'gc>,
     ) -> Result<Self, VTableInitError> {
         let this = Self::init_vtable(
@@ -102,7 +107,7 @@ impl<'gc> VTable<'gc> {
             scope,
             superclass_vtable,
             None,
-            None,
+            shared_traits,
             mc,
         )?;
         Ok(VTable(Gc::new(mc, this)))
@@ -132,6 +137,11 @@ impl<'gc> VTable<'gc> {
 
     pub fn resolved_traits(self) -> &'gc PropertyMap<'gc, Property> {
         &Gc::as_ref(self.0).resolved_traits
+    }
+
+    /// Whether both vtables use the same resolved-traits map (not just equal ones).
+    pub fn shares_traits_with(self, other: Self) -> bool {
+        Gc::ptr_eq(self.0.resolved_traits, other.0.resolved_traits)
     }
 
     pub fn get_metadata_for_slot(self, slot_id: usize) -> Option<&'gc [Metadata<'gc>]> {
@@ -545,6 +555,16 @@ impl<'gc> VTable<'gc> {
 
         if let Some(context) = interfaces_context {
             Self::copy_interface_properties(&mut resolved_traits, defining_class_def, context);
+        }
+
+        #[cfg(debug_assertions)]
+        if let Some(shared) = shared_traits {
+            debug_assert!(
+                format!("{:?}", resolved_traits.iter().collect::<Vec<_>>())
+                    == format!("{:?}", shared.resolved_traits().iter().collect::<Vec<_>>()),
+                "shared vtable traits differ for {:?}",
+                defining_class_def.name()
+            );
         }
 
         Ok(VTableData {

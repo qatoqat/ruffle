@@ -280,12 +280,21 @@ impl<'gc> ClassObject<'gc> {
 
         let class_classobject = activation.avm2().classes().class;
 
-        // class vtable == class traits + Class instance traits
+        // class vtable == class traits + Class instance traits; the same traits as the
+        // c_class' own vtable when that was built from Class (same resolved traits) without
+        // interfaces, so share them.
+        let shared_traits = c_class.try_vtable().filter(|_| {
+            c_class.has_no_interfaces()
+                && c_class.super_class().and_then(|c| c.try_vtable()).is_some_and(|v| {
+                    v.shares_traits_with(class_classobject.instance_vtable())
+                })
+        });
         let class_vtable = VTable::new(
             c_class,
             Some(class_classobject),
             Some(self.class_scope()),
             Some(class_classobject.instance_vtable()),
+            shared_traits,
             activation.gc(),
         );
         // If the vtable weren't valid, creation of the `Class` would have
