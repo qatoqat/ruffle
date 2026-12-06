@@ -1,5 +1,5 @@
 use crate::avm1::Value as Avm1Value;
-use crate::avm1::{Activation as Avm1Activation, Avm1};
+use crate::avm1::{Activation as Avm1Activation, ActivationIdentifier as Avm1ActivationIdentifier};
 use crate::avm1::{ArrayBuilder as Avm1ArrayBuilder, Error as Avm1Error, Object as Avm1Object};
 use crate::avm2::activation::Activation as Avm2Activation;
 use crate::avm2::error::Error as Avm2Error;
@@ -286,14 +286,25 @@ impl<'gc> Callback<'gc> {
     ) -> Value {
         match self {
             Callback::Avm1 { this, method } => {
-                Avm1::run_root_stub(context, "[ExternalInterface]", |activation| {
-                    let args: Vec<Avm1Value> =
-                        args.into_iter().map(|v| v.into_avm1(activation)).collect();
+                if let Some(base_clip) = context.stage.root_clip() {
+                    let mut activation = Avm1Activation::from_nothing(
+                        context,
+                        Avm1ActivationIdentifier::root("[ExternalInterface]"),
+                        base_clip,
+                    );
+                    let args: Vec<Avm1Value> = args
+                        .into_iter()
+                        .map(|v| v.into_avm1(&mut activation))
+                        .collect();
                     let name = AvmString::new_utf8(activation.gc(), name);
-                    let value = method.call(name, activation, *this, &args)?;
-                    Value::from_avm1(activation, value)
-                })
-                .unwrap_or(Value::Null)
+                    if let Ok(result) = method
+                        .call(name, &mut activation, *this, &args)
+                        .and_then(|value| Value::from_avm1(&mut activation, value))
+                    {
+                        return result;
+                    }
+                }
+                Value::Null
             }
             Callback::Avm2 { method } => {
                 let domain = context

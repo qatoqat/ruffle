@@ -1,5 +1,6 @@
 use crate::avm1::{
-    Avm1, ExecutionReason, Object as Avm1Object, Value as Avm1Value, globals::xml_socket::XmlSocket,
+    Activation as Avm1Activation, ActivationIdentifier, ExecutionReason, Object as Avm1Object,
+    globals::xml_socket::XmlSocket,
 };
 use crate::avm2::object::{EventObject, SocketObject};
 use crate::avm2::{Activation as Avm2Activation, Avm2};
@@ -228,11 +229,16 @@ impl<'gc> Sockets<'gc> {
                             Avm2::dispatch_event(activation.context, connect_evt, target.into());
                         }
                         SocketKind::Avm1(target) => {
-                            call_avm1_handler(
+                            let mut activation = Avm1Activation::from_stub(
                                 context,
-                                target,
-                                istr!(context, "onConnect"),
+                                ActivationIdentifier::root("[XMLSocket]"),
+                            );
+
+                            let _ = target.call_method(
+                                istr!("onConnect"),
                                 &[true.into()],
+                                &mut activation,
+                                ExecutionReason::Special,
                             );
                         }
                     }
@@ -261,11 +267,16 @@ impl<'gc> Sockets<'gc> {
                         }
                         // TODO: Not sure if avm1 xmlsocket has a way to notify a error. (Probably should just fire connect event with success as false).
                         SocketKind::Avm1(target) => {
-                            call_avm1_handler(
+                            let mut activation = Avm1Activation::from_stub(
                                 context,
-                                target,
-                                istr!(context, "onConnect"),
+                                ActivationIdentifier::root("[XMLSocket]"),
+                            );
+
+                            let _ = target.call_method(
+                                istr!("onConnect"),
                                 &[false.into()],
+                                &mut activation,
+                                ExecutionReason::Special,
                             );
                         }
                     }
@@ -294,6 +305,11 @@ impl<'gc> Sockets<'gc> {
                             Avm2::dispatch_event(activation.context, progress_evt, target.into());
                         }
                         SocketKind::Avm1(target) => {
+                            let mut activation = Avm1Activation::from_stub(
+                                context,
+                                ActivationIdentifier::root("[XMLSocket]"),
+                            );
+
                             // NOTE: This is enforced in connect_avm1() function.
                             let xml_socket =
                                 XmlSocket::cast(target.into()).expect("target should be XmlSocket");
@@ -315,7 +331,7 @@ impl<'gc> Sockets<'gc> {
                                             Some(pos) => {
                                                 let msg: Vec<u8> = buffer.drain(..=pos).collect();
                                                 Some(AvmString::new_utf8_bytes(
-                                                    context.gc(),
+                                                    activation.gc(),
                                                     &msg[..msg.len() - 1],
                                                 ))
                                             }
@@ -325,11 +341,11 @@ impl<'gc> Sockets<'gc> {
 
                                     match message {
                                         Some(msg) => {
-                                            call_avm1_handler(
-                                                context,
-                                                target,
-                                                istr!(context, "onData"),
+                                            let _ = target.call_method(
+                                                istr!("onData"),
                                                 &[msg.into()],
+                                                &mut activation,
+                                                ExecutionReason::Special,
                                             );
                                         }
                                         None => break,
@@ -359,13 +375,23 @@ impl<'gc> Sockets<'gc> {
                             Avm2::dispatch_event(context, close_evt, target.into());
                         }
                         SocketKind::Avm1(target) => {
+                            let mut activation = Avm1Activation::from_stub(
+                                context,
+                                ActivationIdentifier::root("[XMLSocket]"),
+                            );
+
                             // Clear the read buffer if the connection was closed.
                             let socket =
                                 XmlSocket::cast(target.into()).expect("target should be XmlSocket");
 
                             socket.read_buffer().clear();
 
-                            call_avm1_handler(context, target, istr!(context, "onClose"), &[]);
+                            let _ = target.call_method(
+                                istr!("onClose"),
+                                &[],
+                                &mut activation,
+                                ExecutionReason::Special,
+                            );
                         }
                     }
                 }
@@ -400,17 +426,4 @@ mod tests {
     fn normal_host() {
         assert_eq!(sanitize_host("1.2.3.4"), "1.2.3.4");
     }
-}
-
-/// Call an AVM1 XMLSocket event handler (`onConnect`, `onData`, `onClose`) as the top of an
-/// action list: see `Avm1::run_root`.
-fn call_avm1_handler<'gc>(
-    context: &mut UpdateContext<'gc>,
-    target: Avm1Object<'gc>,
-    name: AvmString<'gc>,
-    args: &[Avm1Value<'gc>],
-) {
-    Avm1::run_root_stub(context, "[XMLSocket]", |activation| {
-        target.call_method(name, args, activation, ExecutionReason::Special)
-    });
 }

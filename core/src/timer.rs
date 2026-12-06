@@ -7,7 +7,7 @@
 mod timestamp;
 
 use crate::avm1::ExecutionReason;
-use crate::avm1::{Avm1, Object as Avm1Object, Value as Avm1Value};
+use crate::avm1::{Activation, ActivationIdentifier, Object as Avm1Object, Value as Avm1Value};
 use crate::avm2::error::make_null_or_undefined_error;
 use crate::avm2::object::FunctionObject as Avm2FunctionObject;
 use crate::avm2::{
@@ -109,14 +109,21 @@ impl<'gc> Timers<'gc> {
             let cancel_timer = match callback {
                 TimerCallback::Avm1Function { func, params } => {
                     if let Some(level0) = level0 {
-                        Avm1::run_root(context, level0, "[Timer Callback]", |activation| {
-                            func.call(
-                                "[Timer Callback]",
-                                activation,
-                                Avm1Value::Undefined,
-                                &params,
-                            )
-                        });
+                        let mut avm1_activation = Activation::from_nothing(
+                            context,
+                            ActivationIdentifier::root("[Timer Callback]"),
+                            level0,
+                        );
+                        let result = func.call(
+                            "[Timer Callback]",
+                            &mut avm1_activation,
+                            Avm1Value::Undefined,
+                            &params,
+                        );
+
+                        if let Err(e) = result {
+                            tracing::error!("Unhandled AVM1 error in timer callback: {}", e);
+                        }
                     } else {
                         tracing::warn!("Skipping AVM1 timer as there's no root");
                     }
@@ -144,14 +151,21 @@ impl<'gc> Timers<'gc> {
 
                     if !removed {
                         if let Some(level0) = level0 {
-                            Avm1::run_root(context, level0, "[Timer Callback]", |activation| {
-                                this.call_method(
-                                    method_name,
-                                    &params,
-                                    activation,
-                                    ExecutionReason::Special,
-                                )
-                            });
+                            let mut avm1_activation = Activation::from_nothing(
+                                context,
+                                ActivationIdentifier::root("[Timer Callback]"),
+                                level0,
+                            );
+                            let result = this.call_method(
+                                method_name,
+                                &params,
+                                &mut avm1_activation,
+                                ExecutionReason::Special,
+                            );
+
+                            if let Err(e) = result {
+                                tracing::error!("Unhandled AVM1 error in timer callback: {}", e);
+                            }
                         } else {
                             tracing::warn!("Skipping AVM1 timer as there's no root");
                         }

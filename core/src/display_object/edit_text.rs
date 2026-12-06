@@ -1865,7 +1865,7 @@ impl<'gc> EditText<'gc> {
                 self.into(),
             );
             self.propagate_text_binding(&mut activation);
-            self.on_changed(activation.context);
+            self.on_changed(&mut activation);
         }
     }
 
@@ -2128,7 +2128,7 @@ impl<'gc> EditText<'gc> {
             self.into(),
         );
         self.propagate_text_binding(&mut activation);
-        self.on_changed(activation.context);
+        self.on_changed(&mut activation);
     }
 
     fn initialize_listeners(self, activation: &mut Avm1Activation<'_, 'gc>) {
@@ -2147,24 +2147,22 @@ impl<'gc> EditText<'gc> {
         );
     }
 
-    fn on_changed(self, context: &mut UpdateContext<'gc>) {
+    fn on_changed(self, activation: &mut Avm1Activation<'_, 'gc>) {
         if let Some(object) = self.object1() {
-            Avm1::run_root(context, self.into(), "[On Changed]", |activation| {
-                object.call_method(
-                    istr!("broadcastMessage"),
-                    &[istr!("onChanged").into(), object.into()],
-                    activation,
-                    ExecutionReason::Special,
-                )
-            });
+            let _ = object.call_method(
+                istr!("broadcastMessage"),
+                &[istr!("onChanged").into(), object.into()],
+                activation,
+                ExecutionReason::Special,
+            );
         } else if let Some(object) = self.object2() {
             let change_evt = Avm2EventObject::bare_event(
-                context,
-                istr!(context, "change"),
+                activation.context,
+                istr!(activation.context, "change"),
                 true,  /* bubbles */
                 false, /* cancelable */
             );
-            Avm2::dispatch_event(context, change_evt, object.into());
+            Avm2::dispatch_event(activation.context, change_evt, object.into());
         }
     }
 
@@ -2172,14 +2170,17 @@ impl<'gc> EditText<'gc> {
         if let Some(object) = self.object1()
             && !programmatic
         {
-            Avm1::run_root(context, self.into(), "[On Scroller]", |activation| {
-                object.call_method(
-                    istr!("broadcastMessage"),
-                    &[istr!("onScroller").into(), object.into()],
-                    activation,
-                    ExecutionReason::Special,
-                )
-            });
+            let mut activation = Avm1Activation::from_nothing(
+                context,
+                ActivationIdentifier::root("[On Scroller]"),
+                self.into(),
+            );
+            let _ = object.call_method(
+                istr!("broadcastMessage"),
+                &[istr!("onScroller").into(), object.into()],
+                &mut activation,
+                ExecutionReason::Special,
+            );
         } else if let Some(object) = self.object2() {
             let scroll_evt = Avm2EventObject::bare_event(context, istr!(context, "scroll"), false, false);
             Avm2::dispatch_event(context, scroll_evt, object.into());
@@ -2200,9 +2201,7 @@ impl<'gc> EditText<'gc> {
 
             // The constructor is called, even though it does nothing by default.
             if let Some(constr) = constr {
-                Avm1::run_in(&mut activation, |activation| {
-                    constr.construct_on_existing(activation, object, &[])
-                });
+                let _ = constr.construct_on_existing(&mut activation, object, &[]);
             }
         }
 
