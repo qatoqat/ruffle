@@ -28,16 +28,32 @@ bitflags! {
 /// Default ordering to return if comparison is invalid.
 const DEFAULT_ORDERING: Ordering = Ordering::Equal;
 
-/// Compare function used by `Array.sort` and `Array.sortOn`.
-type CompareFn<'a, 'gc> = Box<
-    dyn 'a
-        + Fn(
-            &mut Activation<'_, 'gc>,
-            &Value<'gc>,
-            &Value<'gc>,
-            SortOptions,
-        ) -> Result<Ordering, Error<'gc>>,
->;
+/// How `Array.sort` and `Array.sortOn` compare two elements.
+#[derive(Clone, Copy)]
+enum Comparator<'a, 'gc> {
+    /// `sort_compare`: as strings, or as numbers with `NUMERIC`.
+    Default,
+    /// A user-provided AS function.
+    Custom(Object<'gc>),
+    /// By these fields, in order of precedence, each with its options.
+    On(&'a [(AvmString<'gc>, SortOptions)]),
+}
+
+impl<'gc> Comparator<'_, 'gc> {
+    fn compare(
+        self,
+        activation: &mut Activation<'_, 'gc>,
+        a: &Value<'gc>,
+        b: &Value<'gc>,
+        options: SortOptions,
+    ) -> Result<Ordering, Error<'gc>> {
+        match self {
+            Self::Default => sort_compare(activation, a, b, options),
+            Self::Custom(compare_fn) => compare_custom(activation, compare_fn, a, b),
+            Self::On(fields) => sort_on_compare(activation, fields, a, b, options),
+        }
+    }
+}
 
 const PROTO_DECLS: StaticDeclarations = declare_static_properties! {
     "push" => method(push; DONT_ENUM | DONT_DELETE);
@@ -538,12 +554,8 @@ fn sort<'gc>(
         [] => (None, SortOptions::empty()),
     };
 
-    let compare_fn = if let Some(compare_fn) = compare_fn {
-        sort_compare_custom(compare_fn)
-    } else {
-        Box::new(sort_compare)
-    };
-    sort_internal(activation, this, compare_fn, options, false)
+    let comparator = compare_fn.map_or(Comparator::Default, |f| Comparator::Custom(*f));
+    sort_internal(activation, this, comparator, options, false)
 }
 
 fn sort_on<'gc>(
@@ -563,7 +575,7 @@ fn sort_on<'gc>(
                 return sort_internal(
                     activation,
                     this,
-                    Box::new(sort_compare),
+                    Comparator::Default,
                     SortOptions::empty(),
                     true,
                 );
@@ -629,8 +641,7 @@ fn sort_on<'gc>(
     };
 
     let (_, main_options) = fields[0];
-    let compare_fn = sort_on_compare(&fields);
-    sort_internal(activation, this, compare_fn, main_options, true)
+    sort_internal(activation, this, Comparator::On(&fields), main_options, true)
 }
 
 /// Compare between two values, with specified sort options.
@@ -662,49 +673,55 @@ fn sort_compare<'gc>(
     }
 }
 
-/// Create a compare function based on a user-provided custom AS function.
-fn sort_compare_custom<'a, 'gc>(compare_fn: &'a Object<'gc>) -> CompareFn<'a, 'gc> {
-    Box::new(move |activation, a, b, _options| {
-        let this = Value::Undefined;
-        let args = [*a, *b];
-        let result = compare_fn.call("[Compare]", activation, this, &args)?;
-        let result = result.coerce_to_f64(activation)?;
-        Ok(result.partial_cmp(&0.0).unwrap_or(DEFAULT_ORDERING))
-    })
+/// Compares by calling a user-provided AS function.
+fn compare_custom<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    compare_fn: Object<'gc>,
+    a: &Value<'gc>,
+    b: &Value<'gc>,
+) -> Result<Ordering, Error<'gc>> {
+    let args = [*a, *b];
+    let result = compare_fn.call("[Compare]", activation, Value::Undefined, &args)?;
+    let result = result.coerce_to_f64(activation)?;
+    Ok(result.partial_cmp(&0.0).unwrap_or(DEFAULT_ORDERING))
 }
 
-/// Create a compare function based on field names and options.
-fn sort_on_compare<'a, 'gc>(fields: &'a [(AvmString<'gc>, SortOptions)]) -> CompareFn<'a, 'gc> {
-    Box::new(move |activation, a, b, main_options| {
-        if let [Value::Object(a), Value::Object(b)] = [a, b] {
-            for (field_name, options) in fields {
-                let a_prop = a
-                    .get_local_stored(*field_name, activation)
-                    .unwrap_or(Value::Undefined);
-                let b_prop = b
-                    .get_local_stored(*field_name, activation)
-                    .unwrap_or(Value::Undefined);
+/// Compares by `fields` in order of precedence, or as `sort_compare` with `main_options` if
+/// either value is not an object.
+fn sort_on_compare<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    fields: &[(AvmString<'gc>, SortOptions)],
+    a: &Value<'gc>,
+    b: &Value<'gc>,
+    main_options: SortOptions,
+) -> Result<Ordering, Error<'gc>> {
+    let [Value::Object(a), Value::Object(b)] = [a, b] else {
+        // Fallback to standard comparison.
+        return sort_compare(activation, a, b, main_options);
+    };
+    for (field_name, options) in fields {
+        let a_prop = a
+            .get_local_stored(*field_name, activation)
+            .unwrap_or(Value::Undefined);
+        let b_prop = b
+            .get_local_stored(*field_name, activation)
+            .unwrap_or(Value::Undefined);
 
-                let result = sort_compare(activation, &a_prop, &b_prop, *options)?;
-                if result.is_ne() {
-                    return Ok(result);
-                }
-            }
-
-            // Got through all fields; must be equal.
-            Ok(Ordering::Equal)
-        } else {
-            // Fallback to standard comparison.
-            sort_compare(activation, a, b, main_options)
+        let result = sort_compare(activation, &a_prop, &b_prop, *options)?;
+        if result.is_ne() {
+            return Ok(result);
         }
-    })
+    }
+
+    // Got through all fields; must be equal.
+    Ok(Ordering::Equal)
 }
 
 /// Common code for both `Array.sort` and `Array.sortOn`.
 fn sort_internal<'gc>(
     activation: &mut Activation<'_, 'gc>,
     this: Object<'gc>,
-    compare_fn: CompareFn<'_, 'gc>,
+    comparator: Comparator<'_, 'gc>,
     mut options: SortOptions,
     is_sort_on: bool,
 ) -> Result<Value<'gc>, Error<'gc>> {
@@ -719,7 +736,21 @@ fn sort_internal<'gc>(
         options.remove(SortOptions::DESCENDING);
     }
 
-    qsort(activation, &mut elements, &compare_fn, options)?;
+    match comparator {
+        Comparator::Default if elements.iter().all(|(_, value)| value.is_primitive()) => {
+            sort_primitives(activation, &mut elements, options)?;
+        }
+        Comparator::Custom(compare_fn) => {
+            qsort(activation, &mut elements, |activation, (_, a), (_, b)| {
+                compare_custom(activation, compare_fn, a, b)
+            })?;
+        }
+        _ => {
+            qsort(activation, &mut elements, |activation, (_, a), (_, b)| {
+                comparator.compare(activation, a, b, options)
+            })?;
+        }
+    }
 
     if !is_sort_on && descending {
         elements.reverse();
@@ -727,15 +758,15 @@ fn sort_internal<'gc>(
 
     if options.contains(SortOptions::UNIQUE_SORT) {
         // Check for uniqueness. Return 0 if there is a duplicated value.
-        let compare_fn = if is_sort_on {
-            compare_fn
+        let comparator = if is_sort_on {
+            comparator
         } else {
-            Box::new(sort_compare)
+            Comparator::Default
         };
         for pair in elements.windows(2) {
             let (_, a) = pair[0];
             let (_, b) = pair[1];
-            if compare_fn(activation, &a, &b, options)?.is_eq() {
+            if comparator.compare(activation, &a, &b, options)?.is_eq() {
                 return Ok(0.into());
             }
         }
@@ -757,12 +788,42 @@ fn sort_internal<'gc>(
     }
 }
 
-/// Sort elements using the quicksort algorithm, mimicking Flash's behavior.
-fn qsort<'gc>(
+/// `qsort` with `sort_compare` of elements that are all primitives: converting a primitive
+/// to a string runs no script, so each element's string is made once instead of at every
+/// comparison (the order of the conversions cannot be observed).
+fn sort_primitives<'gc>(
     activation: &mut Activation<'_, 'gc>,
-    elements: &mut [(i32, Value<'gc>)],
-    compare_fn: &CompareFn<'_, 'gc>,
+    elements: &mut Vec<(i32, Value<'gc>)>,
     options: SortOptions,
+) -> Result<(), Error<'gc>> {
+    let mut keyed = Vec::with_capacity(elements.len());
+    for &(index, value) in elements.iter() {
+        keyed.push((index, value, value.coerce_to_string(activation)?));
+    }
+    qsort(activation, &mut keyed, |_, (_, a, a_key), (_, b, b_key)| {
+        let result = match [a, b] {
+            [Value::Number(a), Value::Number(b)] if options.contains(SortOptions::NUMERIC) => {
+                a.partial_cmp(b).unwrap_or(DEFAULT_ORDERING)
+            }
+            _ if options.contains(SortOptions::CASE_INSENSITIVE) => a_key.cmp_ignore_case(b_key),
+            _ => a_key.cmp(b_key),
+        };
+        Ok(if options.contains(SortOptions::DESCENDING) {
+            result.reverse()
+        } else {
+            result
+        })
+    })?;
+    elements.clear();
+    elements.extend(keyed.into_iter().map(|(index, value, _)| (index, value)));
+    Ok(())
+}
+
+/// Sort elements using the quicksort algorithm, mimicking Flash's behavior.
+fn qsort<'gc, T: Copy>(
+    activation: &mut Activation<'_, 'gc>,
+    elements: &mut [T],
+    mut compare: impl FnMut(&mut Activation<'_, 'gc>, &T, &T) -> Result<Ordering, Error<'gc>>,
 ) -> Result<(), Error<'gc>> {
     if elements.len() < 2 {
         // One or no elements - nothing to do.
@@ -780,7 +841,7 @@ fn qsort<'gc>(
         }
 
         // Flash always chooses the leftmost element as the pivot.
-        let pivot = elements[low].1;
+        let pivot = elements[low];
 
         let mut left = low + 1;
         let mut right = high;
@@ -788,8 +849,7 @@ fn qsort<'gc>(
         loop {
             // Find an element greater than the pivot from the left.
             while left < right {
-                let (_, item) = &elements[left];
-                if compare_fn(activation, &pivot, item, options)?.is_le() {
+                if compare(activation, &pivot, &elements[left])?.is_le() {
                     break;
                 }
                 left += 1;
@@ -797,8 +857,7 @@ fn qsort<'gc>(
 
             // Find an element lower than the pivot from the right.
             while right > low {
-                let (_, item) = &elements[right];
-                if compare_fn(activation, &pivot, item, options)?.is_gt() {
+                if compare(activation, &pivot, &elements[right])?.is_gt() {
                     break;
                 }
                 right -= 1;
