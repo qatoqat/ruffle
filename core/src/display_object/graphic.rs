@@ -120,7 +120,19 @@ impl<'gc> Graphic<'gc> {
             if data.known_empty() {
                 return None;
             }
+            // Its job not started yet is taken back (made here instead); one in flight at a
+            // near scale is waited for, which is sooner than making it again.
+            if crate::background_tessellation::claim(data, current_scale) {
+                crate::background_tessellation::drain(context.renderer, context.library);
+                if let Some(handle) = near(data) {
+                    return Some(handle);
+                }
+                if data.known_empty() {
+                    return None;
+                }
+            }
         }
+        let start = std::time::Instant::now();
 
         // Tessellate at the current scale
         let (shape, fresh) = data.shape(context.library.frame());
@@ -147,6 +159,9 @@ impl<'gc> Graphic<'gc> {
         if data.insert_tessellation(current_scale, new_handle.clone()) {
             context.library.note_tessellated(data);
         }
+        if crate::inexact::on(crate::inexact::BACKGROUND_TESSELLATION) {
+            crate::background_tessellation::note_main(start.elapsed().as_nanos() as u64);
+        }
 
         Some(new_handle)
     }
@@ -160,7 +175,7 @@ thread_local! {
 impl<'gc> Graphic<'gc> {
     /// Asks a worker for this shape's mesh as it's placed, before it's drawn (see
     /// `background_tessellation`).
-    fn prefetch(self) {
+    fn prefetch(self, context: &UpdateContext<'gc>) {
         if !crate::inexact::on(crate::inexact::BACKGROUND_TESSELLATION) {
             return;
         }
@@ -169,10 +184,37 @@ impl<'gc> Graphic<'gc> {
         if !data.wants_prefetch() {
             return;
         }
-        let scale = LAST_SCALE.with(|l| l.get());
+        // Where it was placed: the scale of the last shape drawn, used before, was more
+        // than 2x off for nearly all shapes a room shows (an item icon's, say), and the
+        // main thread made them again.
+        let scale = self
+            .placed_scale(context)
+            .unwrap_or_else(|| LAST_SCALE.with(|l| l.get()));
         if crate::background_tessellation::request(data, shared.id, scale) {
             data.set_pending(true);
         }
+    }
+}
+
+impl<'gc> Graphic<'gc> {
+    /// The scale this shape would be drawn at where it was placed (as `render_self` works
+    /// it out), if it is on the stage: its own and its parents' matrices, the stage's and the
+    /// view's.
+    fn placed_scale(self, context: &UpdateContext<'gc>) -> Option<f32> {
+        let mut matrix = self.base().matrix();
+        let mut node = self.parent();
+        while let Some(object) = node {
+            matrix = object.base().matrix() * matrix;
+            if object.as_stage().is_some() {
+                let matrix = context.stage.view_matrix() * matrix;
+                let scale_x = f32::abs(matrix.a + matrix.c);
+                let scale_y = f32::abs(matrix.b + matrix.d);
+                let scale = ((scale_x * scale_x + scale_y * scale_y) / 2.0).sqrt();
+                return (scale.is_finite() && scale > 0.0).then_some(scale);
+            }
+            node = object.parent();
+        }
+        None
     }
 }
 
@@ -239,7 +281,7 @@ impl<'gc> TDisplayObject<'gc> for Graphic<'gc> {
             .get_graphic(id, mc)
         {
             self.set_shared(context.gc(), new_graphic);
-            self.prefetch();
+            self.prefetch(context);
         } else {
             tracing::warn!("PlaceObject: expected Graphic at character ID {}", id);
         }
@@ -311,7 +353,7 @@ impl<'gc> TDisplayObject<'gc> for Graphic<'gc> {
         _instantiated_by: Instantiator,
         _run_frame: bool,
     ) {
-        self.prefetch();
+        self.prefetch(context);
         if self.movie().is_action_script_3() {
             self.set_default_instance_name(context);
         }
@@ -549,6 +591,18 @@ impl ShapeData {
 
     pub fn set_pending(&self, pending: bool) {
         self.with_state(|s| s.pending = pending);
+    }
+
+    pub fn is_pending(&self) -> bool {
+        self.peek(|s| s.pending).unwrap_or(false)
+    }
+
+    pub fn is_main_thread_only(&self) -> bool {
+        self.peek(|s| s.main_thread_only).unwrap_or(false)
+    }
+
+    pub fn has_tessellation(&self) -> bool {
+        self.peek(|s| s.cache.is_some()).unwrap_or(false)
     }
 
     pub fn set_empty(&self) {

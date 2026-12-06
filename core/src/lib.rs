@@ -7,7 +7,7 @@
 
 #[macro_use]
 pub mod alloc_hint;
-mod background_tessellation;
+pub mod background_tessellation;
 mod display_object;
 pub use display_object::motion::Ease;
 pub use display_object::{StageAlign, StageDisplayState, StageScaleMode};

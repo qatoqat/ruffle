@@ -1,27 +1,39 @@
 //! Shapes parsed and tessellated on worker threads (`inexact::BACKGROUND_TESSELLATION`): a
 //! client showing many animated avatars meets hundreds of new shapes a second (each new frame
-//! of an outfit's animation), and tessellating them held up the main thread. A shape asked for
-//! is drawn once its mesh comes back, a frame or two later; meanwhile a mesh of it at another
-//! scale is drawn if there is one, else nothing.
+//! of an outfit's animation), and tessellating them held up the main thread. A shape is asked
+//! for when placed, at the scale it is placed at. Drawn before its mesh is back, its job is
+//! taken back if no worker has started it (and made on the main thread, so a shape is never
+//! left out of a frame), or waited for if a worker is on it at a near scale.
 
 use crate::display_object::ShapeData;
 use ruffle_render::backend::RenderBackend;
 use ruffle_render::bitmap::{BitmapHandle, BitmapSize, BitmapSource};
 use ruffle_render::tessellator::{Mesh, ShapeTessellator};
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::rc::{Rc, Weak};
-use std::sync::mpsc::{Receiver, Sender, SyncSender, TryRecvError, channel, sync_channel};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::Instant;
 
-const WORKERS: usize = 2;
+/// Workers: one less than the cores this process may run on, 2 to 4.
+fn workers() -> usize {
+    std::thread::available_parallelism()
+        .map_or(2, |n| n.get().saturating_sub(1))
+        .clamp(2, 4)
+}
+
 /// Most finished meshes waiting for the main thread. While a room loads the main thread is
 /// busy for seconds and the workers got through the whole room meanwhile: every mesh (vertex
 /// and index lists, ~15 MB for Town) sat in the queue at once, raising the heap's high-water
-/// mark for good. A full queue makes the workers wait; the main thread never waits on them.
+/// mark for good. A full queue makes the workers wait before their next job; the main thread
+/// never waits on a full queue.
 const DONE_QUEUE: usize = 32;
 
 struct Job {
     id: u64,
+    /// The `ShapeData` asked for (its address; `waiting` keeps it allocated).
+    owner: usize,
     /// The DefineShape tag, sharing its movie's bytes (was a copy per job).
     tag: crate::tag_utils::SwfSlice,
     swf_version: u8,
@@ -42,15 +54,98 @@ struct Done {
     outcome: Outcome,
 }
 
+/// What the main thread and the workers share.
+#[derive(Default)]
+struct Queue {
+    jobs: VecDeque<Job>,
+    /// Jobs a worker has taken: (id, owner, scale).
+    in_flight: Vec<(u64, usize, f32)>,
+    done: VecDeque<Done>,
+    /// The main thread is gone.
+    closed: bool,
+}
+
+#[derive(Default)]
+struct Shared {
+    queue: Mutex<Queue>,
+    /// Workers wait here for a job (or for room in `done`).
+    work: Condvar,
+    /// The main thread waits here for a job in flight.
+    finished: Condvar,
+}
+
+impl Shared {
+    fn lock(&self) -> MutexGuard<'_, Queue> {
+        self.queue.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
 struct State {
-    jobs: Sender<Job>,
-    done: Receiver<Done>,
+    shared: Arc<Shared>,
     waiting: fnv::FnvHashMap<u64, (Weak<ShapeData>, u16)>,
     next: u64,
 }
 
+impl Drop for State {
+    fn drop(&mut self) {
+        self.shared.lock().closed = true;
+        self.shared.work.notify_all();
+    }
+}
+
 thread_local! {
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+}
+
+/// Counters (devtools: `tess`): see `stats`.
+static STATS: [AtomicU64; 13] = [const { AtomicU64::new(0) }; 13];
+const REQUESTED: usize = 0;
+const WORKER_DONE: usize = 1;
+const MAIN: usize = 2;
+const MAIN_NOT_ASKED: usize = 3;
+const STOLEN: usize = 4;
+const WAITED: usize = 5;
+const IN_FLIGHT_OTHER_SCALE: usize = 6;
+const DONE_OTHER_SCALE: usize = 7;
+const MAIN_ONLY: usize = 8;
+const MAIN_NS: usize = 9;
+const WAIT_NS: usize = 10;
+const FRAME_MAX_NS: usize = 11;
+const FRAMES_OVER_8MS: usize = 12;
+
+/// Since the start: meshes asked of the workers, made by them; main-thread tessellations of
+/// drawn shapes, of which: never asked for, taken back from the queue, other (asked for at a
+/// scale too far off: in flight, done), bitmap-filled; waits for a job in flight; main-thread
+/// tessellation ns, wait ns; the most ns of both in one frame; frames with more than 8 ms.
+/// (The per-frame most is since the last call.)
+pub fn stats() -> [u64; 13] {
+    let stats = STATS.each_ref().map(|s| s.load(Relaxed));
+    STATS[FRAME_MAX_NS].store(0, Relaxed);
+    stats
+}
+
+fn count(i: usize, n: u64) {
+    STATS[i].fetch_add(n, Relaxed);
+}
+
+thread_local! {
+    /// ns tessellating or waiting on the main thread this frame.
+    static FRAME_NS: Cell<u64> = const { Cell::new(0) };
+}
+
+fn note_frame_ns(ns: u64) {
+    FRAME_NS.with(|f| f.set(f.get() + ns));
+}
+
+/// A frame is about to be drawn: closes the last one's tally.
+pub fn end_frame() {
+    let ns = FRAME_NS.with(|f| f.replace(0));
+    if ns > 0 {
+        STATS[FRAME_MAX_NS].fetch_max(ns, Relaxed);
+        if ns > 8_000_000 {
+            count(FRAMES_OVER_8MS, 1);
+        }
+    }
 }
 
 /// Answers no bitmap sizes, noting that one was asked for.
@@ -74,31 +169,40 @@ thread_local! {
 }
 
 /// A worker's loop: takes jobs until the main thread is gone.
-fn worker(jobs: Arc<Mutex<Receiver<Job>>>, done: SyncSender<Done>) {
+fn worker(shared: Arc<Shared>) {
     loop {
         let job = {
-            let Ok(rx) = jobs.lock() else {
-                return;
-            };
-            match rx.try_recv() {
-                Ok(job) => Ok(job),
-                Err(TryRecvError::Disconnected) => return,
-                Err(TryRecvError::Empty) => {
+            let mut queue = shared.lock();
+            loop {
+                if queue.closed {
+                    return;
+                }
+                if queue.done.len() < DONE_QUEUE
+                    && let Some(job) = queue.jobs.pop_front()
+                {
+                    queue.in_flight.push((job.id, job.owner, job.scale));
+                    break job;
+                }
+                if queue.jobs.is_empty() && TESSELLATOR.with(|t| t.borrow().is_some()) {
                     // Idle (the room has loaded): the tessellator's working buffers, sized by
                     // the biggest shape seen (~1 MB a worker), aren't needed until the next
                     // load.
+                    drop(queue);
                     TESSELLATOR.with(|t| t.borrow_mut().take());
-                    rx.recv()
+                    queue = shared.lock();
+                    continue;
                 }
+                queue = shared.work.wait(queue).unwrap_or_else(|e| e.into_inner());
             }
         };
-        let Ok(job) = job else {
-            return;
-        };
         let (id, scale) = (job.id, job.scale);
-        if done.send(Done { id, scale, outcome: work(job) }).is_err() {
-            return;
-        }
+        let outcome = work(job);
+        let mut queue = shared.lock();
+        queue.in_flight.retain(|&(i, _, _)| i != id);
+        queue.done.push_back(Done { id, scale, outcome });
+        drop(queue);
+        count(WORKER_DONE, 1);
+        shared.finished.notify_all();
     }
 }
 
@@ -128,18 +232,15 @@ fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> R {
     STATE.with(|s| {
         let mut s = s.borrow_mut();
         let state = s.get_or_insert_with(|| {
-            let (jobs, job_rx) = channel::<Job>();
-            let (done_tx, done) = sync_channel(DONE_QUEUE);
-            let job_rx = Arc::new(Mutex::new(job_rx));
-            for i in 0..WORKERS {
-                let (job_rx, done_tx) = (job_rx.clone(), done_tx.clone());
+            let shared = Arc::new(Shared::default());
+            for i in 0..workers() {
+                let shared = shared.clone();
                 let _ = std::thread::Builder::new()
                     .name(format!("tessellate-{i}"))
-                    .spawn(move || worker(job_rx, done_tx));
+                    .spawn(move || worker(shared));
             }
             State {
-                jobs,
-                done,
+                shared,
                 waiting: Default::default(),
                 next: 0,
             }
@@ -155,6 +256,7 @@ pub fn request(data: &Rc<ShapeData>, shape_id: u16, scale: f32) -> bool {
     };
     let job = Job {
         id: 0,
+        owner: Rc::as_ptr(data) as usize,
         swf_version: slice.swf_version(),
         tag: slice,
         shape_version,
@@ -164,14 +266,94 @@ pub fn request(data: &Rc<ShapeData>, shape_id: u16, scale: f32) -> bool {
         let id = state.next;
         state.next += 1;
         state.waiting.insert(id, (Rc::downgrade(data), shape_id));
-        state.jobs.send(Job { id, ..job }).is_ok()
+        state.shared.lock().jobs.push_back(Job { id, ..job });
+        state.shared.work.notify_one();
+        count(REQUESTED, 1);
+        true
     })
+}
+
+/// Whether two scales are close enough to share a mesh (as `TessellationCache` decides).
+fn near(a: f32, b: f32) -> bool {
+    let ratio = (a / b).abs();
+    (0.5..=2.0).contains(&ratio)
+}
+
+/// A drawn shape has no mesh near `scale` yet, after `drain`. If a worker is on it at a
+/// near scale, waits for it and returns true (call `drain` then). If its job hasn't been
+/// started, takes it back (the caller tessellates it now, so it isn't done twice).
+pub fn claim(data: &Rc<ShapeData>, scale: f32) -> bool {
+    if !data.is_pending() {
+        count(
+            if data.is_main_thread_only() {
+                MAIN_ONLY
+            } else if data.has_tessellation() {
+                DONE_OTHER_SCALE
+            } else {
+                MAIN_NOT_ASKED
+            },
+            1,
+        );
+        return false;
+    }
+    let owner = Rc::as_ptr(data) as usize;
+    with_state(|state| {
+        let mut queue = state.shared.lock();
+        if let Some(i) = queue.jobs.iter().position(|j| j.owner == owner) {
+            let job = queue.jobs.remove(i).expect("job at index");
+            drop(queue);
+            state.waiting.remove(&job.id);
+            data.set_pending(false);
+            count(STOLEN, 1);
+            return false;
+        }
+        let Some(&(id, _, job_scale)) = queue.in_flight.iter().find(|j| j.1 == owner) else {
+            // Done, waiting in the queue for `drain`.
+            return true;
+        };
+        if !near(job_scale, scale) {
+            count(IN_FLIGHT_OTHER_SCALE, 1);
+            return false;
+        }
+        let start = Instant::now();
+        while queue.in_flight.iter().any(|j| j.0 == id) {
+            queue = state
+                .shared
+                .finished
+                .wait(queue)
+                .unwrap_or_else(|e| e.into_inner());
+        }
+        let ns = start.elapsed().as_nanos() as u64;
+        count(WAITED, 1);
+        count(WAIT_NS, ns);
+        note_frame_ns(ns);
+        true
+    })
+}
+
+/// A drawn shape was tessellated on the main thread, taking `ns`.
+pub fn note_main(ns: u64) {
+    count(MAIN, 1);
+    count(MAIN_NS, ns);
+    note_frame_ns(ns);
 }
 
 /// Takes in the meshes done so far.
 pub fn drain(renderer: &mut dyn RenderBackend, library: &mut crate::library::Library<'_>) {
     let done: Vec<_> = STATE.with(|s| match s.borrow().as_ref() {
-        Some(state) => state.done.try_iter().collect(),
+        Some(state) => {
+            let mut queue = state.shared.lock();
+            if queue.done.is_empty() {
+                return Vec::new();
+            }
+            let full = queue.done.len() >= DONE_QUEUE;
+            let done = queue.done.drain(..).collect();
+            drop(queue);
+            if full {
+                state.shared.work.notify_all();
+            }
+            done
+        }
         None => Vec::new(),
     });
     for Done { id, scale, outcome } in done {

@@ -2227,6 +2227,7 @@ impl Player {
             // cache: a mesh of a shape placed but not drawn since sat in the queue (vertex and
             // index lists, ~1-2 MB in Town) for as long as no other shape missed.
             if crate::inexact::on(crate::inexact::BACKGROUND_TESSELLATION) {
+                crate::background_tessellation::end_frame();
                 crate::background_tessellation::drain(
                     this.renderer.deref_mut(),
                     &mut gc_root.library,
