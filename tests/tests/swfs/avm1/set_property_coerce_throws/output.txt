@@ -1,0 +1,6 @@
+valueOf called
+valid target: caught thrown by valueOf
+valueOf called
+invalid target: caught thrown by valueOf
+valueOf called
+read-only: caught thrown by valueOf

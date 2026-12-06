@@ -2105,11 +2105,12 @@ impl<'a, 'gc> Activation<'a, 'gc> {
                 // `prop_value` must be coerced even if the target is invalid or the property is read-only.
                 // This behavior is consistent since Flash Player 21. Previous versions usually only coerce
                 // when valid data is provided, but Flash Player 19 and 20 make no coercion *at all*.
-                let _ = crate::avm1::object::stage_object::action_property_coerce(
+                // An exception from the coercion propagates, as it does for a valid target.
+                crate::avm1::object::stage_object::action_property_coerce(
                     self,
                     prop_index as usize,
                     prop_value,
-                );
+                )?;
             }
             Some(property)
         } else {
