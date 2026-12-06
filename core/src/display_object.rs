@@ -297,7 +297,10 @@ pub(crate) type BoundsCache = Cell<[Option<Rectangle<Twips>>; 3]>;
 // Ensure this always has the same alignment as its subclasses (needed for `Gc` casts).
 #[repr(align(8))]
 pub struct DisplayObjectBase<'gc> {
-    cell: RefCell<DisplayObjectBaseMut>,
+    /// Filters, blend shader and bitmap cache: allocated by the first write of a non-default
+    /// value (most objects never have any).
+    #[collect(require_static)]
+    cell: OnceCell<Box<RefCell<DisplayObjectBaseMut>>>,
     parent: Lock<Option<DisplayObject<'gc>>>,
     place_frame: Cell<u16>,
     depth: Cell<Depth>,
@@ -383,7 +386,7 @@ struct ColdFields<'gc> {
     scaling_grid: Cell<Rectangle<Twips>>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct DisplayObjectBaseMut {
     filters: Box<[Filter]>,
 
@@ -397,11 +400,7 @@ struct DisplayObjectBaseMut {
 impl Default for DisplayObjectBase<'_> {
     fn default() -> Self {
         Self {
-            cell: RefCell::new(DisplayObjectBaseMut {
-                filters: Default::default(),
-                blend_shader: None,
-                cache: None,
-            }),
+            cell: OnceCell::new(),
             parent: Default::default(),
             place_frame: Default::default(),
             depth: Default::default(),
@@ -802,12 +801,30 @@ impl<'gc> DisplayObjectBase<'gc> {
         unlock!(this, Self, name).set(Some(name));
     }
 
+    /// The mutable cold state, or a shared empty one (only ever borrowed immutably).
+    fn cell(&self) -> &RefCell<DisplayObjectBaseMut> {
+        thread_local! {
+            static EMPTY: &'static RefCell<DisplayObjectBaseMut> = Box::leak(Default::default());
+        }
+        match self.cell.get() {
+            Some(cell) => cell,
+            None => EMPTY.with(|e| *e),
+        }
+    }
+
+    fn cell_mut(&self) -> RefMut<'_, DisplayObjectBaseMut> {
+        self.cell.get_or_init(Default::default).borrow_mut()
+    }
+
     fn filters(&self) -> Ref<'_, [Filter]> {
-        Ref::map(self.cell.borrow(), |c| &*c.filters)
+        Ref::map(self.cell().borrow(), |c| &*c.filters)
     }
 
     fn set_filters(&self, filters: Box<[Filter]>) -> bool {
-        let mut write = self.cell.borrow_mut();
+        if self.cell.get().is_none() && filters.is_empty() {
+            return false;
+        }
+        let mut write = self.cell_mut();
         let changed = filters != write.filters;
         write.filters = filters;
         drop(write);
@@ -913,11 +930,14 @@ impl<'gc> DisplayObjectBase<'gc> {
     }
 
     fn blend_shader(&self) -> Option<PixelBenderShaderHandle> {
-        self.cell.borrow().blend_shader.clone()
+        self.cell.get()?.borrow().blend_shader.clone()
     }
 
     fn set_blend_shader(&self, value: Option<PixelBenderShaderHandle>) {
-        self.cell.borrow_mut().blend_shader = value;
+        if self.cell.get().is_none() && value.is_none() {
+            return;
+        }
+        self.cell_mut().blend_shader = value;
     }
 
     /// The opaque background color of this display object.
@@ -1005,8 +1025,8 @@ impl<'gc> DisplayObjectBase<'gc> {
         self.recheck_cache_as_bitmap();
     }
 
-    fn bitmap_cache_mut(&self) -> RefMut<'_, Option<Box<BitmapCache>>> {
-        RefMut::map(self.cell.borrow_mut(), |c| &mut c.cache)
+    fn bitmap_cache_mut(&self) -> Option<RefMut<'_, Box<BitmapCache>>> {
+        RefMut::filter_map(self.cell.get()?.borrow_mut(), |c| c.cache.as_mut()).ok()
     }
 
     /// Invalidates a cached bitmap, if it exists.
@@ -1018,7 +1038,7 @@ impl<'gc> DisplayObjectBase<'gc> {
         if self.contains_flag(DisplayObjectFlags::CACHE_INVALIDATED) {
             return false;
         }
-        if let Some(cache) = &mut *self.bitmap_cache_mut() {
+        if let Some(mut cache) = self.bitmap_cache_mut() {
             cache.make_dirty();
         }
         self.set_flag(DisplayObjectFlags::CACHE_INVALIDATED, true);
@@ -1030,12 +1050,11 @@ impl<'gc> DisplayObjectBase<'gc> {
     }
 
     fn recheck_cache_as_bitmap(&self) {
-        let mut write = self.cell.borrow_mut();
-        let should_cache = self.is_bitmap_cached_preference() || !write.filters.is_empty();
+        let should_cache = self.is_bitmap_cached_preference() || !self.filters().is_empty();
         if should_cache {
-            write.cache.get_or_insert_default();
-        } else {
-            write.cache = None;
+            self.cell_mut().cache.get_or_insert_default();
+        } else if let Some(cell) = self.cell.get() {
+            cell.borrow_mut().cache = None;
         }
     }
 
@@ -1137,7 +1156,7 @@ struct DrawCacheInfo {
 /// memory, so a client making a filtered clip each frame piled up hundreds of MB of textures. A
 /// cache is rebuilt on its next render if the object comes back.
 pub fn release_bitmap_caches(object: DisplayObject<'_>) {
-    if let Some(cache) = &mut *object.base().bitmap_cache_mut() {
+    if let Some(mut cache) = object.base().bitmap_cache_mut() {
         cache.clear();
     }
     if let Some(container) = object.as_container() {
@@ -1254,7 +1273,7 @@ pub fn render_base<'gc>(
         let m = base_transform.matrix;
         // Once a movie frame, while unscaled and unrotated: between frames only positions glide.
         let memo = crate::inexact::on(crate::inexact::BOUNDS_PER_FRAME)
-            .then(|| this.base().bitmap_cache_mut().as_ref().and_then(|c| c.bounds_memo))
+            .then(|| this.base().bitmap_cache_mut().and_then(|c| c.bounds_memo))
             .flatten()
             .filter(|(epoch, at, _)| {
                 *epoch == motion::epoch() && (at.a, at.b, at.c, at.d) == (m.a, m.b, m.c, m.d)
@@ -1276,7 +1295,7 @@ pub fn render_base<'gc>(
                     &context.stage.view_matrix(),
                 );
                 if crate::inexact::on(crate::inexact::BOUNDS_PER_FRAME)
-                    && let Some(cache) = &mut *this.base().bitmap_cache_mut()
+                    && let Some(mut cache) = this.base().bitmap_cache_mut()
                 {
                     cache.bounds_memo = Some((motion::epoch(), m, bounds));
                 }
@@ -1288,7 +1307,7 @@ pub fn render_base<'gc>(
         let swf_version = this.swf_version();
         filters.retain(|f| !f.impotent());
 
-        if let Some(cache) = &mut *this.base().bitmap_cache_mut() {
+        if let Some(mut cache) = this.base().bitmap_cache_mut() {
             let bounds = cache.stable_bounds(bounds, &base_transform.matrix);
             let width = bounds.width().to_pixels().ceil().max(0.0);
             let height = bounds.height().to_pixels().ceil().max(0.0);
@@ -2687,7 +2706,10 @@ pub trait TDisplayObject<'gc>:
     /// Whether this display object is using a bitmap cache, whether by preference or necessity.
     #[no_dynamic]
     fn is_bitmap_cached(self) -> bool {
-        self.base().cell.borrow().cache.is_some()
+        self.base()
+            .cell
+            .get()
+            .is_some_and(|cell| cell.borrow().cache.is_some())
     }
 
     /// Explicitly sets the preference of this display object to be cached into a bitmap rendering.
