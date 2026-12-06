@@ -584,6 +584,27 @@ impl SwfSlice {
         }
     }
 
+    /// The whole movie this is a slice of.
+    pub fn whole(&self) -> Self {
+        Self {
+            entire_data: self.entire_data.clone(),
+            swf_version: self.swf_version,
+            start: 0,
+            end: self.entire_data.len(),
+        }
+    }
+
+    /// The bytes at `range` of the whole movie (see `entire_data`).
+    pub fn range(&self, range: std::ops::Range<usize>) -> Self {
+        assert!(range.start <= range.end && range.end <= self.entire_data.len());
+        Self {
+            entire_data: self.entire_data.clone(),
+            swf_version: self.swf_version,
+            start: range.start,
+            end: range.end,
+        }
+    }
+
     /// Construct a new SwfSlice from a regular slice.
     ///
     /// This function panics if the given slice is not a subslice of the current

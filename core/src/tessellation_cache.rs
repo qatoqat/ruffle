@@ -83,11 +83,6 @@ impl TessellationCache {
         self.entries[self.len - 1] = Some((scale, handle));
     }
 
-    /// Returns the number of cached entries currently stored in the cache.
-    pub(crate) fn len(&self) -> usize {
-        self.len
-    }
-
     /// Moves the entry at the given index to the most recently used position and returns its shape handle.
     fn touch_entry(&mut self, index: usize) -> ShapeHandle {
         if index == self.len - 1 {

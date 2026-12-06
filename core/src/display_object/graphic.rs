@@ -63,7 +63,7 @@ impl<'gc> Graphic<'gc> {
     pub fn empty(context: &mut UpdateContext<'gc>) -> Self {
         let shared = GraphicShared {
             id: 0,
-            data: Rc::new(ShapeData::new(None, empty_shape())),
+            data: Rc::new(ShapeData::new(empty_shape())),
             movie: *context.root_swf,
             class: Lock::new(None),
         };
@@ -92,13 +92,15 @@ impl<'gc> Graphic<'gc> {
         // cached tessellation from another instance at a similar scale.
         let shared = self.0.shared.get();
         let data = &shared.data;
-        data.last_drawn.set(context.library.frame());
+        let frame = context.library.frame();
 
         let near = |data: &ShapeData| {
-            data.scaled_handle
-                .borrow_mut()
-                .as_mut()
-                .and_then(|cache| cache.find_near_and_touch(current_scale))
+            data.with_state(|s| {
+                s.last_drawn = frame;
+                s.cache
+                    .as_mut()
+                    .and_then(|cache| cache.find_near_and_touch(current_scale))
+            })
         };
         if let Some(handle) = near(data) {
             // Found a cached handle at a similar scale; reuse it.
@@ -115,7 +117,7 @@ impl<'gc> Graphic<'gc> {
             if let Some(handle) = near(data) {
                 return Some(handle);
             }
-            if data.empty.get() == Some(true) {
+            if data.known_empty() {
                 return None;
             }
         }
@@ -135,22 +137,15 @@ impl<'gc> Graphic<'gc> {
             current_scale,
         );
 
-        let first = data.scaled_handle.borrow().is_none();
-        if first {
+        tracing::debug!(
+            "Graphic id={} retessellated: new_scale={:.2}, movie={} shared={}",
+            shared.id,
+            current_scale,
+            shared.movie.url(),
+            Rc::strong_count(data)
+        );
+        if data.insert_tessellation(current_scale, new_handle.clone()) {
             context.library.note_tessellated(data);
-        }
-        {
-            let mut cache = data.scaled_handle.borrow_mut();
-            let cache = cache.get_or_insert_with(|| Box::new(TessellationCache::new()));
-            tracing::debug!(
-                "Graphic id={} retessellated: new_scale={:.2}, cache_size={} movie={} shared={}",
-                shared.id,
-                current_scale,
-                cache.len(),
-                shared.movie.url(),
-                Rc::strong_count(data)
-            );
-            cache.insert(current_scale, new_handle.clone());
         }
 
         Some(new_handle)
@@ -171,16 +166,12 @@ impl<'gc> Graphic<'gc> {
         }
         let shared = self.0.shared.get();
         let data = &shared.data;
-        if data.pending.get()
-            || data.main_thread_only.get()
-            || data.empty.get() == Some(true)
-            || data.scaled_handle.borrow().is_some()
-        {
+        if !data.wants_prefetch() {
             return;
         }
         let scale = LAST_SCALE.with(|l| l.get());
         if crate::background_tessellation::request(data, shared.id, scale) {
-            data.pending.set(true);
+            data.set_pending(true);
         }
     }
 }
@@ -200,9 +191,9 @@ impl<'gc> TDisplayObject<'gc> for Graphic<'gc> {
         if let Some(drawing) = self.0.drawing.get() {
             drawing.borrow().self_bounds(include_strokes)
         } else if include_strokes {
-            self.0.shared.get().data.shape_bounds
+            self.0.shared.get().data.shape_bounds()
         } else {
-            self.0.shared.get().data.edge_bounds
+            self.0.shared.get().data.edge_bounds()
         }
     }
 
@@ -369,33 +360,58 @@ pub struct GraphicShared<'gc> {
 /// A shape's parsed form and meshes. A movie loaded many times (a client loads its avatar and
 /// item movies once per player shown) defines the same shapes in each copy; those copies share
 /// one of these, so each shape is parsed and tessellated once.
+///
+/// Kept small: a client holds one per distinct DefineShape of every movie it loaded (tens of
+/// thousands in a crowded room), and only a few are ever shown. Whatever drawing and hit
+/// testing need is boxed in `state`, made on first use.
 pub struct ShapeData {
     shape_bounds: Rectangle<Twips>,
-    edge_bounds: Rectangle<Twips>,
 
-    /// Parsed from `tag` when drawn at a new scale or hit tested, and dropped again once unused
-    /// for a while (see `release_idle_parse`): most shapes in a library are never shown, and a
-    /// shown one only needs its outline until it is tessellated.
-    shape: RefCell<Option<Rc<swf::Shape>>>,
+    /// The bytes of the movie the tag is in (`start..end`); `None` for a shape kept parsed in
+    /// `state` for good.
+    source: Option<Rc<SwfSlice>>,
+    start: u32,
+    end: u32,
+
+    state: Cell<Option<Box<ShapeState>>>,
+
+    /// The edge bounds as insets from `shape_bounds` (x_min, y_min, x_max, y_max), when
+    /// `insets_exact`; else they are read from the tag (or the kept parse) when asked for.
+    edge_insets: [u8; 4],
+    insets_exact: bool,
+
+    /// The DefineShape version (1-4).
+    version: u8,
+}
+
+// One per distinct DefineShape of every movie loaded: keep it at 48 B (64 with the Rc header).
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<ShapeData>() == 48);
+
+/// The parts of a `ShapeData` that only shapes being drawn or hit tested need.
+#[derive(Default)]
+struct ShapeState {
+    /// Parsed from the tag when drawn at a new scale or hit tested, and dropped again once
+    /// unused for a while (see `release_idle_parse`): most shapes in a library are never shown,
+    /// and a shown one only needs its outline until it is tessellated.
+    shape: Option<Rc<swf::Shape>>,
+
+    cache: Option<TessellationCache>,
 
     /// Whether the shape has no edges, known once it has been parsed.
-    empty: Cell<Option<bool>>,
+    empty: Option<bool>,
 
     /// The frame (`Library::frame`) the parsed shape was last used on.
-    last_parsed: Cell<u32>,
-
-    tag: Option<(SwfSlice, u8)>,
-
-    scaled_handle: RefCell<Option<Box<TessellationCache>>>,
+    last_parsed: u32,
 
     /// The frame (`Library::frame`) this shape was last drawn on.
-    last_drawn: Cell<u32>,
+    last_drawn: u32,
 
     /// Being tessellated on a worker thread (see `background_tessellation`).
-    pending: Cell<bool>,
+    pending: bool,
 
     /// Tessellated on the main thread only (it fills with bitmaps, say).
-    main_thread_only: Cell<bool>,
+    main_thread_only: bool,
 }
 
 impl fmt::Debug for GraphicShared<'_> {
@@ -430,66 +446,179 @@ impl<'gc> GraphicShared<'gc> {
 }
 
 impl ShapeData {
-    /// Without `tag`, `shape` is kept parsed; with it, only `shape`'s header (bounds) is kept,
-    /// the rest being parsed from the tag when first needed.
-    pub fn new(tag: Option<(SwfSlice, u8)>, shape: swf::Shape) -> Self {
-        let (shape_bounds, edge_bounds) = (shape.shape_bounds, shape.edge_bounds);
-        let parsed = tag.is_none().then_some(shape);
+    /// A shape kept parsed for good (it has no tag to be read again from).
+    pub fn new(shape: swf::Shape) -> Self {
+        let mut data = Self::with_bounds(None, 0, 0, 0, &shape);
+        let state = ShapeState {
+            empty: Some(shape.shape.is_empty()),
+            shape: Some(Rc::new(shape)),
+            ..Default::default()
+        };
+        data.state = Cell::new(Some(Box::new(state)));
+        data
+    }
+
+    /// A shape read from `source[start..end]` (a DefineShape tag of `version`) when first
+    /// needed; `header` is the tag's header (bounds).
+    pub fn tagged(
+        source: Rc<SwfSlice>,
+        start: u32,
+        end: u32,
+        version: u8,
+        header: &swf::Shape,
+    ) -> Self {
+        Self::with_bounds(Some(source), start, end, version, header)
+    }
+
+    fn with_bounds(
+        source: Option<Rc<SwfSlice>>,
+        start: u32,
+        end: u32,
+        version: u8,
+        header: &swf::Shape,
+    ) -> Self {
+        let (shape_bounds, edge_bounds) = (header.shape_bounds, header.edge_bounds);
+        let inset = |a: Twips, b: Twips| {
+            a.get()
+                .checked_sub(b.get())
+                .and_then(|d| u8::try_from(d).ok())
+        };
+        let insets = [
+            inset(edge_bounds.x_min, shape_bounds.x_min),
+            inset(edge_bounds.y_min, shape_bounds.y_min),
+            inset(shape_bounds.x_max, edge_bounds.x_max),
+            inset(shape_bounds.y_max, edge_bounds.y_max),
+        ];
+        let mut edge_insets = [0; 4];
+        let mut insets_exact = insets.iter().all(Option::is_some);
+        if insets_exact {
+            edge_insets = insets.map(|i| i.unwrap_or(0));
+            insets_exact = apply_insets(shape_bounds, edge_insets) == edge_bounds;
+        }
         Self {
             shape_bounds,
-            edge_bounds,
-            empty: Cell::new(parsed.as_ref().map(|s| s.shape.is_empty())),
-            shape: RefCell::new(parsed.map(Rc::new)),
-            last_parsed: Cell::new(0),
-            tag,
-            scaled_handle: RefCell::new(None),
-            last_drawn: Cell::new(0),
-            pending: Cell::new(false),
-            main_thread_only: Cell::new(false),
+            source,
+            start,
+            end,
+            state: Cell::new(None),
+            edge_insets,
+            insets_exact,
+            version,
         }
     }
 
+    /// Runs `f` on the state, making it first if there is none. `f` must not reach this shape
+    /// again (the state is out of it meanwhile).
+    fn with_state<R>(&self, f: impl FnOnce(&mut ShapeState) -> R) -> R {
+        let mut state = self.state.take().unwrap_or_default();
+        let r = f(&mut state);
+        self.state.set(Some(state));
+        r
+    }
+
+    /// Runs `f` on the state if there is one (see `with_state`).
+    fn peek<R>(&self, f: impl FnOnce(&mut ShapeState) -> R) -> Option<R> {
+        let mut state = self.state.take()?;
+        let r = f(&mut state);
+        self.state.set(Some(state));
+        Some(r)
+    }
+
+    pub fn shape_bounds(&self) -> Rectangle<Twips> {
+        self.shape_bounds
+    }
+
+    pub fn edge_bounds(&self) -> Rectangle<Twips> {
+        if self.insets_exact {
+            return apply_insets(self.shape_bounds, self.edge_insets);
+        }
+        if let Some(tag) = self.tag_bytes() {
+            let version = self.source.as_ref().map_or(0, |s| s.swf_version());
+            if let Ok(header) =
+                swf::read::Reader::new(tag, version).read_define_shape_header(self.version)
+            {
+                return header.edge_bounds;
+            }
+        } else if let Some(Some(bounds)) =
+            self.peek(|s| s.shape.as_ref().map(|shape| shape.edge_bounds))
+        {
+            return bounds;
+        }
+        self.shape_bounds
+    }
+
     pub fn set_pending(&self, pending: bool) {
-        self.pending.set(pending);
+        self.with_state(|s| s.pending = pending);
     }
 
     pub fn set_empty(&self) {
-        self.empty.set(Some(true));
+        self.with_state(|s| s.empty = Some(true));
     }
 
     pub fn set_main_thread_only(&self) {
-        self.main_thread_only.set(true);
+        self.with_state(|s| s.main_thread_only = true);
+    }
+
+    /// Whether the shape is known to have no edges.
+    fn known_empty(&self) -> bool {
+        self.peek(|s| s.empty == Some(true)).unwrap_or(false)
+    }
+
+    /// Whether a mesh can be asked of a worker for this shape: none made or asked for yet.
+    fn wants_prefetch(&self) -> bool {
+        self.peek(|s| {
+            !(s.pending || s.main_thread_only || s.empty == Some(true) || s.cache.is_some())
+        })
+        .unwrap_or(true)
     }
 
     /// Adds a mesh at `scale`; true if it's the shape's first.
     pub fn insert_tessellation(&self, scale: f32, handle: ShapeHandle) -> bool {
-        self.empty.set(Some(false));
-        let mut cache = self.scaled_handle.borrow_mut();
-        let first = cache.is_none();
-        cache
-            .get_or_insert_with(|| Box::new(TessellationCache::new()))
-            .insert(scale, handle);
-        first
+        self.with_state(|s| {
+            s.empty = Some(false);
+            let first = s.cache.is_none();
+            s.cache
+                .get_or_insert_with(TessellationCache::new)
+                .insert(scale, handle);
+            first
+        })
     }
 
-    /// The tag this was read from, if it can be read again.
-    pub fn tag(&self) -> Option<&(SwfSlice, u8)> {
-        self.tag.as_ref()
+    /// The tag this was read from (and its shape version), if it can be read again.
+    pub fn tag(&self) -> Option<(SwfSlice, u8)> {
+        let source = self.source.as_ref()?;
+        Some((
+            source.range(self.start as usize..self.end as usize),
+            self.version,
+        ))
+    }
+
+    /// The tag's bytes, if it can be read again.
+    fn tag_bytes(&self) -> Option<&[u8]> {
+        let source = self.source.as_ref()?;
+        Some(&source.entire_data()[self.start as usize..self.end as usize])
+    }
+
+    /// Whether this was read from a tag of `version` at `end` with these bytes (its start
+    /// being known to the caller).
+    pub fn same_tag(&self, end: u32, version: u8, bytes: &[u8]) -> bool {
+        self.end == end && self.version == version && self.tag_bytes() == Some(bytes)
+    }
+
+    /// Whether this shape hasn't been drawn for `idle` frames, `now` being the current one.
+    pub fn idle(&self, now: u32, idle: u32) -> bool {
+        let last_drawn = self.peek(|s| s.last_drawn).unwrap_or(0);
+        now.wrapping_sub(last_drawn) > idle
     }
 
     /// Drops this shape's tessellations (its meshes) if it hasn't been drawn for `idle` frames:
     /// a library outlives the clips that drew it, often for good (a client's closure holding
     /// its room), and the next draw tessellates again.
     /// Returns whether it did.
-    /// Whether this shape hasn't been drawn for `idle` frames, `now` being the current one.
-    pub fn idle(&self, now: u32, idle: u32) -> bool {
-        now.wrapping_sub(self.last_drawn.get()) > idle
-    }
-
     pub fn release_idle_tessellation(&self, now: u32, idle: u32) -> bool {
         let idle = self.idle(now, idle);
         if idle {
-            self.scaled_handle.take();
+            self.peek(|s| s.cache = None);
         }
         idle
     }
@@ -497,25 +626,30 @@ impl ShapeData {
     /// The parsed shape, used on frame `now`; true with it if it was parsed just now (and can be
     /// dropped again: see `Library::note_parsed`).
     fn shape(&self, now: u32) -> (Rc<swf::Shape>, bool) {
-        self.last_parsed.set(now);
-        if let Some(shape) = self.shape.borrow().as_ref() {
-            return (shape.clone(), false);
+        if let Some(shape) = self.with_state(|s| {
+            s.last_parsed = now;
+            s.shape.clone()
+        }) {
+            return (shape, false);
         }
-        let (tag, version) = self.tag.as_ref().expect("unparsed shapes keep their tag");
+        let tag = self.tag_bytes().expect("unparsed shapes keep their tag");
+        let swf_version = self.source.as_ref().map_or(0, |s| s.swf_version());
         // Only its header was read when the shape was defined.
         let shape = Rc::new(
-            tag.read_from(0)
-                .read_define_shape(*version)
+            swf::read::Reader::new(tag, swf_version)
+                .read_define_shape(self.version)
                 .unwrap_or_else(|_| empty_shape()),
         );
-        self.empty.set(Some(shape.shape.is_empty()));
-        *self.shape.borrow_mut() = Some(shape.clone());
+        self.with_state(|s| {
+            s.empty = Some(shape.shape.is_empty());
+            s.shape = Some(shape.clone());
+        });
         (shape, true)
     }
 
     /// Whether the shape has no edges (parsing it to find out the first time).
     fn is_empty(&self, library: &mut crate::library::Library<'_>, this: &Rc<Self>) -> bool {
-        if let Some(empty) = self.empty.get() {
+        if let Some(Some(empty)) = self.peek(|s| s.empty) {
             return empty;
         }
         let (shape, fresh) = self.shape(library.frame());
@@ -528,14 +662,29 @@ impl ShapeData {
     /// Drops the parsed shape if it can be read again and hasn't been used for `idle` frames.
     /// Returns whether it is gone.
     pub fn release_idle_parse(&self, now: u32, idle: u32) -> bool {
-        if self.tag.is_none() {
+        if self.source.is_none() {
             return true;
         }
-        let idle = now.wrapping_sub(self.last_parsed.get()) > idle;
-        if idle {
-            self.shape.take();
-        }
-        idle
+        self.peek(|s| {
+            let idle = now.wrapping_sub(s.last_parsed) > idle;
+            if idle {
+                s.shape = None;
+            }
+            idle
+        })
+        .unwrap_or(true)
+    }
+}
+
+/// `bounds` shrunk by `insets` (x_min, y_min, x_max, y_max).
+fn apply_insets(bounds: Rectangle<Twips>, insets: [u8; 4]) -> Rectangle<Twips> {
+    let add = |t: Twips, d: u8| Twips::new(t.get().wrapping_add(d as i32));
+    let sub = |t: Twips, d: u8| Twips::new(t.get().wrapping_sub(d as i32));
+    Rectangle {
+        x_min: add(bounds.x_min, insets[0]),
+        y_min: add(bounds.y_min, insets[1]),
+        x_max: sub(bounds.x_max, insets[2]),
+        y_max: sub(bounds.y_max, insets[3]),
     }
 }
 

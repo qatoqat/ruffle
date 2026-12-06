@@ -554,12 +554,13 @@ pub fn take_dead_sounds() -> Vec<crate::backend::audio::SoundHandle> {
     DEAD_SOUNDS.with(|d| std::mem::take(&mut *d.borrow_mut()))
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct ShapeKey {
-    url: u64,
-    start: usize,
-    end: usize,
-    version: u8,
+/// The shapes of the copies of one movie file (see `Library::shape_data`).
+#[derive(Default)]
+struct UrlShapes {
+    /// The bytes of the copy last seen, shared by the shapes made from it.
+    source: Weak<SwfSlice>,
+    /// By where their tag starts in the file.
+    shapes: FnvHashMap<u32, Rc<ShapeData>>,
 }
 
 /// Symbol library for multiple movies.
@@ -585,7 +586,8 @@ pub struct Library<'gc> {
     /// reloads a clothing item's sprites as the penguin changes animation), and each copy
     /// would otherwise tessellate every shape anew.
     #[collect(require_static)]
-    shapes: FnvHashMap<ShapeKey, Rc<ShapeData>>,
+    /// Keyed by the FNV hash of the movie's URL.
+    shapes: FnvHashMap<u64, UrlShapes>,
 
     /// Frames this player has run, for telling which shapes haven't been drawn in a while (per
     /// player: a process can run several, each at its own frame rate).
@@ -683,8 +685,11 @@ impl<'gc> Library<'gc> {
             Some(shape) => !shape.release_idle_tessellation(now, idle),
             None => false,
         });
-        self.shapes
-            .retain(|_, shape| Rc::strong_count(shape) > 1 || !shape.idle(now, dead_idle));
+        self.shapes.retain(|_, url| {
+            url.shapes
+                .retain(|_, shape| Rc::strong_count(shape) > 1 || !shape.idle(now, dead_idle));
+            !url.shapes.is_empty()
+        });
     }
 
     /// The data for the DefineShape tag `tag` of `movie`: the same as for that tag in an earlier
@@ -698,23 +703,37 @@ impl<'gc> Library<'gc> {
         version: u8,
         header: swf::Shape,
     ) -> Rc<ShapeData> {
+        let (Ok(start), Ok(end)) = (u32::try_from(slice.start), u32::try_from(slice.end)) else {
+            // Too far into the file to note compactly: kept parsed.
+            let shape = slice
+                .read_from(0)
+                .read_define_shape(version)
+                .unwrap_or(header);
+            return Rc::new(ShapeData::new(shape));
+        };
         let mut url = fnv::FnvHasher::default();
         movie.url().hash(&mut url);
-        let key = ShapeKey {
-            url: url.finish(),
-            start: slice.start,
-            end: slice.end,
-            version,
-        };
-        if let Some(data) = self.shapes.get(&key)
-            && data
-                .tag()
-                .is_some_and(|(seen, _)| seen.data() == slice.data())
+        let url = self.shapes.entry(url.finish()).or_default();
+        if let Some(data) = url.shapes.get(&start)
+            && data.same_tag(end, version, slice.data())
         {
             return data.clone();
         }
-        let data = Rc::new(ShapeData::new(Some((slice, version)), header));
-        self.shapes.insert(key, data.clone());
+        let source = match url.source.upgrade() {
+            Some(source)
+                if std::ptr::eq(source.entire_data(), slice.entire_data())
+                    && source.swf_version() == slice.swf_version() =>
+            {
+                source
+            }
+            _ => {
+                let source = Rc::new(slice.whole());
+                url.source = Rc::downgrade(&source);
+                source
+            }
+        };
+        let data = Rc::new(ShapeData::tagged(source, start, end, version, &header));
+        url.shapes.insert(start, data.clone());
         data
     }
 

@@ -3715,7 +3715,7 @@ impl<'gc, 'a> MovieClipShared<'gc> {
         let data = if !tag.is_empty() {
             context.library.shape_data(self.movie(), tag, version, swf_shape)
         } else {
-            Rc::new(ShapeData::new(None, swf_shape))
+            Rc::new(ShapeData::new(swf_shape))
         };
         self.library_mut(context).register_shape(id, data);
         Ok(())

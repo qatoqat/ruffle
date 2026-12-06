@@ -155,9 +155,9 @@ pub fn request(data: &Rc<ShapeData>, shape_id: u16, scale: f32) -> bool {
     };
     let job = Job {
         id: 0,
-        tag: slice.clone(),
         swf_version: slice.swf_version(),
-        shape_version: *shape_version,
+        tag: slice,
+        shape_version,
         scale,
     };
     with_state(|state| {
