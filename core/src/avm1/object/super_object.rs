@@ -56,6 +56,15 @@ impl<'gc> SuperObject<'gc> {
         self.depth
     }
 
+    /// The prototype depth of a method found `depth` levels above this `super`'s prototype.
+    /// A chain deeper than `u8::MAX` is an error, like a prototype walk past 255 levels.
+    fn inner_depth(&self, depth: u8) -> Result<u8, Error<'gc>> {
+        self.depth()
+            .checked_add(depth)
+            .and_then(|d| d.checked_add(1))
+            .ok_or(Error::PrototypeRecursionLimit)
+    }
+
     fn base_proto(&self, activation: &mut Activation<'_, 'gc>) -> Option<Object<'gc>> {
         let mut proto = self.this();
         for _ in 0..self.depth() {
@@ -98,7 +107,7 @@ impl<'gc> SuperObject<'gc> {
             name.into(),
             activation,
             self.this().into(),
-            self.depth() + 1,
+            self.inner_depth(0)?,
             args,
             ExecutionReason::ConstructorCall,
             constructor,
@@ -126,7 +135,7 @@ impl<'gc> SuperObject<'gc> {
                 ExecutionName::Dynamic(name),
                 activation,
                 this.into(),
-                self.depth() + depth + 1,
+                self.inner_depth(depth)?,
                 args,
                 reason,
                 method,
