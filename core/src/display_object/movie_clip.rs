@@ -1976,7 +1976,11 @@ impl<'gc> MovieClip<'gc> {
             .filter(|params| params.frame >= frame)
             .for_each(|goto| run_goto_command(self, context, goto));
 
-        if !is_implicit {
+        // AVM1 gotos don't run a nested frame: AVM1 runs a goto's frame in line, and the AVM2
+        // passes (all of the AVM2 display list and its orphans, frameConstructed / exitFrame
+        // broadcasts, loader events) have nothing to do for it. In an AVM1 movie loaded into an
+        // AVM2 one, each AVM1 goto (e.g. weather clips looping) used to walk them all.
+        if !is_implicit && self.movie().is_action_script_3() {
             // On AVM2, all explicit gotos act the same way as a normal new frame,
             // save for the lack of an enterFrame event. Since this must happen
             // before AS3 continues execution, this is effectively a "recursive
