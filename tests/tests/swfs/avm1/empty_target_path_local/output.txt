@@ -1,0 +1,4 @@
+f: 1
+g: undefined
+h: 1
+root: undefined undefined

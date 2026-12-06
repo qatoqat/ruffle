@@ -30,6 +30,15 @@ use web_time::Instant;
 
 use super::object_reference::MovieClipReference;
 
+/// How the first element of a target path may resolve (`Activation::resolve_target_path`).
+#[derive(Clone, Copy)]
+pub enum PathStart {
+    /// Only on the start object, like the elements after it.
+    Relative,
+    /// `_root` and `_levelN` (SWF5+ for `_root`) resolve as such, and `this` too if `this`.
+    AllowSpecials { this: bool },
+}
+
 #[derive(Clone)]
 pub enum ReturnType<'gc> {
     Implicit,
@@ -1111,7 +1120,11 @@ impl<'a, 'gc> Activation<'a, 'gc> {
             ) {
                 self.set_variable(name, Value::Undefined)?;
             }
-        } else if !Scope::locals_cell(self.scope(), self.gc()).has_property(self, name) {
+        } else if self
+            .scope()
+            .existing()
+            .is_none_or(|locals| !locals.has_property(self, name))
+        {
             Scope::define_local(self.scope(), name, Value::Undefined, self)?;
         };
         Ok(FrameControl::Continue)
@@ -1286,6 +1299,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
 
         Ok(FrameControl::Continue)
     }
+
 
     fn action_get_property(&mut self) -> Result<FrameControl<'gc>, Error<'gc>> {
         let prop_index = self.context.avm1.pop().coerce_to_f64(self)?;
@@ -2745,7 +2759,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         let root = start.avm1_root();
         let start = start.object1_or_bare(self.gc());
         Ok(self
-            .resolve_target_path(root, start, &path, true, false)?
+            .resolve_target_path(root, start, &path, PathStart::AllowSpecials { this: false })?
             .and_then(|o| o.as_display_object()))
     }
 
@@ -2763,9 +2777,13 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         root: DisplayObject<'gc>,
         start: Object<'gc>,
         mut path: &WStr,
-        mut first_element: bool,
-        handle_this: bool,
+        path_start: PathStart,
     ) -> Result<Option<Object<'gc>>, Error<'gc>> {
+        let (mut first_element, handle_this) = match path_start {
+            PathStart::Relative => (false, false),
+            PathStart::AllowSpecials { this } => (true, this),
+        };
+
         // Empty path resolves immediately to start clip.
         if path.is_empty() {
             return Ok(Some(start));
@@ -2878,6 +2896,39 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         Ok(Some(object))
     }
 
+    /// `resolve_target_path` from each object of the scope chain, innermost first, until
+    /// `accept` takes what a path resolves to (`None` goes on to the next scope).
+    ///
+    /// A local scope that has no object yet is skipped rather than given one: an empty
+    /// object with no prototype resolves only what does not depend on the start object
+    /// (`this`, `_root`, `_levelN`, absolute paths), which the next scope resolves the same.
+    /// Except for an empty path (`:x`, or only colons): that is the start object itself, so
+    /// the innermost scope must have one.
+    fn resolve_path_in_scope_chain<R>(
+        &mut self,
+        root: DisplayObject<'gc>,
+        path: &WStr,
+        path_start: PathStart,
+        mut accept: impl FnMut(&mut Self, Object<'gc>) -> Result<Option<R>, Error<'gc>>,
+    ) -> Result<Option<R>, Error<'gc>> {
+        let is_empty = path.trim_start_matches(b':').is_empty();
+        for scope in Scope::ancestors(self.scope()) {
+            let start = if is_empty {
+                Scope::locals_cell(scope, self.gc())
+            } else if let Some(start) = scope.existing() {
+                start
+            } else {
+                continue;
+            };
+            if let Some(object) = self.resolve_target_path(root, start, path, path_start)?
+                && let Some(result) = accept(self, object)?
+            {
+                return Ok(Some(result));
+            }
+        }
+        Ok(None)
+    }
+
     /// Resolves a path for text field variable binding.
     /// Returns the parent object that owns the variable, and the variable name.
     /// Returns `None` if the path does not yet point to a valid object.
@@ -2894,17 +2945,13 @@ impl<'a, 'gc> Activation<'a, 'gc> {
             // We resolve it directly on the targeted object.
             let (path, var_name) = (&path[..separator], &path[separator + 1..]);
 
-            for scope in Scope::ancestors(self.scope()) {
-                let avm1_root = start.avm1_root();
-
-                if let Some(object) =
-                    self.resolve_target_path(avm1_root, Scope::locals_cell(scope, self.gc()), path, true, true)?
-                {
-                    return Ok(Some((object, var_name)));
-                }
-            }
-
-            return Ok(None);
+            let object = self.resolve_path_in_scope_chain(
+                start.avm1_root(),
+                path,
+                PathStart::AllowSpecials { this: true },
+                |_, object| Ok(Some(object)),
+            )?;
+            return Ok(object.map(|object| (object, var_name)));
         }
 
         // Finally! It's a plain old variable name.
@@ -2956,33 +3003,32 @@ impl<'a, 'gc> Activation<'a, 'gc> {
                 return Ok(CallableValue::UnCallable(Value::Undefined));
             }
 
-            for scope in Scope::ancestors(self.scope()) {
-                let avm1_root = start.avm1_root();
-
-                if let Some(object) =
-                    self.resolve_target_path(avm1_root, Scope::locals_cell(scope, self.gc()), path, true, true)?
-                {
-                    let var_name = AvmString::new(self.gc(), var_name);
-                    if object.has_property(self, var_name) {
-                        return Ok(CallableValue::Callable(object, object.get(var_name, self)?));
+            let found = self.resolve_path_in_scope_chain(
+                start.avm1_root(),
+                path,
+                PathStart::AllowSpecials { this: true },
+                |activation, object| {
+                    let var_name = AvmString::new(activation.gc(), var_name);
+                    if !object.has_property(activation, var_name) {
+                        return Ok(None);
                     }
-                }
-            }
-
-            return Ok(CallableValue::UnCallable(Value::Undefined));
+                    let value = object.get(var_name, activation)?;
+                    Ok(Some(CallableValue::Callable(object, value)))
+                },
+            )?;
+            return Ok(found.unwrap_or(CallableValue::UnCallable(Value::Undefined)));
         }
 
         // If it doesn't have a trailing variable, it can still be a slash path.
         // In SWF4 it has to have a trailing variable.
         if is_swf5 && path.contains(b'/') {
-            for scope in Scope::ancestors(self.scope()) {
-                let avm1_root = start.avm1_root();
-
-                if let Some(object) =
-                    self.resolve_target_path(avm1_root, Scope::locals_cell(scope, self.gc()), &path, false, false)?
-                {
-                    return Ok(CallableValue::UnCallable(object.into()));
-                }
+            if let Some(object) = self.resolve_path_in_scope_chain(
+                start.avm1_root(),
+                &path,
+                PathStart::Relative,
+                |_, object| Ok(Some(object)),
+            )? {
+                return Ok(CallableValue::UnCallable(object.into()));
             }
         }
 
@@ -3041,18 +3087,15 @@ impl<'a, 'gc> Activation<'a, 'gc> {
             // We resolve it directly on the targeted object.
             let (path, var_name) = (&path[..sep], &path[sep + 1..]);
 
-            for scope in Scope::ancestors(self.scope()) {
-                let avm1_root = start.avm1_root();
-
-                if let Some(object) =
-                    self.resolve_target_path(avm1_root, Scope::locals_cell(scope, self.gc()), path, true, true)?
-                {
-                    let var_name = AvmString::new(self.gc(), var_name);
-                    object.set(var_name, value, self)?;
-                    return Ok(());
-                }
+            if let Some(object) = self.resolve_path_in_scope_chain(
+                start.avm1_root(),
+                path,
+                PathStart::AllowSpecials { this: true },
+                |_, object| Ok(Some(object)),
+            )? {
+                let var_name = AvmString::new(self.gc(), var_name);
+                object.set(var_name, value, self)?;
             }
-
             return Ok(());
         }
 
@@ -3263,7 +3306,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         if target.is_empty() {
             new_target_clip = Some(base_clip);
         } else if let Some(clip) = self
-            .resolve_target_path(root, start, target, true, false)?
+            .resolve_target_path(root, start, target, PathStart::AllowSpecials { this: false })?
             .and_then(|o| o.as_display_object())
             .filter(|_| !self.base_clip.avm1_removed())
         // All properties invalid if base clip is removed.

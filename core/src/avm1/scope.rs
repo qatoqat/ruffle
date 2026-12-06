@@ -116,7 +116,7 @@ impl<'gc> Scope<'gc> {
 
     /// The scope's object if it has one (a local scope may not have one yet, which is the same
     /// as an empty object).
-    fn existing(&self) -> Option<Object<'gc>> {
+    pub(crate) fn existing(&self) -> Option<Object<'gc>> {
         self.values.get()
     }
 
