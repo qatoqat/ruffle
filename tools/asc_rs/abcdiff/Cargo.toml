@@ -1,0 +1,22 @@
+[package]
+name = "asc_abcdiff"
+description = "asc-rs: structural ABC diff and the asc-corpus runner"
+publish = false
+authors.workspace = true
+edition.workspace = true
+homepage.workspace = true
+license.workspace = true
+repository.workspace = true
+version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+asc_abc = { path = "../abc" }
+swf = { path = "../../../swf" }
+# The corpus runner compiles in-process (DESIGN.md §6.2).
+asc_compiler = { path = "../compiler" }
+sha2 = { workspace = true }
+toml = { workspace = true }
+walkdir = { workspace = true }

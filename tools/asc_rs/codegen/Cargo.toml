@@ -1,0 +1,21 @@
+[package]
+name = "asc_codegen"
+description = "asc-rs: ABC emitter and code generator"
+publish = false
+authors.workspace = true
+edition.workspace = true
+homepage.workspace = true
+license.workspace = true
+repository.workspace = true
+version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+asc_abc = { path = "../abc" }
+asc_syntax = { path = "../syntax" }
+asc_sema = { path = "../sema" }
+bitflags = { workspace = true }
+indexmap = { workspace = true }
+smallvec = { workspace = true }

@@ -1,0 +1,19 @@
+[package]
+name = "asc_xtask"
+description = "asc-rs: repository checks (cargo xtask lint-asc)"
+publish = false
+authors.workspace = true
+edition.workspace = true
+homepage.workspace = true
+license.workspace = true
+repository.workspace = true
+version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+
+[[bin]]
+name = "xtask"
+path = "src/main.rs"

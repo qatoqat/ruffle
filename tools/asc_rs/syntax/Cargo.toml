@@ -1,0 +1,19 @@
+[package]
+name = "asc_syntax"
+description = "asc-rs: ActionScript 3 lexer, parser and AST"
+publish = false
+authors.workspace = true
+edition.workspace = true
+homepage.workspace = true
+license.workspace = true
+repository.workspace = true
+version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+asc_abc = { path = "../abc" }
+bitflags = { workspace = true }
+indexmap = { workspace = true }
+smallvec = { workspace = true }

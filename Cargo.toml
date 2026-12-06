@@ -36,6 +36,13 @@ members = [
     "tests/framework",
 
     "tools/asc",
+    "tools/asc_rs/abc",
+    "tools/asc_rs/syntax",
+    "tools/asc_rs/sema",
+    "tools/asc_rs/codegen",
+    "tools/asc_rs/compiler",
+    "tools/asc_rs/abcdiff",
+    "tools/asc_rs/xtask",
     "tools/fuzzer",
     "tools/stub-report",
 ]

@@ -249,6 +249,73 @@ dependencies = [
 ]
 
 [[package]]
+name = "asc_abc"
+version = "0.8.0"
+dependencies = [
+ "indexmap",
+]
+
+[[package]]
+name = "asc_abcdiff"
+version = "0.8.0"
+dependencies = [
+ "asc_abc",
+ "asc_compiler",
+ "sha2",
+ "swf 0.4.0",
+ "toml",
+ "walkdir",
+]
+
+[[package]]
+name = "asc_codegen"
+version = "0.8.0"
+dependencies = [
+ "asc_abc",
+ "asc_sema",
+ "asc_syntax",
+ "bitflags 2.13.2",
+ "indexmap",
+ "smallvec",
+]
+
+[[package]]
+name = "asc_compiler"
+version = "0.8.0"
+dependencies = [
+ "asc_abc",
+ "asc_codegen",
+ "asc_sema",
+ "asc_syntax",
+ "indexmap",
+]
+
+[[package]]
+name = "asc_sema"
+version = "0.8.0"
+dependencies = [
+ "asc_abc",
+ "asc_syntax",
+ "bitflags 2.13.2",
+ "indexmap",
+ "smallvec",
+]
+
+[[package]]
+name = "asc_syntax"
+version = "0.8.0"
+dependencies = [
+ "asc_abc",
+ "bitflags 2.13.2",
+ "indexmap",
+ "smallvec",
+]
+
+[[package]]
+name = "asc_xtask"
+version = "0.8.0"
+
+[[package]]
 name = "ash"
 version = "0.38.0+1.3.281"
 source = "registry+https://github.com/rust-lang/crates.io-index"

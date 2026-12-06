@@ -1,0 +1,20 @@
+[package]
+name = "asc_compiler"
+description = "asc-rs: compiler driver, library API and the asc CLI"
+publish = false
+authors.workspace = true
+edition.workspace = true
+homepage.workspace = true
+license.workspace = true
+repository.workspace = true
+version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+asc_abc = { path = "../abc" }
+asc_syntax = { path = "../syntax" }
+asc_sema = { path = "../sema" }
+asc_codegen = { path = "../codegen" }
+indexmap = { workspace = true }

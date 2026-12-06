@@ -1,0 +1,20 @@
+[package]
+name = "asc_sema"
+description = "asc-rs: semantic model, diagnostics and analysis passes"
+publish = false
+authors.workspace = true
+edition.workspace = true
+homepage.workspace = true
+license.workspace = true
+repository.workspace = true
+version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+asc_abc = { path = "../abc" }
+asc_syntax = { path = "../syntax" }
+bitflags = { workspace = true }
+indexmap = { workspace = true }
+smallvec = { workspace = true }

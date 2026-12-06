@@ -22,3 +22,4 @@ FLASH_PLAYERS_TEST_CONFIG = { value = ".flash_players.toml", relative = true }
 [alias]
 testutils = "run --package tests --"
 fuzzer = "run --package ruffle_fuzzer --"
+xtask = "run --package asc_xtask --"
