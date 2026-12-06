@@ -1,0 +1,7 @@
+[
+  { "type": "MouseMove", "pos": [100, 100] },
+  { "type": "Wait" },
+  { "type": "MouseMove", "pos": [120, 100] },
+  { "type": "Wait" },
+  { "type": "Wait" }
+]

@@ -367,11 +367,14 @@ impl<'gc> Avm1<'gc> {
             active_clip,
         );
 
-        let broadcaster = activation
+        // A script may have replaced the broadcaster with a throwing getter.
+        let Ok(broadcaster) = activation
             .global_object()
             .get(broadcaster_name, &mut activation)
             .and_then(|v| v.coerce_to_object_or_bare(&mut activation))
-            .unwrap();
+        else {
+            return;
+        };
 
         let has_listener =
             broadcast_internal(broadcaster, args, method, &mut activation).unwrap_or(false);
