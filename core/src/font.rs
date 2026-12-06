@@ -363,7 +363,7 @@ impl<'gc> Font<'gc> {
     pub fn from_swf_tag_in(
         gc_context: &Mutation<'gc>,
         renderer: &mut dyn RenderBackend,
-        tag: swf::Font,
+        mut tag: swf::Font,
         encoding: &'static swf::Encoding,
         font_type: FontType,
         tag_bytes: Option<&crate::tag_utils::SwfSlice>,
@@ -394,28 +394,45 @@ impl<'gc> Font<'gc> {
             (0, 0, 0)
         };
 
-        let tag_bytes = tag_bytes.map(|t| std::rc::Rc::new(t.clone()));
-        let glyphs: Vec<Glyph> = tag
-            .glyphs
-            .into_iter()
-            .enumerate()
-            .map(|(index, swf_glyph)| {
-                let code = swf_glyph.code;
-                // TODO: Flash doesn't care whether it's a surrogate code point or not.
-                //   We should probably rethink using Rust's char for Flash characters.
-                let character = char::from_u32(code as u32).unwrap_or(char::REPLACEMENT_CHARACTER);
-                code_point_to_glyph.push((code, index as u16));
+        // The glyphs' shared tag, with the layout's bounds table (read for every glyph or none).
+        let tag_bytes = tag_bytes.map(|t| {
+            // Empty bounds are ignored where they're used (the bounds are then worked out from
+            // the outline), so a table of only empty ones (reserved before SWF 8) isn't kept.
+            let real = |b: &swf::Rectangle<Twips>| b.x_min != b.x_max || b.y_min != b.y_max;
+            let bounds = if tag.glyphs.iter().all(|g| g.bounds.is_some())
+                && tag.glyphs.iter().any(|g| g.bounds.as_ref().is_some_and(real))
+            {
+                tag.glyphs.iter().filter_map(|g| g.bounds).collect()
+            } else {
+                Box::default()
+            };
+            glyph::GlyphTag::new(t.clone(), bounds)
+        });
+        // Built into an exact-size Vec: collecting in place would keep the (much larger)
+        // `swf::Glyph` buffer for good.
+        let mut glyphs: Vec<Glyph> = Vec::with_capacity(tag.glyphs.len());
+        code_point_to_glyph.reserve_exact(tag.glyphs.len());
+        for (index, swf_glyph) in std::mem::take(&mut tag.glyphs).into_iter().enumerate() {
+            let code = swf_glyph.code;
+            // TODO: Flash doesn't care whether it's a surrogate code point or not.
+            //   We should probably rethink using Rust's char for Flash characters.
+            let character = char::from_u32(code as u32).unwrap_or(char::REPLACEMENT_CHARACTER);
+            code_point_to_glyph.push((code, index as u16));
 
-                let glyph = Glyph::from_swf_in(character, swf_glyph, tag_bytes.as_ref());
+            let glyph = Glyph::from_swf_in(
+                character,
+                swf_glyph,
+                tag_bytes.as_ref().map(|t| (t, index as u16)),
+            );
 
-                // Eager-load ASCII characters.
-                if code < 128 {
-                    glyph.glyph_render_data(renderer);
-                }
+            // Eager-load ASCII characters (only for fonts not read from a tag's ranges: those
+            // are registered on first draw, as most of a font's glyphs never are).
+            if code < 128 && tag_bytes.is_none() {
+                glyph.glyph_render_data(renderer);
+            }
 
-                glyph
-            })
-            .collect();
+            glyphs.push(glyph);
+        }
 
         // Reverse + stable sort + dedup keeps the last glyph per code point, as map insertion did.
         code_point_to_glyph.reverse();

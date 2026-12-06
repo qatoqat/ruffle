@@ -4855,7 +4855,8 @@ pub enum StopOrPlay {
 #[derive(Collect)]
 #[collect(no_drop)]
 pub struct MovieClipShared<'gc> {
-    cell: RefCell<MovieClipSharedMut>,
+    #[collect(require_static)]
+    cell: SharedMutCell,
     id: CharacterId,
     movie: SwfMovie<'gc>,
     swf_data: SwfSlice,
@@ -4878,6 +4879,27 @@ pub struct MovieClipShared<'gc> {
 
     // If this movie was loaded from ImportAssets(2), this will be the root MovieClip of the parent movie.
     importer_movie: Option<MovieClip<'gc>>,
+}
+
+/// A symbol's `MovieClipSharedMut`, boxed on first write: most sprites have no labels,
+/// scenes, stream sound, eager tags or scaling grid, so they keep 8 bytes instead of ~180.
+#[derive(Default)]
+struct SharedMutCell(RefCell<Option<Box<MovieClipSharedMut>>>);
+
+impl SharedMutCell {
+    fn borrow(&self) -> Ref<'_, MovieClipSharedMut> {
+        thread_local! {
+            static EMPTY: &'static MovieClipSharedMut = Box::leak(Box::default());
+        }
+        Ref::map(self.0.borrow(), |data| match data {
+            Some(data) => &**data,
+            None => EMPTY.with(|empty| *empty),
+        })
+    }
+
+    fn borrow_mut(&self) -> RefMut<'_, MovieClipSharedMut> {
+        RefMut::map(self.0.borrow_mut(), |data| &mut **data.get_or_insert_default())
+    }
 }
 
 #[derive(Default)]
@@ -4973,7 +4995,8 @@ impl<'gc> MovieClipShared<'gc> {
     }
 
     fn take_eager_tags(&self, frame: FrameNumber) -> Option<EagerTags> {
-        let mut write = self.cell.borrow_mut();
+        let mut write = self.cell.0.borrow_mut();
+        let write = write.as_mut()?;
         let tags = write.eager_tags.remove(&frame);
         // Optimization: free memory when the last tag is removed.
         if tags.is_some() && write.eager_tags.is_empty() {

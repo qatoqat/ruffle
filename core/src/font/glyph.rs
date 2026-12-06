@@ -6,15 +6,39 @@ use ruffle_render::backend::null::NullBitmapSource;
 use ruffle_render::backend::{RenderBackend, ShapeHandle};
 use ruffle_render::matrix::Matrix;
 use ruffle_render::transform::Transform;
-use std::cell::{Ref, RefCell};
+use std::cell::{OnceCell, Ref, RefCell, RefMut};
+use std::rc::Rc;
 use swf::{Point, Twips};
+
+/// A font tag read with `read_define_font_2_ranges`, shared by all of the font's glyphs.
+#[derive(Debug)]
+pub(crate) struct GlyphTag {
+    tag: crate::tag_utils::SwfSlice,
+    /// The layout's bounds table, by glyph index; empty if the tag has none.
+    bounds: Box<[swf::Rectangle<Twips>]>,
+}
+
+impl GlyphTag {
+    pub(crate) fn new(
+        tag: crate::tag_utils::SwfSlice,
+        bounds: Box<[swf::Rectangle<Twips>]>,
+    ) -> Rc<Self> {
+        Rc::new(Self { tag, bounds })
+    }
+}
 
 #[derive(Debug, Clone)]
 /// An outline glyph from a font tag. Only the tag's compact form is kept: the parsed outline is
 /// built again where needed (registering it, hit tests, sharp text at a new size), which is
-/// rare, instead of holding every glyph's records for good.
+/// rare, instead of holding every glyph's records for good. What a drawn or hit-tested glyph
+/// works out is kept in `hot`, made on first use: most glyphs of a font are never shown.
 struct SwfGlyph {
     source: SwfGlyphSource,
+    hot: OnceCell<Box<RefCell<SwfGlyphHot>>>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct SwfGlyphHot {
     /// Its shape's bounds, once worked out.
     bounds: Option<swf::Rectangle<Twips>>,
     // Handle to registered shape, loaded lazily on first render of this glyph.
@@ -27,13 +51,14 @@ struct SwfGlyph {
 enum SwfGlyphSource {
     Glyph(Box<swf::Glyph>),
     /// The glyph's shape at `start..end` of its font tag (shared by the font's glyphs), when
-    /// the tag was read with `read_define_font_2_ranges`, with the font's bounds for it.
-    /// Offsets instead of a `SwfSlice` each: ~25k glyphs live at Town.
+    /// the tag was read with `read_define_font_2_ranges`; `index` is its place in the font
+    /// (for the tag's bounds table). Offsets instead of a `SwfSlice` each: ~25k glyphs live
+    /// at Town.
     Bytes {
-        tag: std::rc::Rc<crate::tag_utils::SwfSlice>,
+        tag: Rc<GlyphTag>,
         start: u32,
         end: u32,
-        bounds: Option<swf::Rectangle<Twips>>,
+        index: u16,
     },
 }
 
@@ -42,8 +67,8 @@ impl SwfGlyphSource {
     fn records(&self) -> std::borrow::Cow<'_, [swf::ShapeRecord]> {
         match self {
             Self::Bytes { tag, start, end, .. } => {
-                let bytes = tag.data().get(*start as usize..*end as usize).unwrap_or_default();
-                swf::read::Reader::new(bytes, tag.swf_version())
+                let bytes = tag.tag.data().get(*start as usize..*end as usize).unwrap_or_default();
+                swf::read::Reader::new(bytes, tag.tag.swf_version())
                     .read_glyph_shape()
                     .unwrap_or_default()
                     .into()
@@ -57,21 +82,26 @@ impl SwfGlyph {
     fn shape(&self) -> swf::Shape {
         let glyph = match &self.source {
             SwfGlyphSource::Glyph(glyph) => (**glyph).clone(),
-            SwfGlyphSource::Bytes { bounds, .. } => swf::Glyph {
+            SwfGlyphSource::Bytes { tag, index, .. } => swf::Glyph {
                 shape_records: self.source.records().into_owned(),
                 raw_shape: None,
                 code: 0,
                 advance: 0,
-                bounds: *bounds,
+                bounds: tag.bounds.get(*index as usize).copied(),
             },
         };
         ruffle_render::shape_utils::swf_glyph_to_shape(glyph)
     }
 
-    fn bounds(&mut self) -> swf::Rectangle<Twips> {
-        match self.bounds {
+    fn hot(&self) -> RefMut<'_, SwfGlyphHot> {
+        self.hot.get_or_init(Default::default).borrow_mut()
+    }
+
+    fn bounds(&self) -> swf::Rectangle<Twips> {
+        let mut hot = self.hot();
+        match hot.bounds {
             Some(bounds) => bounds,
-            None => *self.bounds.insert(self.shape().shape_bounds),
+            None => *hot.bounds.insert(self.shape().shape_bounds),
         }
     }
 }
@@ -94,7 +124,7 @@ impl GlyphRenderData {
 
 #[derive(Debug, Clone)]
 enum GlyphShape {
-    Swf(Box<RefCell<SwfGlyph>>),
+    Swf(SwfGlyph),
     Drawing(Box<Drawing>),
     AtlasGlyph(FontAtlasGlyph),
     None,
@@ -104,7 +134,6 @@ impl GlyphShape {
     pub fn hit_test(&self, point: Point<Twips>, local_matrix: &Matrix) -> bool {
         match self {
             GlyphShape::Swf(glyph) => {
-                let mut glyph = glyph.borrow_mut();
                 glyph.bounds().contains(point)
                     && ruffle_render::shape_utils::shape_hit_test(
                         &glyph.shape(),
@@ -124,12 +153,12 @@ impl GlyphShape {
     pub fn register(&self, renderer: &mut dyn RenderBackend) -> Option<GlyphRenderData> {
         match self {
             GlyphShape::Swf(glyph) => {
-                let mut glyph = glyph.borrow_mut();
-                if glyph.handle.is_none() {
+                let mut hot = glyph.hot();
+                if hot.handle.is_none() {
                     let shape = glyph.shape();
-                    glyph.handle = Some(renderer.register_shape((&shape).into(), &NullBitmapSource));
+                    hot.handle = Some(renderer.register_shape((&shape).into(), &NullBitmapSource));
                 }
-                glyph.handle.clone().map(GlyphRenderData::from_shape)
+                hot.handle.clone().map(GlyphRenderData::from_shape)
             }
             GlyphShape::Drawing(drawing) => drawing
                 .register_or_replace(renderer)
@@ -183,14 +212,14 @@ impl Glyph {
     }
 
     /// Like `from_swf`, for a glyph read with `read_define_font_2_ranges` from the tag `tag`.
-    pub fn from_swf_in(
+    pub(crate) fn from_swf_in(
         character: char,
         mut swf_glyph: swf::Glyph,
-        tag: Option<&std::rc::Rc<crate::tag_utils::SwfSlice>>,
+        tag: Option<(&Rc<GlyphTag>, u16)>,
     ) -> Self {
         let range = match (tag, swf_glyph.raw_shape.as_ref().and_then(|r| r.range)) {
             (Some(tag), Some((start, end)))
-                if tag.data().get(start as usize..end as usize).is_some() =>
+                if tag.0.tag.data().get(start as usize..end as usize).is_some() =>
             {
                 swf_glyph.raw_shape = None;
                 Some((tag, start, end))
@@ -199,20 +228,18 @@ impl Glyph {
         };
         Self {
             advance: Twips::new(swf_glyph.advance.into()),
-            shape: GlyphShape::Swf(Box::new(RefCell::new(SwfGlyph {
+            shape: GlyphShape::Swf(SwfGlyph {
                 source: match range {
-                    Some((tag, start, end)) => SwfGlyphSource::Bytes {
+                    Some(((tag, index), start, end)) => SwfGlyphSource::Bytes {
                         tag: tag.clone(),
                         start,
                         end,
-                        bounds: swf_glyph.bounds,
+                        index,
                     },
                     None => SwfGlyphSource::Glyph(Box::new(swf_glyph)),
                 },
-                bounds: None,
-                handle: None,
-                raster: None,
-            }))),
+                hot: OnceCell::new(),
+            }),
             character,
         }
     }
@@ -257,7 +284,7 @@ impl Glyph {
     pub fn renderable<'gc>(&self, context: &mut RenderContext<'_, 'gc>) -> bool {
         if let GlyphShape::Swf(glyph) = &self.shape {
             // An outline with no area (e.g. a space) draws nothing; its advance is kept separately.
-            let b = glyph.borrow_mut().bounds();
+            let b = glyph.bounds();
             if b.x_max <= b.x_min || b.y_max <= b.y_min {
                 return false;
             }
@@ -328,9 +355,9 @@ impl Glyph {
         // The glyph's origin in device pixels.
         let (ox, oy) = (m.tx.get() as f32 / 20.0, m.ty.get() as f32 / 20.0);
         let (ix, iy) = (ox.floor(), oy.round());
-        let mut glyph = glyph.borrow_mut();
-        let SwfGlyph { source, raster: cache, .. } = &mut *glyph;
-        let cache = cache.get_or_insert_default();
+        let mut hot = glyph.hot();
+        let source = &glyph.source;
+        let cache = hot.raster.get_or_insert_default();
         let records = || source.records();
         let Some(raster) = cache.get(records, m.a, m.d, ox - ix, oy - iy, context.renderer)
         else {
