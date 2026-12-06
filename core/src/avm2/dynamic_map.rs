@@ -717,12 +717,15 @@ impl<'gc> LayoutRegistry<'gc> {
     }
 }
 
-/// Header of a shared-layout value block; `layout.len()` values follow it.
+/// Header of a shared-layout value block; `len` (= `layout.len()`) values follow it.
 #[repr(C)]
 struct SharedHead<'gc> {
     layout: Gc<'gc, KeyLayout<'gc>>,
     public_index: Cell<u32>,
     real_index: Cell<u32>,
+    /// The block's value count, kept here so freeing it (also from `Drop`, when gc-arena may
+    /// already have freed `layout`) never follows the `Gc`.
+    len: u32,
 }
 
 const VALUES_OFFSET: usize = std::mem::size_of::<SharedHead<'static>>();
@@ -879,6 +882,7 @@ impl<'gc> DynamicValues<'gc> {
                 layout,
                 public_index: Cell::new(public_index),
                 real_index: Cell::new(real_index),
+                len: len as u32,
             });
             std::ptr::copy_nonoverlapping(
                 values.as_ptr(),
@@ -893,9 +897,10 @@ impl<'gc> DynamicValues<'gc> {
     fn release(&mut self) {
         if let Some(base) = self.shared_base() {
             // SAFETY: a shared block allocated with `shared_layout(len)`; values and header
-            // are `Copy`/plain pointers, nothing to drop.
+            // are `Copy`/plain pointers, nothing to drop. `len` is read from the block itself:
+            // during a sweep `layout` may already be freed, so it must not be followed here.
             unsafe {
-                let len = (*(base as *const SharedHead<'gc>)).layout.len();
+                let len = (*(base as *const SharedHead<'gc>)).len as usize;
                 std::alloc::dealloc(base, shared_layout(len));
             }
         } else if self.raw != 0 {
@@ -1070,6 +1075,7 @@ impl<'gc> DynamicValues<'gc> {
                     // SAFETY: as above; the header's layout now describes `len + 1` values.
                     unsafe {
                         (*(new as *mut SharedHead<'gc>)).layout = child;
+                        (*(new as *mut SharedHead<'gc>)).len = (len + 1) as u32;
                         (new.add(VALUES_OFFSET) as *mut Value<'gc>)
                             .add(len)
                             .write(value);
