@@ -207,6 +207,16 @@ impl<K: Eq + Hash + Copy, V: Copy> DynamicMap<K, V> {
             })
     }
 
+    /// The value of `key`, without looking up whether it is enumerable.
+    pub fn get_value(&self, key: &K) -> Option<V> {
+        let hash = self.hash_key(key);
+        let entries = self.entries();
+
+        self.table
+            .find(hash, |&i| entries[i as usize].0 == *key)
+            .map(|&i| entries[i as usize].1)
+    }
+
     pub fn contains_key(&self, key: &K) -> bool {
         let hash = self.hash_key(key);
         let entries = self.entries();
@@ -939,6 +949,15 @@ impl<'gc> DynamicValues<'gc> {
                 value: view.values[i],
                 enumerable: true,
             }),
+        }
+    }
+
+    /// The value of `key`, without looking up whether it is enumerable.
+    pub fn get_value(&self, key: &DynamicKey<'gc>) -> Option<Value<'gc>> {
+        match self.repr() {
+            Repr::Empty => None,
+            Repr::Owned(map) => map.get_value(key),
+            Repr::Shared(view) => view.layout.index_of(key).map(|i| view.values[i]),
         }
     }
 

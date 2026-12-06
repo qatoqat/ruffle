@@ -146,11 +146,11 @@ impl<'gc> DictionaryObject<'gc> {
 
     /// Retrieve a value in the dictionary's object space.
     pub fn get_property_by_object(self, name: Object<'gc>) -> Value<'gc> {
-        self.with_weak(name, |e| e.get(&name.downgrade()).map(|p| p.value))
+        self.with_weak(name, |e| e.get_value(&name.downgrade()))
             .unwrap_or_else(|| {
                 let base = self.base();
                 let values = base.values()?;
-                values.get(&DynamicKey::Object(name)).map(|p| p.value)
+                values.get_value(&DynamicKey::Object(name))
             })
             .unwrap_or(Value::Undefined)
     }

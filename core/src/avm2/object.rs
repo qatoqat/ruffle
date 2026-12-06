@@ -301,8 +301,7 @@ pub trait TObject<'gc>: 'gc + Collect<'gc> + Debug + Into<Object<'gc>> + Clone +
 
         let base = self.base();
         let values = base.values();
-        let value = values.as_deref().and_then(|v| v.get(&key));
-        value.map(|v| v.value)
+        values.as_deref().and_then(|v| v.get_value(&key))
     }
 
     /// Purely an optimization for "array-like" access. This should return

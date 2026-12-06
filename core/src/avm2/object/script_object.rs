@@ -441,10 +441,10 @@ pub fn get_dynamic_property<'gc>(
     let key = maybe_int_property(local_name);
 
     if let Some(Some(values)) = local_values {
-        let value = values.get(&key);
+        let value = values.get_value(&key);
 
-        if let Some(value) = value {
-            return Ok(Some(value.value));
+        if value.is_some() {
+            return Ok(value);
         }
     }
 
@@ -454,10 +454,10 @@ pub fn get_dynamic_property<'gc>(
         // First search dynamic properties
         let obj = this_proto.base();
         let values = obj.values();
-        let value = values.as_deref().and_then(|v| v.get(&key));
+        let value = values.as_deref().and_then(|v| v.get_value(&key));
 
-        if let Some(value) = value {
-            return Ok(Some(value.value));
+        if value.is_some() {
+            return Ok(value);
         }
 
         // Special-case: `Array.prototype` is an instance of `Array`, so to make
