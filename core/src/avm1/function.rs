@@ -7,7 +7,7 @@ use crate::avm1::object::super_object::SuperObject;
 use crate::avm1::object_reference::MovieClipReference;
 use crate::avm1::property::Attribute;
 use crate::avm1::property_decl::PropertyOrder;
-use crate::avm1::scope::Scope;
+use crate::avm1::scope::{InlineScope, Scope, ScopeClass, ScopeRef};
 use crate::avm1::value::Value;
 use crate::avm1::{ArrayBuilder, Object};
 use crate::avm1::runtime::Avm1ConstantPool;
@@ -349,14 +349,14 @@ impl<'gc> Avm1Function<'gc> {
                 activation.gc(),
                 Scope::new(
                     activation.global_scope(),
-                    super::scope::ScopeClass::Target,
+                    ScopeClass::Target,
                     base_clip_obj,
                 ),
             );
             (swf_version, scope)
         };
 
-        let child_scope = Gc::new(activation.gc(), Scope::new_local_scope(parent_scope));
+        let local_scope = InlineScope::local(parent_scope);
 
         // The caller is the previous callee.
         let arguments_caller = activation.callee;
@@ -382,7 +382,7 @@ impl<'gc> Avm1Function<'gc> {
         let id = activation.id.function(&name, reason, max_recursion_depth)?;
         let spec = FrameSpec {
             swf_version,
-            scope: child_scope,
+            scope: ScopeRef::from(&local_scope),
             constant_pool: self.constant_pool,
             base_clip,
             this: local_this,

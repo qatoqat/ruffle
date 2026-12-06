@@ -241,7 +241,7 @@ impl<'gc> Avm1<'gc> {
         for swf_version in [6, 8] {
             let spec = FrameSpec {
                 swf_version,
-                scope: context.avm1.global_scope(swf_version),
+                scope: context.avm1.global_scope(swf_version).into(),
                 constant_pool,
                 base_clip: context.stage.as_displayobject(),
                 this: Value::Null,

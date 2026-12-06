@@ -1,0 +1,23 @@
+// late binding after capture
+  
+// sibling closures share one scope, separate calls do not
+3 3
+// the frame sees what a closure stored, and the other way round
+2
+// delete of a captured local
+timeline timeline
+// closures made in with
+timeline, , changed, function, fresh, 
+// closures made in tellTarget
+, , timeline | changed in target, made in target, , timeline
+// tellTarget before any local exists
+first, second, 
+// catch runs in the function's scope
+/thrown | / | from catch, timeline
+e on the timeline: thrown
+// first capture inside catch
+b
+// paths into locals
+deep, set by path, set by path
+// a function called by its local name gets the locals as `this`
+zztrue

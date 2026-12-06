@@ -3,7 +3,7 @@ use crate::avm1::error::Error;
 use crate::avm1::function::{Avm1Function, ExecutionReason, FunctionObject};
 use crate::avm1::property::Attribute;
 use crate::avm1::runtime::{Avm1ConstantPool, skip_actions};
-use crate::avm1::scope::{Scope, ScopeClass};
+use crate::avm1::scope::{InlineScope, Scope, ScopeClass, ScopeRef};
 use crate::avm1::{ArrayBuilder, Object, Value, fscommand, globals, scope};
 use crate::backend::navigator::{NavigationMethod, Request};
 use crate::context::UpdateContext;
@@ -180,9 +180,9 @@ impl<'a> ActivationIdentifier<'a> {
 }
 
 /// What a frame runs with: everything in an [`Activation`] that differs by who makes it.
-pub struct FrameSpec<'gc> {
+pub struct FrameSpec<'a, 'gc> {
     pub swf_version: u8,
-    pub scope: Gc<'gc, Scope<'gc>>,
+    pub scope: ScopeRef<'a, 'gc>,
     pub constant_pool: Avm1ConstantPool<'gc>,
     /// The clip that contains the bytecode; the frame targets it until a `tellTarget`.
     pub base_clip: DisplayObject<'gc>,
@@ -201,7 +201,7 @@ pub struct Activation<'a, 'gc: 'a> {
     swf_version: u8,
 
     /// All defined local variables in this stack frame.
-    scope: Gc<'gc, Scope<'gc>>,
+    scope: ScopeRef<'a, 'gc>,
 
     /// The currently in use constant pool.
     constant_pool: Avm1ConstantPool<'gc>,
@@ -329,7 +329,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
     pub fn new(
         context: &'a mut UpdateContext<'gc>,
         id: ActivationIdentifier<'a>,
-        spec: FrameSpec<'gc>,
+        spec: FrameSpec<'a, 'gc>,
         local_registers: &'a [Cell<Value<'gc>>],
     ) -> Self {
         let FrameSpec {
@@ -366,7 +366,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
 
     /// What this frame runs with, for a frame that goes on in its place (a `with` or `catch`
     /// block).
-    fn spec(&self) -> FrameSpec<'gc> {
+    fn spec(&self) -> FrameSpec<'a, 'gc> {
         FrameSpec {
             swf_version: self.swf_version,
             scope: self.scope,
@@ -384,7 +384,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         scope: Gc<'gc, Scope<'gc>>,
     ) -> Activation<'b, 'gc> {
         let spec = FrameSpec {
-            scope,
+            scope: scope.into(),
             ..self.spec()
         };
         let target_clip = self.target_clip;
@@ -414,7 +414,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         let scope = context.avm1.global_scope(swf_version);
         let spec = FrameSpec {
             swf_version,
-            scope,
+            scope: scope.into(),
             constant_pool: context.avm1.constant_pool(),
             base_clip,
             this: Scope::locals_cell(scope, context.gc()).into(),
@@ -432,13 +432,10 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         swf_version: u8,
         f: impl FnOnce(&mut Activation<'_, 'gc>) -> R,
     ) -> R {
-        let global_scope = context.avm1.global_scope(swf_version);
+        let scope = InlineScope::target(context.avm1.global_scope(swf_version), clip_obj);
         let spec = FrameSpec {
             swf_version,
-            scope: Gc::new(
-                context.gc(),
-                Scope::new(global_scope, ScopeClass::Target, clip_obj),
-            ),
+            scope: ScopeRef::from(&scope),
             constant_pool: context.avm1.constant_pool(),
             base_clip: clip,
             this: clip_obj.into(),
@@ -1051,7 +1048,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
             swf_version,
             func_data,
             action,
-            self.scope(),
+            self.scope().to_heap(self.gc()),
             constant_pool,
             // `base_clip` should always be a living `MovieClip` so this can't fail during "normal" execution
             // However, the playerglobal doesn't have any movie clips, so we want to fall back to "something" for that
@@ -1140,7 +1137,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
             .existing()
             .is_none_or(|locals| !locals.has_property(self, name))
         {
-            Scope::define_local(self.scope(), name, Value::Undefined, self)?;
+            self.scope().define_local(name, Value::Undefined, self)?;
         };
         Ok(FrameControl::Continue)
     }
@@ -1180,7 +1177,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
                 false
             }
         } else {
-            Scope::delete(self.scope(), self, name)
+            self.scope().delete(self, name)
         };
 
         // Fun fact: This isn't in the Adobe SWF19 spec, but this opcode returns
@@ -2126,7 +2123,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
 
                 let clip_obj = self.target_clip_or_root().object1_or_bare(self.gc());
 
-                self.set_scope(Scope::fork_with_target(self.scope(), clip_obj, self.gc()));
+                self.set_scope(self.scope().fork_with_target(clip_obj, self.gc()));
             }
         } else {
             avm_warn!(self, "RemoveSprite: Source is not a display object");
@@ -2248,7 +2245,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
 
         let clip_obj = self.target_clip_or_base_clip().object1_or_bare(self.gc());
 
-        self.set_scope(Scope::fork_with_target(self.scope(), clip_obj, self.gc()));
+        self.set_scope(self.scope().fork_with_target(clip_obj, self.gc()));
         Ok(FrameControl::Continue)
     }
 
@@ -2617,7 +2614,8 @@ impl<'a, 'gc> Activation<'a, 'gc> {
             value => {
                 // Note that primitives get boxed at this point.
                 let object = value.coerce_to_object_or_bare(self)?;
-                let with_scope = Gc::new(self.gc(), Scope::new_with_scope(self.scope(), object));
+                let parent = self.scope().to_heap(self.gc());
+                let with_scope = Gc::new(self.gc(), Scope::new_with_scope(parent, object));
                 let mut new_activation = self.with_new_scope("[With]", with_scope);
                 if let ReturnType::Explicit(value) = new_activation.run_actions(code)? {
                     Ok(FrameControl::Return(ReturnType::Explicit(value)))
@@ -2747,7 +2745,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
     ///
     /// WARNING: This does not support user defined virtual properties!
     pub fn locals_into_form_values(&mut self) -> IndexMap<String, String> {
-        let locals = Scope::locals_cell(self.scope(), self.gc());
+        let locals = self.scope().locals_cell(self.gc());
         self.object_into_form_values(locals)
     }
 
@@ -2758,7 +2756,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         url: AvmString<'gc>,
         method: Option<NavigationMethod>,
     ) -> Request {
-        let locals = Scope::locals_cell(self.scope(), self.gc());
+        let locals = self.scope().locals_cell(self.gc());
         self.object_into_request(locals, url, method)
     }
 
@@ -2954,9 +2952,9 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         mut accept: impl FnMut(&mut Self, Object<'gc>) -> Result<Option<R>, Error<'gc>>,
     ) -> Result<Option<R>, Error<'gc>> {
         let is_empty = path.trim_start_matches(b':').is_empty();
-        for scope in Scope::ancestors(self.scope()) {
+        for scope in self.scope().ancestors() {
             let start = if is_empty {
-                Scope::locals_cell(scope, self.gc())
+                scope.locals_cell(self.gc())
             } else if let Some(start) = scope.existing() {
                 start
             } else {
@@ -3145,7 +3143,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         // Set using scope chain, as normal.
         // This will overwrite the value if the property exists somewhere
         // in the scope chain, otherwise it is created on the top-level object.
-        Scope::set(self.scope(), path, value, self)?;
+        self.scope().set(path, value, self)?;
         Ok(())
     }
 
@@ -3233,29 +3231,27 @@ impl<'a, 'gc> Activation<'a, 'gc> {
     }
 
     /// Returns AVM local variable scope for reference.
-    pub fn scope(&self) -> Gc<'gc, Scope<'gc>> {
+    pub fn scope(&self) -> ScopeRef<'a, 'gc> {
         self.scope
     }
 
     /// Completely replace the current scope with a new one.
     pub fn set_scope(&mut self, scope: Gc<'gc, Scope<'gc>>) {
-        self.scope = scope;
+        self.scope = scope.into();
     }
 
     pub fn set_scope_to_display_object(&mut self, object: DisplayObject<'gc>) {
-        self.scope = Gc::new(
-            self.gc(),
-            Scope::new(
-                self.scope,
-                ScopeClass::Target,
-                object.object1_or_bare(self.gc()),
-            ),
+        let scope = Scope::new(
+            self.scope.to_heap(self.gc()),
+            ScopeClass::Target,
+            object.object1_or_bare(self.gc()),
         );
+        self.set_scope(Gc::new(self.gc(), scope));
     }
 
     /// Whether this activation operates in a local scope.
     pub fn in_local_scope(&self) -> bool {
-        for scope in Scope::ancestors(self.scope) {
+        for scope in self.scope.ancestors() {
             match scope.class() {
                 scope::ScopeClass::Local => {
                     return true;
@@ -3304,7 +3300,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         if !self.in_local_scope() && name.find(b":.".as_ref()).is_some() {
             self.set_variable(name, value)
         } else {
-            Scope::define_local(self.scope(), name, value, self)
+            self.scope().define_local(name, value, self)
         }
     }
 
@@ -3313,7 +3309,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
     /// This inserts a value as a stored property on the local scope. If the property already
     /// exists, it will be forcefully overwritten. Used internally to initialize objects.
     pub fn force_define_local(&mut self, name: AvmString<'gc>, value: Value<'gc>) {
-        Scope::force_define_local(self.scope, name, value, self.gc())
+        self.scope.force_define_local(name, value, self.gc())
     }
 
     /// Returns value of `this` as a reference.
@@ -3367,7 +3363,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
 
         let clip_obj = self.target_clip_or_root().object1_or_bare(self.gc());
 
-        self.set_scope(Scope::fork_with_target(self.scope(), clip_obj, self.gc()));
+        self.set_scope(self.scope().fork_with_target(clip_obj, self.gc()));
         Ok(FrameControl::Continue)
     }
 }

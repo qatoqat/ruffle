@@ -1,0 +1,27 @@
+// late binding after capture
+undefined late later
+// sibling closures share one scope, separate calls do not
+2 1
+// the frame sees what a closure stored, and the other way round
+110
+// delete of a captured local
+local timeline
+// closures made in with
+changed, changed other, changed, function, fresh, undefined
+// closures made in tellTarget
+changed in target, clip only, clip | changed in target, made in target, undefined, timeline
+// tellTarget before any local exists
+first, undefined, second
+// catch runs in the function's scope
+try+catch+target+finally/thrown | try+catch+target+finally/from catch | from catch, timeline
+e on the timeline: thrown
+// first capture inside catch
+bb
+// paths into locals
+deep, set by path, set by path
+// a function called by its local name gets the locals as `this`
+zztrue
+// every level of a recursion keeps its own scope
+201 levels, sum 40200
+// the scopes outlive the frame
+3 2 300
