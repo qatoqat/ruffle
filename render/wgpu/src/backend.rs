@@ -68,6 +68,9 @@ pub fn create_wgpu_instance(
     })
 }
 
+/// Frames without a main-thread tessellation after which its working buffers are dropped.
+const TESSELLATOR_IDLE_FRAMES: u32 = 120;
+
 pub struct WgpuRenderBackend<T: RenderTarget> {
     pub(crate) descriptors: Arc<Descriptors>,
     target: T,
@@ -75,7 +78,10 @@ pub struct WgpuRenderBackend<T: RenderTarget> {
     /// The stage quality asked for, and the cap on its samples (see `set_max_sample_count`).
     quality: StageQuality,
     max_sample_count: u32,
-    shape_tessellator: ShapeTessellator,
+    /// Made on first use; its fill and stroke working buffers (sized by the biggest shape seen)
+    /// are let go after `TESSELLATOR_IDLE_FRAMES` frames without a main-thread tessellation.
+    shape_tessellator: Option<ShapeTessellator>,
+    tessellator_idle_frames: u32,
     /// Shared vertex and index buffers for shape meshes (see `mesh_arena`).
     mesh_vertices: crate::mesh_arena::Arena,
     mesh_indices: crate::mesh_arena::Arena,
@@ -288,7 +294,8 @@ impl<T: RenderTarget> WgpuRenderBackend<T> {
             surface,
             quality: StageQuality::Low,
             max_sample_count: u32::MAX,
-            shape_tessellator: ShapeTessellator::new(),
+            shape_tessellator: None,
+            tessellator_idle_frames: 0,
             mesh_vertices: crate::mesh_arena::Arena::new(
                 wgpu::BufferUsages::VERTEX,
                 "Shape vertices",
@@ -314,9 +321,11 @@ impl<T: RenderTarget> WgpuRenderBackend<T> {
         scale: f32,
     ) -> Mesh {
         let shape_id = shape.id;
-        let lyon_mesh =
-            self.shape_tessellator
-                .tessellate_shape_with_scale(shape, bitmap_source, scale);
+        self.tessellator_idle_frames = 0;
+        let lyon_mesh = self
+            .shape_tessellator
+            .get_or_insert_with(ShapeTessellator::new)
+            .tessellate_shape_with_scale(shape, bitmap_source, scale);
         self.upload_mesh(lyon_mesh, shape_id, bitmap_source)
     }
 
@@ -622,6 +631,12 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
         cache_entries: Vec<BitmapCacheEntry>,
     ) {
         ruffle_render::recycle::end_frame();
+        if self.shape_tessellator.is_some() {
+            self.tessellator_idle_frames += 1;
+            if self.tessellator_idle_frames > TESSELLATOR_IDLE_FRAMES {
+                self.shape_tessellator = None;
+            }
+        }
         let Some(frame_output) = self.target.get_next_texture() else {
             // Attempt to recreate the swap chain in this case.
             self.target.resize(

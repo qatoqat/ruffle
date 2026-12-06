@@ -27,14 +27,14 @@ impl GlyphTag {
     }
 }
 
-#[derive(Debug, Clone)]
-/// An outline glyph from a font tag. Only the tag's compact form is kept: the parsed outline is
-/// built again where needed (registering it, hit tests, sharp text at a new size), which is
-/// rare, instead of holding every glyph's records for good. What a drawn or hit-tested glyph
-/// works out is kept in `hot`, made on first use: most glyphs of a font are never shown.
-struct SwfGlyph {
-    source: SwfGlyphSource,
-    hot: OnceCell<Box<RefCell<SwfGlyphHot>>>,
+/// An outline glyph from a font tag, borrowed from its `Glyph`. Only the tag's compact form is
+/// kept: the parsed outline is built again where needed (registering it, hit tests, sharp text at
+/// a new size), which is rare, instead of holding every glyph's records for good. What a drawn or
+/// hit-tested glyph works out is kept in `hot`, made on first use: most glyphs of a font are
+/// never shown.
+struct SwfGlyph<'a> {
+    source: SwfGlyphSource<'a>,
+    hot: &'a OnceCell<Box<RefCell<SwfGlyphHot>>>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -47,27 +47,28 @@ struct SwfGlyphHot {
     raster: Option<Box<RasterCache>>,
 }
 
-#[derive(Debug, Clone)]
-enum SwfGlyphSource {
-    Glyph(Box<swf::Glyph>),
-    /// The glyph's shape at `start..end` of its font tag (shared by the font's glyphs), when
-    /// the tag was read with `read_define_font_2_ranges`; `index` is its place in the font
-    /// (for the tag's bounds table). Offsets instead of a `SwfSlice` each: ~25k glyphs live
-    /// at Town.
+#[derive(Clone, Copy)]
+enum SwfGlyphSource<'a> {
+    Glyph(&'a swf::Glyph),
+    /// The glyph's shape at `start..start + len` of its font tag (shared by the font's glyphs);
+    /// `index` is its place in the font (for the tag's bounds table).
     Bytes {
-        tag: Rc<GlyphTag>,
+        tag: &'a GlyphTag,
         start: u32,
-        end: u32,
+        len: u16,
         index: u16,
     },
 }
 
-impl SwfGlyphSource {
+impl SwfGlyphSource<'_> {
     /// The glyph's outline.
     fn records(&self) -> std::borrow::Cow<'_, [swf::ShapeRecord]> {
-        match self {
-            Self::Bytes { tag, start, end, .. } => {
-                let bytes = tag.tag.data().get(*start as usize..*end as usize).unwrap_or_default();
+        match *self {
+            Self::Bytes {
+                tag, start, len, ..
+            } => {
+                let (start, end) = (start as usize, start as usize + len as usize);
+                let bytes = tag.tag.data().get(start..end).unwrap_or_default();
                 swf::read::Reader::new(bytes, tag.tag.swf_version())
                     .read_glyph_shape()
                     .unwrap_or_default()
@@ -78,16 +79,16 @@ impl SwfGlyphSource {
     }
 }
 
-impl SwfGlyph {
+impl SwfGlyph<'_> {
     fn shape(&self) -> swf::Shape {
-        let glyph = match &self.source {
-            SwfGlyphSource::Glyph(glyph) => (**glyph).clone(),
+        let glyph = match self.source {
+            SwfGlyphSource::Glyph(glyph) => glyph.clone(),
             SwfGlyphSource::Bytes { tag, index, .. } => swf::Glyph {
                 shape_records: self.source.records().into_owned(),
                 raw_shape: None,
                 code: 0,
                 advance: 0,
-                bounds: tag.bounds.get(*index as usize).copied(),
+                bounds: tag.bounds.get(index as usize).copied(),
             },
         };
         ruffle_render::shape_utils::swf_glyph_to_shape(glyph)
@@ -122,89 +123,133 @@ impl GlyphRenderData {
     }
 }
 
-#[derive(Debug, Clone)]
-enum GlyphShape {
-    Swf(SwfGlyph),
-    Drawing(Box<Drawing>),
-    AtlasGlyph(FontAtlasGlyph),
-    None,
+/// A glyph's advance and character, kept in every `GlyphShape` variant so the character's
+/// niche holds the variant tag (`Glyph` is 32 B: ~25k glyphs live at Town).
+#[derive(Debug, Clone, Copy)]
+struct GlyphMeta {
+    advance: Twips,
+    character: char,
 }
 
-impl GlyphShape {
-    pub fn hit_test(&self, point: Point<Twips>, local_matrix: &Matrix) -> bool {
-        match self {
-            GlyphShape::Swf(glyph) => {
-                glyph.bounds().contains(point)
-                    && ruffle_render::shape_utils::shape_hit_test(
-                        &glyph.shape(),
-                        point,
-                        local_matrix,
-                    )
-            }
-            GlyphShape::Drawing(drawing) => drawing.hit_test(point, local_matrix),
-            GlyphShape::AtlasGlyph(_) => {
-                // TODO Implement this.
-                true
-            }
-            GlyphShape::None => false,
-        }
-    }
-
-    pub fn register(&self, renderer: &mut dyn RenderBackend) -> Option<GlyphRenderData> {
-        match self {
-            GlyphShape::Swf(glyph) => {
-                let mut hot = glyph.hot();
-                if hot.handle.is_none() {
-                    let shape = glyph.shape();
-                    hot.handle = Some(renderer.register_shape((&shape).into(), &NullBitmapSource));
-                }
-                hot.handle.clone().map(GlyphRenderData::from_shape)
-            }
-            GlyphShape::Drawing(drawing) => drawing
-                .register_or_replace(renderer)
-                .map(GlyphRenderData::from_shape),
-            GlyphShape::AtlasGlyph(atlas_glyph) => atlas_glyph
-                .atlas_handle(renderer)
-                .as_ref()
-                .map(|_| GlyphRenderData::from_atlas(atlas_glyph.clone())),
-            GlyphShape::None => None,
-        }
-    }
+#[derive(Debug, Clone)]
+enum GlyphShape {
+    /// An outline at `start..start + len` of its font tag, read with
+    /// `read_define_font_2_ranges`; offsets instead of a `SwfSlice` each.
+    SwfBytes {
+        tag: Rc<GlyphTag>,
+        start: u32,
+        len: u16,
+        index: u16,
+        meta: GlyphMeta,
+    },
+    Swf(Box<swf::Glyph>, GlyphMeta),
+    Drawing(Box<Drawing>, GlyphMeta),
+    AtlasGlyph(FontAtlasGlyph, GlyphMeta),
+    None(GlyphMeta),
 }
 
 #[derive(Debug, Clone)]
 pub struct Glyph {
     shape: GlyphShape,
-    advance: Twips,
-
-    // The character this glyph represents.
-    character: char,
+    /// Worked-out state of an outline glyph (`SwfGlyph::hot`); unused by other kinds.
+    hot: OnceCell<Box<RefCell<SwfGlyphHot>>>,
 }
 
 impl Glyph {
+    fn new(shape: GlyphShape) -> Self {
+        Self {
+            shape,
+            hot: OnceCell::new(),
+        }
+    }
+
+    fn meta(&self) -> GlyphMeta {
+        match &self.shape {
+            GlyphShape::SwfBytes { meta, .. }
+            | GlyphShape::Swf(_, meta)
+            | GlyphShape::Drawing(_, meta)
+            | GlyphShape::AtlasGlyph(_, meta)
+            | GlyphShape::None(meta) => *meta,
+        }
+    }
+
+    fn swf(&self) -> Option<SwfGlyph<'_>> {
+        let source = match &self.shape {
+            GlyphShape::SwfBytes {
+                tag,
+                start,
+                len,
+                index,
+                ..
+            } => SwfGlyphSource::Bytes {
+                tag,
+                start: *start,
+                len: *len,
+                index: *index,
+            },
+            GlyphShape::Swf(glyph, _) => SwfGlyphSource::Glyph(glyph),
+            _ => return None,
+        };
+        Some(SwfGlyph {
+            source,
+            hot: &self.hot,
+        })
+    }
+
+    fn shape_hit_test(&self, point: Point<Twips>, local_matrix: &Matrix) -> bool {
+        if let Some(glyph) = self.swf() {
+            return glyph.bounds().contains(point)
+                && ruffle_render::shape_utils::shape_hit_test(
+                    &glyph.shape(),
+                    point,
+                    local_matrix,
+                );
+        }
+        match &self.shape {
+            GlyphShape::Drawing(drawing, _) => drawing.hit_test(point, local_matrix),
+            GlyphShape::AtlasGlyph(..) => {
+                // TODO Implement this.
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn register(&self, renderer: &mut dyn RenderBackend) -> Option<GlyphRenderData> {
+        if let Some(glyph) = self.swf() {
+            let mut hot = glyph.hot();
+            if hot.handle.is_none() {
+                let shape = glyph.shape();
+                hot.handle = Some(renderer.register_shape((&shape).into(), &NullBitmapSource));
+            }
+            return hot.handle.clone().map(GlyphRenderData::from_shape);
+        }
+        match &self.shape {
+            GlyphShape::Drawing(drawing, _) => drawing
+                .register_or_replace(renderer)
+                .map(GlyphRenderData::from_shape),
+            GlyphShape::AtlasGlyph(atlas_glyph, _) => atlas_glyph
+                .atlas_handle(renderer)
+                .as_ref()
+                .map(|_| GlyphRenderData::from_atlas(atlas_glyph.clone())),
+            _ => None,
+        }
+    }
+
     /// Returns an empty glyph with zero advance.
     pub fn empty(character: char) -> Self {
-        Self {
-            shape: GlyphShape::None,
-            advance: Twips::ZERO,
-            character,
-        }
+        Self::whitespace(character, Twips::ZERO)
     }
 
     pub fn whitespace(character: char, advance: Twips) -> Self {
-        Self {
-            shape: GlyphShape::None,
-            advance,
-            character,
-        }
+        Self::new(GlyphShape::None(GlyphMeta { advance, character }))
     }
 
     pub fn from_drawing(character: char, advance: Twips, drawing: Drawing) -> Self {
-        Self {
-            shape: GlyphShape::Drawing(Box::new(drawing)),
-            advance,
-            character,
-        }
+        Self::new(GlyphShape::Drawing(
+            Box::new(drawing),
+            GlyphMeta { advance, character },
+        ))
     }
 
     pub fn from_swf(character: char, swf_glyph: swf::Glyph) -> Self {
@@ -217,55 +262,63 @@ impl Glyph {
         mut swf_glyph: swf::Glyph,
         tag: Option<(&Rc<GlyphTag>, u16)>,
     ) -> Self {
+        let meta = GlyphMeta {
+            advance: Twips::new(swf_glyph.advance.into()),
+            character,
+        };
         let range = match (tag, swf_glyph.raw_shape.as_ref().and_then(|r| r.range)) {
-            (Some(tag), Some((start, end)))
-                if tag.0.tag.data().get(start as usize..end as usize).is_some() =>
-            {
-                swf_glyph.raw_shape = None;
-                Some((tag, start, end))
+            (Some(tag), Some((start, end))) => {
+                match tag.0.tag.data().get(start as usize..end as usize) {
+                    Some(bytes) => match u16::try_from(end - start) {
+                        Ok(len) => Some((tag, start, len)),
+                        Err(_) => {
+                            // Too long for a `u16` length (never seen): keep it parsed.
+                            swf_glyph.shape_records =
+                                swf::read::Reader::new(bytes, tag.0.tag.swf_version())
+                                    .read_glyph_shape()
+                                    .unwrap_or_default();
+                            swf_glyph.raw_shape = None;
+                            None
+                        }
+                    },
+                    None => None,
+                }
             }
             _ => None,
         };
-        Self {
-            advance: Twips::new(swf_glyph.advance.into()),
-            shape: GlyphShape::Swf(SwfGlyph {
-                source: match range {
-                    Some(((tag, index), start, end)) => SwfGlyphSource::Bytes {
-                        tag: tag.clone(),
-                        start,
-                        end,
-                        index,
-                    },
-                    None => SwfGlyphSource::Glyph(Box::new(swf_glyph)),
-                },
-                hot: OnceCell::new(),
-            }),
-            character,
-        }
+        Self::new(match range {
+            Some(((tag, index), start, len)) => GlyphShape::SwfBytes {
+                tag: tag.clone(),
+                start,
+                len,
+                index,
+                meta,
+            },
+            None => GlyphShape::Swf(Box::new(swf_glyph), meta),
+        })
     }
 
     pub fn from_atlas(character: char, atlas_glyph: FontAtlasGlyph, advance: Twips) -> Self {
-        Self {
-            shape: GlyphShape::AtlasGlyph(atlas_glyph),
-            advance,
-            character,
-        }
+        Self::new(GlyphShape::AtlasGlyph(
+            atlas_glyph,
+            GlyphMeta { advance, character },
+        ))
     }
 
     pub fn glyph_render_data(&self, renderer: &mut dyn RenderBackend) -> Option<GlyphRenderData> {
-        self.shape.register(renderer)
+        self.register(renderer)
     }
 
     pub fn hit_test(&self, point: Point<Twips>, local_matrix: &Matrix) -> bool {
-        self.shape.hit_test(point, local_matrix)
+        self.shape_hit_test(point, local_matrix)
     }
 
     pub fn advance(&self) -> Twips {
-        self.advance
+        self.meta().advance
     }
 
     pub fn character(&self) -> char {
-        self.character
+        self.meta().character
     }
 
     pub fn as_ref(&self) -> GlyphRef<'_> {
@@ -274,15 +327,13 @@ impl Glyph {
 
     pub fn rendered_at_baseline(&self) -> bool {
         match self.shape {
-            GlyphShape::Swf(_) => true,
-            GlyphShape::Drawing(_) => true,
-            GlyphShape::AtlasGlyph(_) => false,
-            GlyphShape::None => false,
+            GlyphShape::SwfBytes { .. } | GlyphShape::Swf(..) | GlyphShape::Drawing(..) => true,
+            GlyphShape::AtlasGlyph(..) | GlyphShape::None(_) => false,
         }
     }
 
     pub fn renderable<'gc>(&self, context: &mut RenderContext<'_, 'gc>) -> bool {
-        if let GlyphShape::Swf(glyph) = &self.shape {
+        if let Some(glyph) = self.swf() {
             // An outline with no area (e.g. a space) draws nothing; its advance is kept separately.
             let b = glyph.bounds();
             if b.x_max <= b.x_min || b.y_max <= b.y_min {
@@ -341,7 +392,7 @@ impl Glyph {
         use ruffle_render::bitmap::PixelSnapping;
         use ruffle_render::commands::CommandHandler;
 
-        let GlyphShape::Swf(glyph) = &self.shape else {
+        let Some(glyph) = self.swf() else {
             return false;
         };
         if !raster::enabled() || context.is_offscreen {
@@ -356,7 +407,7 @@ impl Glyph {
         let (ox, oy) = (m.tx.get() as f32 / 20.0, m.ty.get() as f32 / 20.0);
         let (ix, iy) = (ox.floor(), oy.round());
         let mut hot = glyph.hot();
-        let source = &glyph.source;
+        let source = glyph.source;
         let cache = hot.raster.get_or_insert_default();
         let records = || source.records();
         let Some(raster) = cache.get(records, m.a, m.d, ox - ix, oy - iy, context.renderer)
@@ -395,5 +446,13 @@ impl<'a> std::ops::Deref for GlyphRef<'a> {
             GlyphRef::Direct(r) => r,
             GlyphRef::Ref(r) => r.deref(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn glyph_is_32_bytes() {
+        assert_eq!(std::mem::size_of::<super::Glyph>(), 32);
     }
 }

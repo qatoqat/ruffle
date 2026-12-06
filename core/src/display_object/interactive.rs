@@ -148,6 +148,11 @@ pub struct InteractiveObjectBase<'gc> {
 
     /// Specifies whether this object displays a yellow rectangle when focused.
     focus_rect: Cell<Option<bool>>,
+
+    /// A container's bounds in its own space (see `TDisplayObject::container_bounds`). Every
+    /// container is interactive, so the cache lives here rather than in every display object.
+    #[collect(require_static)]
+    bounds: crate::display_object::BoundsCache,
 }
 
 impl Default for InteractiveObjectBase<'_> {
@@ -159,11 +164,16 @@ impl Default for InteractiveObjectBase<'_> {
             tab_enabled: Cell::new(None),
             tab_index: Cell::new(None),
             focus_rect: Cell::new(None),
+            bounds: Default::default(),
         }
     }
 }
 
 impl<'gc> InteractiveObjectBase<'gc> {
+    pub(crate) fn bounds_cache(&self) -> &crate::display_object::BoundsCache {
+        &self.bounds
+    }
+
     fn contains_flag(&self, flag: InteractiveObjectFlags) -> bool {
         self.flags.get().contains(flag)
     }

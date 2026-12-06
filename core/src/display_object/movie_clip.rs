@@ -409,7 +409,8 @@ impl<'gc> MovieClip<'gc> {
         write.base.base.set_is_root(is_root);
 
         unlock!(write, MovieClipData, cell).borrow_mut().container = ChildContainer::new(&movie);
-        self.base().children_changed();
+        DisplayObject::from(self).invalidate_bounds();
+        self.base().note_children_changed();
 
         unlock!(write, MovieClipData, shared).set(Gc::new(
             context.gc(),
@@ -427,7 +428,8 @@ impl<'gc> MovieClip<'gc> {
     pub fn release_movie(self, context: &mut UpdateContext<'gc>, movie: SwfMovie<'gc>) {
         let write = Gc::write(context.gc(), self.0);
         unlock!(write, MovieClipData, cell).borrow_mut().container = ChildContainer::new(&movie);
-        self.base().children_changed();
+        DisplayObject::from(self).invalidate_bounds();
+        self.base().note_children_changed();
         unlock!(write, MovieClipData, shared).set(Gc::new(
             context.gc(),
             MovieClipShared::for_full_movie(movie, None, None),
@@ -3011,7 +3013,7 @@ impl<'gc> TDisplayObjectContainer<'gc> for MovieClip<'gc> {
     }
 
     fn raw_container_mut(&self, mc: &Mutation<'gc>) -> RefMut<'_, ChildContainer<'gc>> {
-        self.base().invalidate_bounds();
+        DisplayObject::from(*self).invalidate_bounds();
         let write = unlock!(Gc::write(mc, self.0), MovieClipData, cell);
         RefMut::map(write.borrow_mut(), |r| &mut r.container)
     }

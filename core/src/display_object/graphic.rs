@@ -71,7 +71,7 @@ impl<'gc> Graphic<'gc> {
     }
 
     pub fn drawing_mut(&self) -> RefMut<'_, Drawing> {
-        self.base().invalidate_bounds();
+        self.base().invalidate_parent_bounds();
         self.0.drawing.get_or_init(Default::default).borrow_mut()
     }
 
