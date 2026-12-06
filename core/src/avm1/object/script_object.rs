@@ -2,7 +2,7 @@ use crate::avm1::activation::Activation;
 use crate::avm1::error::{Error, ignore_property_recursion};
 use crate::avm1::function::{ExecutionName, ExecutionReason, FunctionObject};
 use crate::avm1::object::{NativeObject, stage_object};
-use crate::avm1::property::{Attribute, Property};
+use crate::avm1::property::{Attribute, Property, PropertyId};
 use crate::avm1::property_map::{Entry, PropertyMap};
 use crate::avm1::property_map::{NameHash, ascii_name_hash, name_hash};
 use crate::avm1::{ObjectPtr, Value};
@@ -36,7 +36,7 @@ impl<'gc> Watcher<'gc> {
     fn call(
         &self,
         activation: &mut Activation<'_, 'gc>,
-        property_id: u32,
+        property_id: Option<PropertyId>,
         name: AvmString<'gc>,
         old_value: Value<'gc>,
         new_value: Value<'gc>,
@@ -125,7 +125,7 @@ impl fmt::Debug for Object<'_> {
 /// What `Object::lookup_hashed` found.
 pub(super) enum Lookup<'gc> {
     /// A getter function (with its property id) to call.
-    Getter(u32, Object<'gc>),
+    Getter(PropertyId, Object<'gc>),
     Value(Value<'gc>),
     Miss,
 }
@@ -423,7 +423,9 @@ impl<'gc> Object<'gc> {
                 this.into(),
                 1,
                 &[value],
-                ExecutionReason::PropertyCall { property_id },
+                ExecutionReason::PropertyCall {
+                    property_id: Some(property_id),
+                },
                 setter,
             ))?;
         }
@@ -513,15 +515,15 @@ impl<'gc> Object<'gc> {
                 .call_getter_hashed(name, hash, this, activation);
         }
 
-        let (property_id, getter) = self
+        let getter = self
             .0
             .borrow()
             .properties
             .get_hashed(&name, hash, activation.is_case_sensitive())
             .filter(|property| property.allow_swf_version(activation.swf_version()))
-            .map_or((0, None), |v| (v.id(), v.getter()));
+            .and_then(|v| Some((v.id(), v.getter()?)));
 
-        if let Some(getter) = getter
+        if let Some((property_id, getter)) = getter
             && let Some(exec) = getter.as_function()
         {
             Ok(Some(exec.exec(
@@ -530,7 +532,9 @@ impl<'gc> Object<'gc> {
                 this,
                 1,
                 &[],
-                ExecutionReason::PropertyCall { property_id },
+                ExecutionReason::PropertyCall {
+                    property_id: Some(property_id),
+                },
                 getter,
             )?))
         } else {
@@ -554,15 +558,15 @@ impl<'gc> Object<'gc> {
             return zuper.this().call_setter(name, this, value, activation);
         }
 
-        let (property_id, setter) = self
+        let setter = self
             .0
             .borrow()
             .properties
             .get(name, activation.is_case_sensitive())
             .filter(|property| property.allow_swf_version(activation.swf_version()))
-            .map_or((0, None), |v| (v.id(), v.setter()));
+            .and_then(|v| Some((v.id(), v.setter()?)));
 
-        if let Some(setter) = setter
+        if let Some((property_id, setter)) = setter
             && let Some(exec) = setter.as_function()
         {
             Ok(Some(exec.exec(
@@ -571,7 +575,9 @@ impl<'gc> Object<'gc> {
                 this,
                 1,
                 &[value],
-                ExecutionReason::PropertyCall { property_id },
+                ExecutionReason::PropertyCall {
+                    property_id: Some(property_id),
+                },
                 setter,
             )?))
         } else {
@@ -684,16 +690,15 @@ impl<'gc> Object<'gc> {
 
         let mut result = Ok(());
 
-        // We can watch built-in properties (like tabEnabled), so property_id
-        // might be 0 in that case.
+        // We can watch built-in properties (like tabEnabled), so there
+        // might be no property id in that case.
         // TODO How should we handle this situation? Add some tests.
         let property_id = self
             .0
             .borrow()
             .properties
             .get(name, activation.is_case_sensitive())
-            .map(|p| p.id())
-            .unwrap_or_default();
+            .map(|p| p.id());
 
         let watcher = self.0.borrow().cold.as_ref().and_then(|c| {
             c.watchers

@@ -7,6 +7,7 @@ use bitflags::bitflags;
 use core::fmt;
 use gc_arena::Collect;
 use std::cell::Cell;
+use std::num::NonZeroU32;
 
 bitflags! {
     /// Attributes of properties in the AVM runtime.
@@ -49,16 +50,33 @@ thread_local! {
     /// The id of the next new property. Ids only need to differ within one player, which runs
     /// on one thread at a time, so a thread-local counter replaces a global atomic (a locked
     /// add for every property).
-    static NEXT_PROPERTY_ID: Cell<u32> = const { Cell::new(1) };
+    static NEXT_PROPERTY_ID: Cell<NonZeroU32> = const { Cell::new(NonZeroU32::MIN) };
 }
 
-/// A new property id. 0 means "no property", so it is skipped when the counter wraps.
-fn next_property_id() -> u32 {
-    NEXT_PROPERTY_ID.with(|next| {
-        let id = next.get();
-        next.set(id.checked_add(1).unwrap_or(1));
-        id
-    })
+/// Identifies a property for as long as it exists, to count how deep its getter, setter or
+/// watcher has recursed.
+#[derive(Clone, Copy, Collect, Debug, Eq, PartialEq)]
+#[collect(require_static)]
+pub struct PropertyId(NonZeroU32);
+
+impl PropertyId {
+    /// A new id. The counter starts over after `u32::MAX` properties.
+    fn next() -> Self {
+        NEXT_PROPERTY_ID.with(|next| {
+            let id = next.get();
+            next.set(id.checked_add(1).unwrap_or(NonZeroU32::MIN));
+            Self(id)
+        })
+    }
+}
+
+/// The accessors of a virtual property, and the value stored under them.
+#[derive(Clone, Collect)]
+#[collect(no_drop)]
+struct VirtualSlot<'gc> {
+    getter: Object<'gc>,
+    setter: Option<Object<'gc>>,
+    stored: Value<'gc>,
 }
 
 /// A property: its value (or getter/setter), attributes and id in 16 bytes. Each variant
@@ -73,22 +91,22 @@ pub struct Property<'gc>(Slot<'gc>);
 #[collect(no_drop)]
 #[repr(u8)]
 enum Slot<'gc> {
-    Undefined(u16, u32),
-    Null(u16, u32),
-    Bool(u16, u32, bool),
-    Number(u16, u32, f64),
-    String(u16, u32, AvmString<'gc>),
-    Object(u16, u32, Object<'gc>),
-    MovieClip(u16, u32, MovieClipReference<'gc>),
+    Undefined(u16, PropertyId),
+    Null(u16, PropertyId),
+    Bool(u16, PropertyId, bool),
+    Number(u16, PropertyId, f64),
+    String(u16, PropertyId, AvmString<'gc>),
+    Object(u16, PropertyId, Object<'gc>),
+    MovieClip(u16, PropertyId, MovieClipReference<'gc>),
     /// Virtual properties (rare) are boxed, still carrying their stored data.
-    Virtual(u16, u32, Box<(Object<'gc>, Option<Object<'gc>>, Value<'gc>)>),
+    Virtual(u16, PropertyId, Box<VirtualSlot<'gc>>),
 }
 
 const _: () = assert!(size_of::<Property<'_>>() == 16);
 
 impl<'gc> Slot<'gc> {
     #[inline(always)]
-    fn stored(value: Value<'gc>, attributes: u16, id: u32) -> Self {
+    fn stored(value: Value<'gc>, attributes: u16, id: PropertyId) -> Self {
         match value {
             Value::Undefined => Slot::Undefined(attributes, id),
             Value::Null => Slot::Null(attributes, id),
@@ -103,7 +121,7 @@ impl<'gc> Slot<'gc> {
 
 impl<'gc> Property<'gc> {
     pub fn new_stored(data: Value<'gc>, attributes: Attribute) -> Self {
-        let id = next_property_id();
+        let id = PropertyId::next();
         Self(Slot::stored(data, attributes.bits(), id))
     }
 
@@ -112,17 +130,21 @@ impl<'gc> Property<'gc> {
         setter: Option<Object<'gc>>,
         attributes: Attribute,
     ) -> Self {
-        let id = next_property_id();
+        let id = PropertyId::next();
         Self(Slot::Virtual(
             attributes.bits(),
             id,
-            Box::new((getter, setter, Value::Undefined)),
+            Box::new(VirtualSlot {
+                getter,
+                setter,
+                stored: Value::Undefined,
+            }),
         ))
     }
 
     /// The attribute bits and id, the same in every variant.
     #[inline(always)]
-    fn head(&self) -> (u16, u32) {
+    fn head(&self) -> (u16, PropertyId) {
         match self.0 {
             Slot::Undefined(a, id)
             | Slot::Null(a, id)
@@ -150,7 +172,7 @@ impl<'gc> Property<'gc> {
     }
 
     /// A number uniquely identifying the property.
-    pub fn id(&self) -> u32 {
+    pub fn id(&self) -> PropertyId {
         self.head().1
     }
 
@@ -164,20 +186,20 @@ impl<'gc> Property<'gc> {
             Slot::String(_, _, s) => Value::String(*s),
             Slot::Object(_, _, o) => Value::Object(*o),
             Slot::MovieClip(_, _, m) => Value::MovieClip(*m),
-            Slot::Virtual(_, _, v) => v.2,
+            Slot::Virtual(_, _, v) => v.stored,
         }
     }
 
     pub fn getter(&self) -> Option<Object<'gc>> {
         match &self.0 {
-            Slot::Virtual(_, _, v) => Some(v.0),
+            Slot::Virtual(_, _, v) => Some(v.getter),
             _ => None,
         }
     }
 
     pub fn setter(&self) -> Option<Object<'gc>> {
         match &self.0 {
-            Slot::Virtual(_, _, v) => v.1,
+            Slot::Virtual(_, _, v) => v.setter,
             _ => None,
         }
     }
@@ -192,7 +214,7 @@ impl<'gc> Property<'gc> {
             let a = a & !Attribute::VERSION_MASK.bits();
             match &mut self.0 {
                 Slot::Virtual(attributes, _, v) => {
-                    v.2 = data;
+                    v.stored = data;
                     *attributes = a;
                 }
                 slot => *slot = Slot::stored(data, a, id),
@@ -202,9 +224,17 @@ impl<'gc> Property<'gc> {
 
     /// Make this property virtual by attaching a getter/setter to it.
     pub fn set_virtual(&mut self, getter: Object<'gc>, setter: Option<Object<'gc>>) {
-        let data = self.data();
+        let stored = self.data();
         let (a, id) = self.head();
-        self.0 = Slot::Virtual(a, id, Box::new((getter, setter, data)));
+        self.0 = Slot::Virtual(
+            a,
+            id,
+            Box::new(VirtualSlot {
+                getter,
+                setter,
+                stored,
+            }),
+        );
     }
 
     /// List this property's attributes.
@@ -261,9 +291,9 @@ mod tests {
 
     #[test]
     fn property_ids_skip_zero_on_wrap() {
-        NEXT_PROPERTY_ID.with(|next| next.set(u32::MAX));
-        assert_eq!(next_property_id(), u32::MAX);
-        assert_eq!(next_property_id(), 1);
-        assert_eq!(next_property_id(), 2);
+        NEXT_PROPERTY_ID.with(|next| next.set(NonZeroU32::MAX));
+        for id in [u32::MAX, 1, 2] {
+            assert_eq!(PropertyId::next().0.get(), id);
+        }
     }
 }

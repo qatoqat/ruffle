@@ -487,7 +487,9 @@ pub fn search_prototype<'gc>(
                     this.into(),
                     1,
                     &[],
-                    crate::avm1::function::ExecutionReason::PropertyCall { property_id },
+                    crate::avm1::function::ExecutionReason::PropertyCall {
+                        property_id: Some(property_id),
+                    },
                     getter,
                 ))
             }

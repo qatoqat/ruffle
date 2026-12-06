@@ -5,7 +5,7 @@ use crate::avm1::activation::{Activation, FrameSpec};
 use crate::avm1::error::Error;
 use crate::avm1::object::super_object::SuperObject;
 use crate::avm1::object_reference::MovieClipReference;
-use crate::avm1::property::Attribute;
+use crate::avm1::property::{Attribute, PropertyId};
 use crate::avm1::property_decl::PropertyOrder;
 use crate::avm1::scope::{InlineScope, Scope, ScopeClass, ScopeRef};
 use crate::avm1::value::Value;
@@ -45,7 +45,8 @@ pub enum ExecutionReason {
 
     /// This execution is a property call, such as a getter, a setter, or
     /// a watcher call.
-    PropertyCall { property_id: u32 },
+    /// A watcher has no id if what it watches isn't a property yet, or is built in.
+    PropertyCall { property_id: Option<PropertyId> },
 
     /// This execution is a "special" internal function call from the player,
     /// such as `toString` or event handlers.

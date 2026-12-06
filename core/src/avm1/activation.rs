@@ -1,7 +1,7 @@
 use crate::avm1::callable_value::CallableValue;
 use crate::avm1::error::Error;
 use crate::avm1::function::{Avm1Function, ExecutionReason, FunctionObject};
-use crate::avm1::property::Attribute;
+use crate::avm1::property::{Attribute, PropertyId};
 use crate::avm1::runtime::{Avm1ConstantPool, skip_actions};
 use crate::avm1::scope::{InlineScope, Scope, ScopeClass, ScopeRef};
 use crate::avm1::{ArrayBuilder, Object, Value, fscommand, globals, scope};
@@ -146,7 +146,7 @@ impl<'a> ActivationIdentifier<'a> {
         })
     }
 
-    fn is_over_property_recursion_limit(&self, property_id: u32, limit: u16) -> bool {
+    fn is_over_property_recursion_limit(&self, property_id: Option<PropertyId>, limit: u16) -> bool {
         if limit == 0 {
             return true;
         }
