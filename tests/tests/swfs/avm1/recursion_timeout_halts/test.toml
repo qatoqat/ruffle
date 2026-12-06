@@ -1,0 +1,4 @@
+num_ticks = 5
+
+[player_options]
+max_execution_duration = { secs = 0, nanos = 50000000 }
