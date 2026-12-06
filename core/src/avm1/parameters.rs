@@ -98,7 +98,7 @@ pub trait ParametersExt<'gc> {
 
     /// Gets the value at the given index as an u16.
     /// The value will be coerced to an u16, even if it's undefined/missing.
-    #[expect(dead_code)]
+    #[expect(dead_code, reason = "kept for API completeness")]
     fn get_u16(
         &self,
         activation: &mut Activation<'_, 'gc>,
@@ -109,7 +109,7 @@ pub trait ParametersExt<'gc> {
 
     /// Gets the value at the given index as an u16.
     /// The value will be coerced to an u16 if it exists.
-    #[expect(dead_code)]
+    #[expect(dead_code, reason = "kept for API completeness")]
     fn try_get_u16(
         &self,
         activation: &mut Activation<'_, 'gc>,
@@ -128,7 +128,7 @@ pub trait ParametersExt<'gc> {
 
     /// Gets the value at the given index as an i16.
     /// The value will be coerced to an i16, even if it's undefined/missing.
-    #[expect(dead_code)]
+    #[expect(dead_code, reason = "kept for API completeness")]
     fn get_i16(
         &self,
         activation: &mut Activation<'_, 'gc>,
@@ -139,7 +139,7 @@ pub trait ParametersExt<'gc> {
 
     /// Gets the value at the given index as an i16.
     /// The value will be coerced to an i16 if it exists.
-    #[expect(dead_code)]
+    #[expect(dead_code, reason = "kept for API completeness")]
     fn try_get_i16(
         &self,
         activation: &mut Activation<'_, 'gc>,
@@ -158,7 +158,7 @@ pub trait ParametersExt<'gc> {
 
     /// Gets the value at the given index as an u8.
     /// The value will be coerced to an u8, even if it's undefined/missing.
-    #[expect(dead_code)]
+    #[expect(dead_code, reason = "kept for API completeness")]
     fn get_u8(&self, activation: &mut Activation<'_, 'gc>, index: usize) -> Result<u8, Error<'gc>> {
         self.get_value(index).coerce_to_u8(activation)
     }

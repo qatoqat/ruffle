@@ -278,7 +278,10 @@ impl<'gc> Avm1Function<'gc> {
     }
 
     /// Execute the given function bytecode.
-    #[expect(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors Executable::exec; Stage D folds the call state into one struct"
+    )]
     fn exec(
         &self,
         name: ExecutionName<'gc>,
@@ -618,7 +621,10 @@ impl<'gc> FunctionObject<'gc> {
     /// Execute the given code.
     ///
     /// This is fairly low-level; prefer using other call methods if possible.
-    #[expect(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the full call state of an AVM1 function call; Stage D folds it into one struct"
+    )]
     pub fn exec(
         self,
         name: ExecutionName<'gc>,
@@ -643,7 +649,10 @@ impl<'gc> FunctionObject<'gc> {
     /// Execute the given code as a constructor.
     ///
     /// This is fairly low-level; prefer using other call methods if possible.
-    #[expect(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the full call state of an AVM1 constructor call; Stage D folds it into one struct"
+    )]
     pub fn exec_constructor(
         self,
         name: ExecutionName<'gc>,

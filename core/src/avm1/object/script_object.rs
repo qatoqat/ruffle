@@ -79,7 +79,10 @@ impl fmt::Debug for ObjectWeak<'_> {
 }
 
 #[derive(Clone)]
-#[expect(clippy::type_complexity)]
+#[expect(
+    clippy::type_complexity,
+    reason = "the Rootable! macro spells out the rooted type; an alias would hide it"
+)]
 pub struct ObjectHandle(DynamicRoot<Rootable![RefLock<ObjectData<'_>>]>);
 
 impl ObjectHandle {

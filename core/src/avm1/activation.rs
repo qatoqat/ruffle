@@ -302,7 +302,10 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         self.id.reason == ExecutionReason::ConstructorCall
     }
 
-    #[expect(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a frame needs all of these; Stage D folds them into one FrameSpec"
+    )]
     pub fn from_action(
         context: &'a mut UpdateContext<'gc>,
         id: ActivationIdentifier<'a>,

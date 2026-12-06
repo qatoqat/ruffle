@@ -26,18 +26,18 @@ pub enum XmlStatus {
     NoError = 0,
 
     /// A CDATA section was not properly terminated.
-    #[expect(dead_code)]
+    #[expect(dead_code, reason = "Ruffle's parser never reports it")]
     CdataNotTerminated = -2,
 
     /// The XML declaration was not properly terminated.
     DeclNotTerminated = -3,
 
     /// The DOCTYPE declaration was not properly terminated.
-    #[expect(dead_code)]
+    #[expect(dead_code, reason = "Ruffle's parser never reports it")]
     DoctypeNotTerminated = -4,
 
     /// A comment was not properly terminated.
-    #[expect(dead_code)]
+    #[expect(dead_code, reason = "Ruffle's parser never reports it")]
     CommentNotTerminated = -5,
 
     /// An XML element was malformed.

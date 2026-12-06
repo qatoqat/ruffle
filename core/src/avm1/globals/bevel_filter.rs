@@ -115,7 +115,10 @@ impl From<swf::BevelFilter> for BevelFilterData {
 }
 
 impl Default for BevelFilterData {
-    #[expect(clippy::approx_constant)]
+    #[expect(
+        clippy::approx_constant,
+        reason = "Flash's default angle is the literal 0.785398163, not FRAC_PI_4"
+    )]
     fn default() -> Self {
         Self {
             distance: Cell::new(4.0),

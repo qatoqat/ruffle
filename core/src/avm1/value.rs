@@ -647,7 +647,10 @@ fn decimal_shift(mut value: f64, mut exp: i32) -> f64 {
 /// Exponential notation is used for numbers <= 1e-5 and >= 1e15.
 /// Rounding done with ties rounded away from zero.
 /// NAN returns `"NaN"`, and infinity returns `"Infinity"`.
-#[expect(clippy::approx_constant)]
+#[expect(
+    clippy::approx_constant,
+    reason = "LOG10_2 is deliberately less precise than std, to match Flash"
+)]
 fn f64_to_string<'gc>(activation: &mut Activation<'_, 'gc>, mut n: f64) -> AvmString<'gc> {
     if n.is_nan() {
         istr!("NaN")
@@ -1000,7 +1003,10 @@ fn string_to_f64(mut s: &WStr, swf_version: u8) -> f64 {
 }
 
 #[cfg(test)]
-#[expect(clippy::unreadable_literal)] // Large numeric literals in tests
+#[expect(
+    clippy::unreadable_literal,
+    reason = "the tests compare against Flash output, written as Flash prints it"
+)]
 mod test {
     use crate::avm1::Value;
     use crate::avm1::error::Error;

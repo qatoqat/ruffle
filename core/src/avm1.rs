@@ -1,5 +1,7 @@
 //! ActionScript Virtual Machine 1 (AS1 & AS2) support.
 
+#![warn(clippy::allow_attributes, clippy::allow_attributes_without_reason)]
+
 #[cfg(test)]
 #[macro_use]
 mod test_utils;
@@ -18,6 +20,13 @@ mod flv;
 mod fscommand;
 pub(crate) mod globals;
 mod object;
+// object_reference.rs is owned by another branch (exp-avm1-name-lookups); its one `#[allow]`
+// becomes the `?` clippy asks for once that branch merges.
+#[expect(
+    clippy::allow_attributes,
+    clippy::allow_attributes_without_reason,
+    reason = "see the comment above"
+)]
 mod object_reference;
 pub use object_reference::MovieClipReference;
 mod parameters;
