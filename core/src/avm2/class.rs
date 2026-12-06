@@ -5,6 +5,7 @@ use crate::avm2::Multiname;
 use crate::avm2::Namespace;
 use crate::avm2::QName;
 use crate::avm2::activation::Activation;
+use crate::avm2::dynamic_map::LayoutRegistry;
 use crate::avm2::error::{
     Error1014Type, make_error_1014, make_error_1053, make_error_1059, make_error_1060,
     make_error_1103, make_error_1107, make_error_1110, make_error_1111,
@@ -196,6 +197,9 @@ struct ClassDataMut<'gc> {
     /// However, a swf can run `newclass` multiple times on the same class
     /// to create multiple `ClassObjects`.
     class_objects: Vec<ClassObject<'gc>>,
+
+    /// Dynamic-property key layouts shared by this class's instances (weak).
+    layouts: LayoutRegistry<'gc>,
 }
 
 unsafe impl<'gc> Collect<'gc> for ClassDataMut<'gc> {
@@ -207,6 +211,7 @@ unsafe impl<'gc> Collect<'gc> for ClassDataMut<'gc> {
             val.trace_weak(cc);
         }
         self.class_objects.trace(cc);
+        self.layouts.trace(cc);
     }
 }
 
@@ -252,6 +257,7 @@ impl<'gc> ClassData<'gc> {
             cell: RefLock::new(ClassDataMut {
                 applications: FnvHashMap::default(),
                 class_objects: Vec::new(),
+                layouts: LayoutRegistry::default(),
             }),
         }
     }
@@ -270,6 +276,12 @@ impl<'gc> Class<'gc> {
 
     pub fn as_ptr(self) -> *const () {
         Gc::as_ptr(self.0).cast()
+    }
+
+    /// Runs `f` on this class's registry of shared dynamic-property key layouts.
+    pub fn with_layouts(self, mc: &Mutation<'gc>, f: &mut dyn FnMut(&mut LayoutRegistry<'gc>)) {
+        let write = unlock!(Gc::write(mc, self.0), ClassData, cell);
+        f(&mut write.borrow_mut().layouts);
     }
 
     /// Prunes dead `applications` entries (call during GC finalization).

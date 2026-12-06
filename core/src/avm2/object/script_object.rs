@@ -2,7 +2,7 @@
 
 use crate::avm2::activation::Activation;
 use crate::avm2::class::Class;
-use crate::avm2::dynamic_map::{DynamicKey, DynamicMap};
+use crate::avm2::dynamic_map::{DynamicKey, DynamicValues};
 use crate::avm2::error;
 use crate::avm2::index::{ArrayIndex, parse_u32_index};
 use crate::avm2::object::{ClassObject, Object, TObject};
@@ -66,9 +66,9 @@ impl ScriptObjectHandle {
 #[collect(no_drop)]
 #[repr(align(8))]
 pub struct ScriptObjectData<'gc> {
-    /// Values stored on this object.
-    // Boxed lazily: most objects never get dynamic properties.
-    values: RefLock<Option<Box<DynamicMap<DynamicKey<'gc>, Value<'gc>>>>>,
+    /// Values stored on this object (one pointer; most objects never get dynamic properties,
+    /// and records with the same keys share a key layout).
+    values: RefLock<DynamicValues<'gc>>,
 
     /// Slots stored on this object.
     slots: Box<[Lock<Value<'gc>>]>,
@@ -167,7 +167,7 @@ impl<'gc> ScriptObjectData<'gc> {
             .collect::<Box<_>>();
 
         ScriptObjectData {
-            values: RefLock::new(None),
+            values: RefLock::new(DynamicValues::EMPTY),
             slots,
             proto: Lock::new(proto),
             instance_class,
@@ -181,18 +181,22 @@ pub struct ScriptObjectWrapper<'gc>(pub Gc<'gc, ScriptObjectData<'gc>>);
 
 impl<'gc> ScriptObjectWrapper<'gc> {
     /// Retrieve the values stored directly on this ScriptObjectData.
-    pub fn values(&self) -> Option<Ref<'_, DynamicMap<DynamicKey<'gc>, Value<'gc>>>> {
-        Ref::filter_map(self.0.values.borrow(), |v| v.as_deref()).ok()
+    pub fn values(&self) -> Option<Ref<'_, DynamicValues<'gc>>> {
+        Ref::filter_map(self.0.values.borrow(), |v| {
+            (!v.is_unallocated()).then_some(v)
+        })
+        .ok()
     }
 
-    pub fn values_mut(
-        &self,
-        mc: &Mutation<'gc>,
-    ) -> RefMut<'_, DynamicMap<DynamicKey<'gc>, Value<'gc>>> {
-        RefMut::map(
-            unlock!(Gc::write(mc, self.0), ScriptObjectData, values).borrow_mut(),
-            |v| &mut **v.get_or_insert_with(Default::default),
-        )
+    pub fn values_mut(&self, mc: &Mutation<'gc>) -> RefMut<'_, DynamicValues<'gc>> {
+        unlock!(Gc::write(mc, self.0), ScriptObjectData, values).borrow_mut()
+    }
+
+    /// Sets the dynamic property `key` (sharing key layouts through the instance class).
+    pub fn insert_value(self, mc: &Mutation<'gc>, key: DynamicKey<'gc>, value: Value<'gc>) {
+        let class = self.instance_class();
+        self.values_mut(mc)
+            .insert(mc, key, value, |f| class.with_layouts(mc, f));
     }
 
     pub fn get_property_local(
@@ -262,7 +266,7 @@ impl<'gc> ScriptObjectWrapper<'gc> {
             key = DynamicKey::String(activation.strings().intern(s).into());
         }
 
-        self.values_mut(activation.gc()).insert(key, value);
+        self.insert_value(activation.gc(), key, value);
         Ok(())
     }
 
@@ -395,7 +399,7 @@ pub fn get_dynamic_property<'gc>(
     activation: &mut Activation<'_, 'gc>,
     multiname: &Multiname<'gc>,
     // Outer `Some` for object lookups; inner `None` when the object has no dynamic values.
-    local_values: Option<Option<&DynamicMap<DynamicKey<'gc>, Value<'gc>>>>,
+    local_values: Option<Option<&DynamicValues<'gc>>>,
     prototype: Option<Object<'gc>>,
     instance_class: Class<'gc>,
 ) -> Result<Option<Value<'gc>>, Error<'gc>> {

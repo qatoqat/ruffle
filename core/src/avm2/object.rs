@@ -352,7 +352,7 @@ pub trait TObject<'gc>: 'gc + Collect<'gc> + Debug + Into<Object<'gc>> + Clone +
         // See the comment in ScriptObjectWrapper::set_property_local
         let key = maybe_int_property(local_name);
 
-        base.values_mut(mc).insert(key, value);
+        base.insert_value(mc, key, value);
     }
 
     /// Purely an optimization for "array-like" access. This should return

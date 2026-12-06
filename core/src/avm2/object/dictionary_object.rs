@@ -62,8 +62,7 @@ impl<'gc> DictionaryObject<'gc> {
     /// Set a value in the dictionary's object space.
     pub fn set_property_by_object(self, name: Object<'gc>, value: Value<'gc>, mc: &Mutation<'gc>) {
         self.base()
-            .values_mut(mc)
-            .insert(DynamicKey::Object(name), value);
+            .insert_value(mc, DynamicKey::Object(name), value);
     }
 
     /// Delete a value from the dictionary's object space.
