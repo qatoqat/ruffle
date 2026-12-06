@@ -8,7 +8,9 @@ use crate::avm1::{
 use crate::avm2::object::TObject;
 use crate::avm2::{Activation as Avm2Activation, Value as Avm2Value};
 use crate::context::UpdateContext;
-use crate::display_object::{DisplayObject, TDisplayObject, TDisplayObjectContainer};
+use crate::display_object::{
+    DisplayObject, TDisplayObject, TDisplayObjectContainer, TInteractiveObject,
+};
 use crate::player::Player;
 use crate::string::AvmString;
 use std::cell::RefCell;
@@ -216,6 +218,27 @@ pub fn props(player: &mut Player, path: &str, names: &str) -> Result<String, Str
             return Err("no script object".into());
         }
         Ok(out)
+    })
+}
+
+/// The path of the object the mouse is over, the one a click goes to.
+pub fn hovered(player: &mut Player) -> Option<String> {
+    player.mutate_with_update_context(|context| {
+        let mut object = context.mouse_data.hovered?.as_displayobject();
+        let mut path = Vec::new();
+        while let Some(parent) = object.parent() {
+            let name = object.name().filter(|n| !n.is_empty());
+            path.push(name.map(|n| n.to_string()).unwrap_or_else(|| {
+                let index = parent.as_container().and_then(|c| {
+                    c.iter_render_list()
+                        .position(|o| DisplayObject::ptr_eq(o, object))
+                });
+                format!("#{}", index.unwrap_or(0))
+            }));
+            object = parent;
+        }
+        path.reverse();
+        Some(path.join("."))
     })
 }
 
