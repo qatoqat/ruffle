@@ -869,19 +869,20 @@ impl Player {
         if let Some(menu_state) = context.current_context_menu
             && let Some(display_object) = menu_state.get_display_object()
         {
-            let mut activation = Activation::from_nothing(
-                context,
-                ActivationIdentifier::root("[Context Menu Callback]"),
-                display_object,
-            );
-
             let params = [display_object.object1_or_undef(), Value::Object(item)];
 
-            let _ = callback.call(
+            Avm1::run_root(
+                context,
+                display_object,
                 "[Context Menu Callback]",
-                &mut activation,
-                Value::Undefined,
-                &params,
+                |activation| {
+                    callback.call(
+                        "[Context Menu Callback]",
+                        activation,
+                        Value::Undefined,
+                        &params,
+                    )
+                },
             );
         }
     }
@@ -2367,31 +2368,36 @@ impl Player {
                     constructor: Some(constructor),
                     events,
                 } => {
-                    let mut activation = Activation::from_nothing(
-                        context,
-                        ActivationIdentifier::root("[Construct]"),
-                        action.clip,
-                    );
-                    // TODO(moulins): should this use `Object::prototype`?
-                    if let Ok(prototype) = constructor.get(istr!("prototype"), &mut activation)
-                        && let Some(object) = action.clip.object1()
-                    {
+                    Avm1::run_root(context, action.clip, "[Construct]", |activation| {
+                        // TODO(moulins): should this use `Object::prototype`?
+                        let prototype = constructor.get(istr!("prototype"), activation)?;
+                        let Some(object) = action.clip.object1() else {
+                            return Ok(());
+                        };
                         object.define_value(
                             activation.gc(),
                             istr!("__proto__"),
                             prototype,
                             Attribute::DONT_ENUM | Attribute::DONT_DELETE,
                         );
+                        // Each event is an action list of its own: an uncaught exception there
+                        // is reported and the next one runs, but a halting error stops them all.
                         for event in events {
-                            let _ = activation.run_child_frame_for_action(
+                            if let Err(e) = activation.run_child_frame_for_action(
                                 "[Actions]",
                                 action.clip,
                                 event,
-                            );
+                            ) {
+                                if e.halts() {
+                                    return Err(e);
+                                }
+                                Avm1::handle_error(activation, e);
+                            }
                         }
 
-                        let _ = constructor.construct_on_existing(&mut activation, object, &[]);
-                    }
+                        constructor.construct_on_existing(activation, object, &[])?;
+                        Ok(())
+                    });
                 }
                 // Run constructor events without changing the prototype.
                 ActionType::Construct {

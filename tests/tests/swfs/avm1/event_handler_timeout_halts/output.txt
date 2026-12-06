@@ -1,0 +1,4 @@
+ready
+enter 1
+Warning: Uncaught exception, thrown by onEnterFrame
+enter 2

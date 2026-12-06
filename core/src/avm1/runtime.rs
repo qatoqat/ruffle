@@ -344,6 +344,59 @@ impl<'gc> Avm1<'gc> {
         }
     }
 
+    /// Run code the host calls into (an event handler, a load callback, a timer) in a new
+    /// frame stack on `clip`, like the top of an action list.
+    ///
+    /// Returns `None` without running `f` if the AVM is halted. An error from `f` goes through
+    /// `handle_error`, so an uncaught exception is reported and a halting error (such as a
+    /// timeout) halts the AVM, as it does in a frame script; `None` is returned then too.
+    pub fn run_root<R>(
+        context: &mut UpdateContext<'gc>,
+        clip: DisplayObject<'gc>,
+        name: &str,
+        f: impl for<'b> FnOnce(&mut Activation<'b, 'gc>) -> Result<R, Error<'gc>>,
+    ) -> Option<R> {
+        if context.avm1.halted {
+            // We've been told to ignore all future execution.
+            return None;
+        }
+
+        let mut activation =
+            Activation::from_nothing(context, ActivationIdentifier::root(name), clip);
+        Self::run_in(&mut activation, f)
+    }
+
+    /// `run_root` for host code that already holds a root activation (such as the
+    /// construction of a placed clip): runs `f` in it with the same halted check and error
+    /// handling.
+    pub fn run_in<R>(
+        activation: &mut Activation<'_, 'gc>,
+        f: impl FnOnce(&mut Activation<'_, 'gc>) -> Result<R, Error<'gc>>,
+    ) -> Option<R> {
+        if activation.context.avm1.halted {
+            return None;
+        }
+
+        match f(activation) {
+            Ok(value) => Some(value),
+            Err(e) => {
+                Self::handle_error(activation, e);
+                None
+            }
+        }
+    }
+
+    /// `run_root` on the root movie in layer 0, for callbacks with no clip of their own (load
+    /// and socket events). Returns `None` without running `f` if there is no root movie.
+    pub fn run_root_stub<R>(
+        context: &mut UpdateContext<'gc>,
+        name: &str,
+        f: impl for<'b> FnOnce(&mut Activation<'b, 'gc>) -> Result<R, Error<'gc>>,
+    ) -> Option<R> {
+        let root = context.stage.root_clip()?;
+        Self::run_root(context, root, name, f)
+    }
+
     /// Add a stack frame that executes code in timeline scope for an object
     /// method, such as an event handler.
     ///
@@ -355,16 +408,9 @@ impl<'gc> Avm1<'gc> {
         args: &[Value<'gc>],
         context: &mut UpdateContext<'gc>,
     ) {
-        if context.avm1.halted {
-            // We've been told to ignore all future execution.
-            return;
-        }
-
-        let name_utf8 = &name.to_utf8_lossy();
-        let mut activation =
-            Activation::from_nothing(context, ActivationIdentifier::root(name_utf8), active_clip);
-
-        let _ = obj.call_method(name, args, &mut activation, ExecutionReason::Special);
+        Self::run_root(context, active_clip, &name.to_utf8_lossy(), |activation| {
+            obj.call_method(name, args, activation, ExecutionReason::Special)
+        });
     }
 
     pub fn notify_system_listeners(
@@ -374,25 +420,20 @@ impl<'gc> Avm1<'gc> {
         args: &[Value<'gc>],
         context: &mut UpdateContext<'gc>,
     ) {
-        let mut activation = Activation::from_nothing(
-            context,
-            ActivationIdentifier::root("[System Listeners]"),
-            active_clip,
-        );
-
-        // A script may have replaced the broadcaster with a throwing getter.
-        let Ok(broadcaster) = activation
-            .global_object()
-            .get(broadcaster_name, &mut activation)
-            .and_then(|v| v.coerce_to_object_or_bare(&mut activation))
-        else {
-            return;
-        };
-
+        // A script may have replaced the broadcaster with a throwing getter; that error, like
+        // one from a listener, goes through `handle_error`.
         let has_listener =
-            broadcast_internal(broadcaster, args, method, &mut activation).unwrap_or(false);
+            Self::run_root(context, active_clip, "[System Listeners]", |activation| {
+                let broadcaster = activation
+                    .global_object()
+                    .get(broadcaster_name, activation)?
+                    .coerce_to_object_or_bare(activation)?;
+                broadcast_internal(broadcaster, args, method, activation)
+            });
 
-        if &broadcaster_name == b"Mouse" {
+        if &broadcaster_name == b"Mouse"
+            && let Some(has_listener) = has_listener
+        {
             context.avm1.has_mouse_listener = has_listener;
         }
     }
