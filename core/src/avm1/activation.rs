@@ -2126,7 +2126,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
 
                 let clip_obj = self.target_clip_or_root().object1_or_bare(self.gc());
 
-                self.set_scope(Scope::new_target_scope(self.scope(), clip_obj, self.gc()));
+                self.set_scope(Scope::fork_with_target(self.scope(), clip_obj, self.gc()));
             }
         } else {
             avm_warn!(self, "RemoveSprite: Source is not a display object");
@@ -2248,7 +2248,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
 
         let clip_obj = self.target_clip_or_base_clip().object1_or_bare(self.gc());
 
-        self.set_scope(Scope::new_target_scope(self.scope(), clip_obj, self.gc()));
+        self.set_scope(Scope::fork_with_target(self.scope(), clip_obj, self.gc()));
         Ok(FrameControl::Continue)
     }
 
@@ -3367,7 +3367,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
 
         let clip_obj = self.target_clip_or_root().object1_or_bare(self.gc());
 
-        self.set_scope(Scope::new_target_scope(self.scope(), clip_obj, self.gc()));
+        self.set_scope(Scope::fork_with_target(self.scope(), clip_obj, self.gc()));
         Ok(FrameControl::Continue)
     }
 }

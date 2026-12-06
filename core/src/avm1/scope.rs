@@ -32,7 +32,10 @@ pub enum ScopeClass {
 }
 
 /// Represents a scope chain for an AVM1 activation.
-#[derive(Clone, Collect)]
+///
+/// Not `Clone`: a copy of a local scope that has no object yet would get one of its own (see
+/// `fork_with_target`).
+#[derive(Collect)]
 #[collect(no_drop)]
 pub struct Scope<'gc> {
     parent: Option<Gc<'gc, Scope<'gc>>>,
@@ -63,23 +66,28 @@ impl<'gc> Scope<'gc> {
         }
     }
 
-    /// Construct a scope for use with `tellTarget` code where the timeline
-    /// scope has been replaced with another given object.
-    pub fn new_target_scope(
-        parent: Gc<'gc, Self>,
+    /// The same scope chain for use with `tellTarget` code, with the timeline scope replaced
+    /// by another given object.
+    pub fn fork_with_target(
+        this: Gc<'gc, Self>,
         clip: Object<'gc>,
         mc: &Mutation<'gc>,
     ) -> Gc<'gc, Self> {
-        // A clone must share the original's object, so the object must exist first.
-        Self::locals_cell(parent, mc);
-        let mut scope = (*parent).clone();
-
-        if scope.class == ScopeClass::Target {
-            scope.values = Lock::new(Some(clip));
-        } else {
-            scope.parent = scope.parent.map(|p| Self::new_target_scope(p, clip, mc));
-        }
-
+        let is_target = this.class == ScopeClass::Target;
+        let scope = Scope {
+            parent: if is_target {
+                this.parent
+            } else {
+                this.parent.map(|p| Self::fork_with_target(p, clip, mc))
+            },
+            class: this.class,
+            // Both chains share their objects, so a local scope's must exist by now.
+            values: Lock::new(Some(if is_target {
+                clip
+            } else {
+                Self::locals_cell(this, mc)
+            })),
+        };
         Gc::new(mc, scope)
     }
 
