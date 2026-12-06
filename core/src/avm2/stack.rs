@@ -43,6 +43,10 @@ struct StackData<'gc> {
     /// The chunk the next frame goes into.
     chunk: Cell<usize>,
 
+    /// The slots of `chunk` (none before the first chunk is allocated), kept here so that
+    /// making a frame doesn't go through `chunks`.
+    slots: Cell<NonNull<[Slot<'gc>]>>,
+
     /// The number of slots of `chunk` currently in use by frames.
     offset: Cell<usize>,
 
@@ -51,6 +55,33 @@ struct StackData<'gc> {
 
     /// The number of values currently stored on the stack, over all chunks.
     used: Cell<usize>,
+}
+
+impl StackData<'_> {
+    /// Makes `chunk` one with room for a frame of `frame_size` values: the first chunk, or the
+    /// one after the current chunk, whose frames stay where they are.
+    #[cold]
+    fn next_chunk(&self, frame_size: usize) {
+        let mut chunks = self.chunks.borrow_mut();
+        let mut chunk = self.chunk.get();
+        if !chunks.is_empty() {
+            self.resume.borrow_mut().push(self.offset.get());
+            chunk += 1;
+        }
+        if chunks.get(chunk).is_some_and(|c| c.0.len() < frame_size) {
+            // Too small for this frame; it and the chunks after it hold no live frame.
+            for stale in chunks.drain(chunk..) {
+                // SAFETY: made by Box::leak in `alloc_chunk`; no frame points into it.
+                drop(unsafe { Box::from_raw(stale.0.as_ptr()) });
+            }
+        }
+        if chunks.len() == chunk {
+            chunks.push(alloc_chunk(CHUNK_SIZE.max(frame_size)));
+        }
+        self.chunk.set(chunk);
+        self.slots.set(chunks[chunk].0);
+        self.offset.set(0);
+    }
 }
 
 impl Drop for StackData<'_> {
@@ -76,6 +107,7 @@ impl<'gc> Stack<'gc> {
             StackData {
                 chunks: RefCell::new(Vec::new()),
                 chunk: Cell::new(0),
+                slots: Cell::new(NonNull::from(&mut [])),
                 offset: Cell::new(0),
                 resume: RefCell::new(Vec::new()),
                 used: Cell::new(0),
@@ -101,37 +133,15 @@ impl<'gc> Stack<'gc> {
         assert!(used <= MAX_STACK_SIZE, "AVM2 value stack overflow");
         data.used.set(used);
 
-        let mut chunks = data.chunks.borrow_mut();
-        let mut chunk = data.chunk.get();
-        let mut offset = data.offset.get();
-        if chunks.is_empty() {
-            chunks.push(alloc_chunk(CHUNK_SIZE.max(frame_size)));
+        if frame_size > data.slots.get().len() - data.offset.get() {
+            data.next_chunk(frame_size);
         }
-        // SAFETY: chunks are only freed in drop (or below, when above every live frame).
-        if offset + frame_size > unsafe { chunks[chunk].0.as_ref() }.len() {
-            // Move on to the next chunk; the frames in this one stay where they are.
-            data.resume.borrow_mut().push(offset);
-            chunk += 1;
-            offset = 0;
-            // SAFETY: as above.
-            if chunks.len() > chunk && unsafe { chunks[chunk].0.as_ref() }.len() < frame_size {
-                // Too small for this frame; it and the chunks after it hold no live frame.
-                for stale in chunks.drain(chunk..) {
-                    // SAFETY: made by Box::into_raw in `alloc_chunk`; no frame points into it.
-                    drop(unsafe { Box::from_raw(stale.0.as_ptr()) });
-                }
-            }
-            if chunks.len() == chunk {
-                chunks.push(alloc_chunk(CHUNK_SIZE.max(frame_size)));
-            }
-            data.chunk.set(chunk);
-        }
+        let offset = data.offset.get();
         data.offset.set(offset + frame_size);
 
         // SAFETY: the chunk stays allocated (and never moves) for as long as `self`'s Gc
-        // lives, and a chunk with live frames is never freed above.
-        let chunk_slots: &[Slot<'gc>] = unsafe { &*chunks[chunk].0.as_ptr() };
-        drop(chunks);
+        // lives, and `next_chunk` never frees a chunk with live frames.
+        let chunk_slots: &[Slot<'gc>] = unsafe { &*data.slots.get().as_ptr() };
         let subslice = &chunk_slots[offset..offset + frame_size];
 
         // Ensure the StackFrame returned to the caller does not have any
@@ -158,6 +168,7 @@ impl<'gc> Stack<'gc> {
             // This frame opened its chunk: go back to where the previous chunk left off.
             let resume = data.resume.borrow_mut().pop();
             data.chunk.set(chunk - 1);
+            data.slots.set(data.chunks.borrow()[chunk - 1].0);
             data.offset
                 .set(resume.expect("AVM2 stack chunk without a resume point"));
         } else {
