@@ -50,6 +50,10 @@ bitflags! {
 
         /// Class accepts type parameters.
         const GENERIC = 1 << 3;
+
+        /// Class is as3corelib's `JSONDecoder`, built natively when possible
+        /// (`inexact::NATIVE_JSON`; see `corelib_json`).
+        const CORELIB_JSON_DECODER = 1 << 4;
     }
 }
 
@@ -480,6 +484,12 @@ impl<'gc> Class<'gc> {
         attributes.set(ClassAttributes::SEALED, abc_instance.is_sealed);
         attributes.set(ClassAttributes::FINAL, abc_instance.is_final);
         attributes.set(ClassAttributes::INTERFACE, abc_instance.is_interface);
+        if !unit.domain().is_playerglobals_domain(activation.avm2()) {
+            attributes.set(
+                ClassAttributes::CORELIB_JSON_DECODER,
+                crate::avm2::corelib_json::is_corelib_decoder(unit, name),
+            );
+        }
 
         let mut instance_allocator = None;
         let mut call_handler = None;
@@ -1140,6 +1150,11 @@ impl<'gc> Class<'gc> {
     /// Determine if this class is an interface
     pub fn is_interface(self) -> bool {
         self.0.attributes.get().contains(ClassAttributes::INTERFACE)
+    }
+
+    /// Whether this is as3corelib's `JSONDecoder` (see `corelib_json`).
+    pub fn is_corelib_json_decoder(self) -> bool {
+        self.0.attributes.get().contains(ClassAttributes::CORELIB_JSON_DECODER)
     }
 
     /// Determine if this class is generic (can be specialized)

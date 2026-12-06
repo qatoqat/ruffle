@@ -763,6 +763,17 @@ impl<'gc> ClassObject<'gc> {
         if let Some(custom_constructor) = self.custom_constructor() {
             custom_constructor(activation, arguments)
         } else {
+            if self.inner_class_definition().is_corelib_json_decoder() {
+                let allocate = |activation: &mut Activation<'_, 'gc>| {
+                    (self.instance_allocator())(self, activation)
+                };
+                if let Some(instance) =
+                    crate::avm2::corelib_json::construct(self, allocate, activation, arguments)?
+                {
+                    return Ok(instance);
+                }
+            }
+
             let instance_allocator = self.instance_allocator();
 
             let instance = instance_allocator(self, activation)?;

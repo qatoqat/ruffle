@@ -40,6 +40,7 @@ mod array;
 pub mod bytearray;
 mod call_stack;
 mod class;
+mod corelib_json;
 mod domain;
 mod dynamic_map;
 mod e4x;

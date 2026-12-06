@@ -61,6 +61,8 @@ pub const LAZY_PIPELINES: u32 = 1 << 14;
 pub const DROP_BITMAP_PIXELS: u32 = 1 << 15;
 /// Old-style AS2 functions that never mention `arguments` skip building it on each call.
 pub const SKIP_ARGUMENTS: u32 = 1 << 16;
+/// as3corelib's `JSONDecoder` parses natively (see `avm2::corelib_json`).
+pub const NATIVE_JSON: u32 = 1 << 17;
 
 /// Every optional optimization (empty without the `inexact` feature).
 #[cfg(feature = "inexact")]
@@ -179,6 +181,14 @@ pub const ALL: &[Optimization] = &[Optimization {
         label: "Skip unused function arguments",
         gives_up: "Older game functions that never mention their arguments list don't build one \
             when called. A script that reaches it by a name built at run time won't find it.",
+    },
+    Optimization {
+        bit: NATIVE_JSON,
+        key: "native_json",
+        label: "Read game data natively",
+        gives_up: "The game's JSON data (item lists and other configs) is read by built-in code \
+            instead of the game's own script decoder, with the same result; much less garbage \
+            is left between the loaded items. Unusual input goes to the game's decoder as before.",
     },
 ];
 #[cfg(not(feature = "inexact"))]
