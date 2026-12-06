@@ -339,10 +339,7 @@ impl<'gc> Avm1Function<'gc> {
             (swf_version, scope)
         };
 
-        let child_scope = Gc::new(
-            activation.gc(),
-            Scope::new_local_scope(parent_scope, activation.gc()),
-        );
+        let child_scope = Gc::new(activation.gc(), Scope::new_local_scope(parent_scope));
 
         // The caller is the previous callee.
         let arguments_caller = activation.callee;

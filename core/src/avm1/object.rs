@@ -88,7 +88,7 @@ pub enum NativeObject<'gc> {
     /// TODO(moulins): that doesn't seem entirely correct; in Flash Player, it is possible in
     /// certain circumstances (e.g. in a subclass constructor, before calling `super()`) to
     /// 'desynchronize' the "property view" and the "array view" (used by, e.g., `toString()`).
-    Array(()),
+    Array,
     Function(Gc<'gc, FunctionObject<'gc>>),
 
     MovieClip(MovieClip<'gc>),

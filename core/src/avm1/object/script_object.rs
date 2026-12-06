@@ -350,7 +350,7 @@ impl<'gc> Object<'gc> {
             // TODO: `super` cannot have properties set on it
             // TODO: What happens if you set `super.__proto__`?
             NativeObject::Super(_) => return Ok(()),
-            NativeObject::Array(_) => {
+            NativeObject::Array => {
                 if name == istr!("length") {
                     let new_length = value.coerce_to_i32(activation)?;
                     let old_length = self.get_data(istr!("length"), activation);
@@ -1108,7 +1108,7 @@ impl<'gc> Object<'gc> {
     /// Note that many built-ins don't check this and instead treat any object as
     /// array-like via its `length` and numeric properties.
     pub fn is_native_array(self) -> bool {
-        matches!(self.native(), NativeObject::Array(_))
+        matches!(self.native(), NativeObject::Array)
     }
 
     /// Get the underlying display node for this object, if it exists.
@@ -1195,7 +1195,7 @@ impl<'gc> Object<'gc> {
         match self.native_no_super() {
             // `super` cannot have properties set on it
             NativeObject::Super(_) => return Ok(()),
-            NativeObject::Array(_) => {
+            NativeObject::Array => {
                 let length = self.length(activation)?;
                 if index >= length {
                     self.set_length(activation, index.wrapping_add(1))?;

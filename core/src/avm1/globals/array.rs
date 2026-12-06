@@ -175,7 +175,7 @@ impl<'gc> ArrayBuilder<'gc> {
             Attribute::DONT_ENUM | Attribute::DONT_DELETE,
         );
 
-        this.set_native(self.mc, NativeObject::Array(()));
+        this.set_native(self.mc, NativeObject::Array);
     }
 
     pub fn with(self, elements: impl IntoIterator<Item = Value<'gc>>) -> Object<'gc> {
@@ -485,7 +485,7 @@ pub fn concat<'gc>(
                 match (object.native(), index) {
                     // When Array.prototype.concat is called directly with the first argument being an object,
                     // such as in the avm1/from_shumway/array test, the this value (i.e. index 0 in the iterator) will be NativeObject::None instead of NativeObject::Array
-                    (NativeObject::None, 0) | (NativeObject::Array(()), _) => {
+                    (NativeObject::None, 0) | (NativeObject::Array, _) => {
                         let length = object.length(activation)?;
 
                         let object_elements =

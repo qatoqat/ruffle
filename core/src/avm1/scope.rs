@@ -55,7 +55,7 @@ impl<'gc> Scope<'gc> {
     }
 
     /// Construct a child scope of another scope.
-    pub fn new_local_scope(parent: Gc<'gc, Self>, _mc: &Mutation<'gc>) -> Self {
+    pub fn new_local_scope(parent: Gc<'gc, Self>) -> Self {
         Scope {
             parent: Some(parent),
             class: ScopeClass::Local,
