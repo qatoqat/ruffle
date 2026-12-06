@@ -49,6 +49,15 @@ impl<'gc> GlobalEnv<'gc> {
     }
 }
 
+/// The deepest function recursion a movie may ask for with ScriptLimits.
+///
+/// Measured in a release build, one level of AVM1 recursion takes 1.5-1.9 KB of native
+/// stack (plain call 1.5, method 1.6, constructor 1.7, getter 1.8, implicit toString 1.8),
+/// so 1024 levels need about 2 MB: they fit an 8 MB main thread with room for up to 256
+/// nested natives, and a 2 MB test thread just barely. A movie asking for 65535 levels
+/// overflowed the stack instead of ending with the recursion error.
+const MAX_SAFE_RECURSION_DEPTH: u16 = 1024;
+
 #[derive(Collect)]
 #[collect(no_drop)]
 pub struct Avm1<'gc> {
@@ -479,8 +488,10 @@ impl<'gc> Avm1<'gc> {
         self.max_recursion_depth
     }
 
+    /// Set the function recursion limit (from a ScriptLimits tag), clamped to
+    /// `MAX_SAFE_RECURSION_DEPTH`.
     pub fn set_max_recursion_depth(&mut self, max_recursion_depth: u16) {
-        self.max_recursion_depth = max_recursion_depth
+        self.max_recursion_depth = max_recursion_depth.min(MAX_SAFE_RECURSION_DEPTH)
     }
 
     /// The Flash Player version we're emulating.

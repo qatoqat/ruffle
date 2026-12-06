@@ -1,0 +1,13 @@
+// See test.as.
+Swf(
+    version: 8,
+    frame_rate: 12,
+    tags: [
+        FileAttributes(),
+        ScriptLimits(max_recursion_depth: 65535, timeout_seconds: 15),
+        SetBackgroundColor(0xFFFFFF),
+        DoAction(Rascal(file: "test.as")),
+        ShowFrame,
+        End,
+    ],
+)
