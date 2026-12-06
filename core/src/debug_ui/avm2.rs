@@ -340,7 +340,7 @@ impl Avm2ObjectWindow {
                 body.row(18.0, |mut row| {
                     label_col(&mut row);
                     row.col(|ui| {
-                        let value = object.get_slot(slot_id);
+                        let value = object.get_slot(slot_id as usize);
                         ValueResultWidget::new(activation, Ok(value)).show(ui, messages);
                     });
                     row.col(|_| {});
@@ -355,7 +355,8 @@ impl Avm2ObjectWindow {
                     label_col(&mut row);
                     row.col(|ui| {
                         if self.call_getters {
-                            let value = Value::from(object).call_method(get, &[], activation);
+                            let value =
+                                Value::from(object).call_method(get as usize, &[], activation);
                             ValueResultWidget::new(activation, value).show(ui, messages);
                         } else {
                             let value = self.getter_values.get_mut(&key);
@@ -363,8 +364,11 @@ impl Avm2ObjectWindow {
                                 // Empty entry means we want to refresh it,
                                 // so let's do that now
                                 let widget = value.get_or_insert_with(|| {
-                                    let value =
-                                        Value::from(object).call_method(get, &[], activation);
+                                    let value = Value::from(object).call_method(
+                                        get as usize,
+                                        &[],
+                                        activation,
+                                    );
                                     ValueResultWidget::new(activation, value)
                                 });
                                 widget.show(ui, messages);
