@@ -52,6 +52,24 @@ pub enum ExecutionReason {
     Special,
 }
 
+/// Hands out a function's preloaded registers, in the order its values are loaded.
+struct Preload {
+    next: u8,
+}
+
+impl Preload {
+    /// Local register #0 is always left free.
+    fn new() -> Self {
+        Self { next: 1 }
+    }
+
+    /// Put `value` in the next register.
+    fn load<'gc>(&mut self, frame: &mut Activation<'_, 'gc>, value: Value<'gc>) {
+        frame.set_local_register(self.next, value);
+        self.next += 1;
+    }
+}
+
 /// Represents a function defined in the AVM1 runtime, either through
 /// `DefineFunction` or `DefineFunction2`.
 #[derive(Clone, Collect)]
@@ -71,7 +89,7 @@ pub struct Avm1Function<'gc> {
     register_count: u8,
 
     /// The parameters of the function.
-    params: Vec<Param<'gc>>,
+    params: Box<[Param<'gc>]>,
 
     /// The scope the function was born into.
     scope: Gc<'gc, Scope<'gc>>,
@@ -168,15 +186,19 @@ impl<'gc> Avm1Function<'gc> {
         result
     }
 
-    fn load_this(&self, frame: &mut Activation<'_, 'gc>, this: Value<'gc>, preload_r: &mut u8) {
+    fn load_this(
+        &self,
+        frame: &mut Activation<'_, 'gc>,
+        this: Value<'gc>,
+        registers: &mut Preload,
+    ) {
         let preload = self.flags.contains(FunctionFlags::PRELOAD_THIS);
         let suppress = self.flags.contains(FunctionFlags::SUPPRESS_THIS);
 
         if preload {
             // The register is set to undefined if both flags are set.
             let this = if suppress { Value::Undefined } else { this };
-            frame.set_local_register(*preload_r, this);
-            *preload_r += 1;
+            registers.load(frame, this);
         }
     }
 
@@ -186,7 +208,7 @@ impl<'gc> Avm1Function<'gc> {
         args: &[Value<'gc>],
         callee: Object<'gc>,
         caller: Option<Object<'gc>>,
-        preload_r: &mut u8,
+        registers: &mut Preload,
     ) {
         let preload = self.flags.contains(FunctionFlags::PRELOAD_ARGUMENTS);
         let suppress = self.flags.contains(FunctionFlags::SUPPRESS_ARGUMENTS);
@@ -215,8 +237,7 @@ impl<'gc> Avm1Function<'gc> {
 
         // Contrarily to `this` and `super`, setting both flags is equivalent to just setting `preload`.
         if preload {
-            frame.set_local_register(*preload_r, arguments);
-            *preload_r += 1;
+            registers.load(frame, arguments);
         } else {
             frame.force_define_local(istr!(frame, "arguments"), arguments);
         }
@@ -227,7 +248,7 @@ impl<'gc> Avm1Function<'gc> {
         frame: &mut Activation<'_, 'gc>,
         this: Option<Object<'gc>>,
         depth: u8,
-        preload_r: &mut u8,
+        registers: &mut Preload,
     ) {
         let preload = self.flags.contains(FunctionFlags::PRELOAD_SUPER);
         let suppress = self.flags.contains(FunctionFlags::SUPPRESS_SUPER);
@@ -241,45 +262,41 @@ impl<'gc> Avm1Function<'gc> {
 
         if preload {
             // The register is set to undefined if both flags are set.
-            frame.set_local_register(*preload_r, zuper.unwrap_or(Value::Undefined));
-            *preload_r += 1;
+            registers.load(frame, zuper.unwrap_or(Value::Undefined));
         } else if let Some(zuper) = zuper {
             frame.force_define_local(istr!(frame, "super"), zuper);
         }
     }
 
-    fn load_root(&self, frame: &mut Activation<'_, 'gc>, preload_r: &mut u8) {
+    fn load_root(&self, frame: &mut Activation<'_, 'gc>, registers: &mut Preload) {
         if self.flags.contains(FunctionFlags::PRELOAD_ROOT) {
             let root = frame.base_clip().avm1_root().object1_or_undef();
-            frame.set_local_register(*preload_r, root);
-            *preload_r += 1;
+            registers.load(frame, root);
         }
     }
 
-    fn load_parent(&self, frame: &mut Activation<'_, 'gc>, preload_r: &mut u8) {
+    fn load_parent(&self, frame: &mut Activation<'_, 'gc>, registers: &mut Preload) {
         if self.flags.contains(FunctionFlags::PRELOAD_PARENT) {
             // If _parent is undefined (because this is a root timeline), it actually does not get pushed,
             // and _global ends up incorrectly taking _parent's register.
             // See test for more info.
             if let Some(parent) = frame.base_clip().avm1_parent() {
-                frame.set_local_register(*preload_r, parent.object1_or_undef());
-                *preload_r += 1;
+                registers.load(frame, parent.object1_or_undef());
             }
         }
     }
 
-    fn load_global(&self, frame: &mut Activation<'_, 'gc>, preload_r: &mut u8) {
+    fn load_global(&self, frame: &mut Activation<'_, 'gc>, registers: &mut Preload) {
         if self.flags.contains(FunctionFlags::PRELOAD_GLOBAL) {
             let global = frame.global_object();
-            frame.set_local_register(*preload_r, global.into());
-            *preload_r += 1;
+            registers.load(frame, global.into());
         }
     }
 
     /// Execute the given function bytecode.
     #[expect(
         clippy::too_many_arguments,
-        reason = "mirrors Executable::exec; Stage D folds the call state into one struct"
+        reason = "mirrors Executable::exec; folding them into one struct costs instructions"
     )]
     fn exec(
         &self,
@@ -373,14 +390,13 @@ impl<'gc> Avm1Function<'gc> {
         };
         let mut frame = Activation::new(activation.context, id, spec, &local_registers);
 
-        // Local register #0 is always left free.
-        let mut preload_r = 1;
-        self.load_this(&mut frame, this, &mut preload_r);
-        self.load_arguments(&mut frame, args, callee, arguments_caller, &mut preload_r);
-        self.load_super(&mut frame, this_obj, depth, &mut preload_r);
-        self.load_root(&mut frame, &mut preload_r);
-        self.load_parent(&mut frame, &mut preload_r);
-        self.load_global(&mut frame, &mut preload_r);
+        let mut registers = Preload::new();
+        self.load_this(&mut frame, this, &mut registers);
+        self.load_arguments(&mut frame, args, callee, arguments_caller, &mut registers);
+        self.load_super(&mut frame, this_obj, depth, &mut registers);
+        self.load_root(&mut frame, &mut registers);
+        self.load_parent(&mut frame, &mut registers);
+        self.load_global(&mut frame, &mut registers);
 
         // Any unassigned args are set to undefined to prevent assignments from leaking to the parent scope (#2166)
         let args_iter = args
@@ -620,7 +636,7 @@ impl<'gc> FunctionObject<'gc> {
     /// This is fairly low-level; prefer using other call methods if possible.
     #[expect(
         clippy::too_many_arguments,
-        reason = "the full call state of an AVM1 function call; Stage D folds it into one struct"
+        reason = "the full call state of an AVM1 function call; one struct for it costs instructions"
     )]
     pub fn exec(
         self,
@@ -648,7 +664,7 @@ impl<'gc> FunctionObject<'gc> {
     /// This is fairly low-level; prefer using other call methods if possible.
     #[expect(
         clippy::too_many_arguments,
-        reason = "the full call state of an AVM1 constructor call; Stage D folds it into one struct"
+        reason = "the full call state of an AVM1 constructor call; one struct for it costs instructions"
     )]
     pub fn exec_constructor(
         self,
