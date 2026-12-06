@@ -71,6 +71,10 @@ pub fn create_wgpu_instance(
 /// Frames without a main-thread tessellation after which its working buffers are dropped.
 const TESSELLATOR_IDLE_FRAMES: u32 = 120;
 
+/// Unchanged frames in a row left unshown (see `RenderTarget::may_skip_present`) before one is
+/// shown anyway, so the queue is still submitted (and its dropped resources freed) now and then.
+const MAX_SKIPPED_FRAMES: u32 = 30;
+
 pub struct WgpuRenderBackend<T: RenderTarget> {
     pub(crate) descriptors: Arc<Descriptors>,
     target: T,
@@ -82,6 +86,8 @@ pub struct WgpuRenderBackend<T: RenderTarget> {
     /// are let go after `TESSELLATOR_IDLE_FRAMES` frames without a main-thread tessellation.
     shape_tessellator: Option<ShapeTessellator>,
     tessellator_idle_frames: u32,
+    /// Unchanged frames left unshown in a row (see `MAX_SKIPPED_FRAMES`).
+    skipped_frames: u32,
     /// Shared vertex and index buffers for shape meshes (see `mesh_arena`).
     mesh_vertices: crate::mesh_arena::Arena,
     mesh_indices: crate::mesh_arena::Arena,
@@ -296,6 +302,7 @@ impl<T: RenderTarget> WgpuRenderBackend<T> {
             max_sample_count: u32::MAX,
             shape_tessellator: None,
             tessellator_idle_frames: 0,
+            skipped_frames: 0,
             mesh_vertices: crate::mesh_arena::Arena::new(
                 wgpu::BufferUsages::VERTEX,
                 "Shape vertices",
@@ -637,7 +644,53 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
                 self.shape_tessellator = None;
             }
         }
+        // Cache entries are redrawn below: their new stamps go into this frame's damage signature.
+        for entry in &cache_entries {
+            as_texture(&entry.handle).touch();
+        }
+        // Partial redraw (see `damage`): what changed over the last frame's pixels, found before
+        // a frame is acquired, so that a frame identical to the one shown need not be.
+        let persistent = self.target.persistent_frame().map(|(resolved, epoch)| {
+            let state = (
+                epoch,
+                u32::from_le_bytes([clear.r, clear.g, clear.b, clear.a]),
+                self.surface.sample_count(),
+            );
+            let sample_count = self.surface.sample_count();
+            let msaa = (sample_count > 1).then(|| {
+                self.damage.msaa(
+                    &self.descriptors.device,
+                    resolved.size(),
+                    resolved.format(),
+                    sample_count,
+                )
+            });
+            let damage =
+                self.damage
+                    .next(&commands, state, clear.a == 255, resolved.width(), resolved.height());
+            (resolved, msaa, damage)
+        });
+        if let Some((_, _, crate::damage::Damage::None)) = &persistent
+            && cache_entries.is_empty()
+            && !self.active_frame.recorded
+            && self.skipped_frames < MAX_SKIPPED_FRAMES
+            && !self.damage.verifying()
+            && self.target.may_skip_present()
+        {
+            self.skipped_frames += 1;
+            crate::damage::count_skipped();
+            // Nothing to draw, upload or show: the window keeps showing the same pixels.
+            self.profiler
+                .end_frame()
+                .expect("Frame should end successfully");
+            let timestamp_period = self.descriptors.queue.get_timestamp_period();
+            self.profiler.process_finished_frame(timestamp_period);
+            return;
+        }
+        self.skipped_frames = 0;
         let Some(frame_output) = self.target.get_next_texture() else {
+            // The damage above was not drawn.
+            self.damage.invalidate();
             // Attempt to recreate the swap chain in this case.
             self.target.resize(
                 &self.descriptors.device,
@@ -649,7 +702,6 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
 
         for entry in cache_entries {
             let texture = as_texture(&entry.handle);
-            texture.touch();
             let surface = Surface::new(
                 &self.descriptors,
                 self.surface.quality(),
@@ -736,25 +788,8 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
             a: f64::from(clear.a) / 255.0,
         };
         let mut verify = None;
-        if let Some((resolved, epoch)) = self.target.persistent_frame() {
+        if let Some((resolved, msaa, damage)) = persistent {
             // Partial redraw (see `damage`): draw only what changed over the last frame's pixels.
-            let state = (
-                epoch,
-                u32::from_le_bytes([clear.r, clear.g, clear.b, clear.a]),
-                self.surface.sample_count(),
-            );
-            let sample_count = self.surface.sample_count();
-            let msaa = (sample_count > 1).then(|| {
-                self.damage.msaa(
-                    &self.descriptors.device,
-                    resolved.size(),
-                    resolved.format(),
-                    sample_count,
-                )
-            });
-            let damage =
-                self.damage
-                    .next(&commands, state, clear.a == 255, resolved.width(), resolved.height());
             let scope = &mut self.profiler.scope("Frame commands", {
                 self.active_frame.recorded = true;
                 &mut self.active_frame.command_encoder

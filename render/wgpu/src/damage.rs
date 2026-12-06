@@ -484,6 +484,17 @@ pub fn stats() -> [u64; 5] {
     STATS.each_ref().map(|s| s.load(Relaxed))
 }
 
+static SKIPPED: AtomicU64 = AtomicU64::new(0);
+
+/// Unchanged frames left unshown since the start (see `RenderTarget::may_skip_present`).
+pub fn skipped() -> u64 {
+    SKIPPED.load(Relaxed)
+}
+
+pub(crate) fn count_skipped() {
+    SKIPPED.fetch_add(1, Relaxed);
+}
+
 /// What the backend keeps between frames for partial redraw.
 #[derive(Default)]
 pub struct State {

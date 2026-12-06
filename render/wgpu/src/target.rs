@@ -43,6 +43,13 @@ pub trait RenderTarget: Debug + 'static {
     fn persistent_frame(&self) -> Option<(wgpu::Texture, u64)> {
         None
     }
+
+    /// Whether a frame identical to the last one shown (`persistent_frame` unchanged) may be
+    /// left out: no frame acquired, nothing submitted or presented; the window keeps showing the
+    /// last one. Asked only when nothing changed.
+    fn may_skip_present(&mut self) -> bool {
+        false
+    }
 }
 
 #[derive(Debug)]
