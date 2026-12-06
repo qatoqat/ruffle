@@ -90,10 +90,10 @@ fn load<'gc>(
     this: Object<'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let url = match args.get(0) {
-        Some(val) => val.coerce_to_string(activation)?,
-        None => return Ok(false.into()),
+    let Some(val) = args.get(0) else {
+        return Ok(false.into());
     };
+    let url = val.coerce_to_string(activation)?;
 
     spawn_load_var_fetch(activation, this, url, None)?;
 
@@ -145,10 +145,10 @@ fn send<'gc>(
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
     // `send` navigates the browser to a URL with the given query parameter.
-    let url = match args.get(0) {
-        Some(url) => url.coerce_to_string(activation)?,
-        None => return Ok(false.into()),
+    let Some(url) = args.get(0) else {
+        return Ok(false.into());
     };
+    let url = url.coerce_to_string(activation)?;
 
     let window = match args.get(1) {
         Some(window) => window.coerce_to_string(activation)?,
@@ -195,9 +195,8 @@ fn send_and_load<'gc>(
 ) -> Result<Value<'gc>, Error<'gc>> {
     let url_val = args.get(0).cloned().unwrap_or(Value::Undefined);
     let url = url_val.coerce_to_string(activation)?;
-    let target = match args.get(1) {
-        Some(&Value::Object(o)) => o,
-        _ => return Ok(false.into()),
+    let Some(&Value::Object(target)) = args.get(1) else {
+        return Ok(false.into());
     };
 
     let method_name = args

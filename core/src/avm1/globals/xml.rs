@@ -425,9 +425,8 @@ fn send_and_load<'gc>(
         return Ok(Value::Undefined);
     }
 
-    let target = match args.get(1) {
-        Some(&Value::Object(o)) => o,
-        _ => return Ok(Value::Undefined),
+    let Some(&Value::Object(target)) = args.get(1) else {
+        return Ok(Value::Undefined);
     };
 
     if let NativeObject::Xml(xml) = this.native() {

@@ -229,9 +229,8 @@ pub fn register_class<'gc>(
     _this: Object<'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let (class_name, constructor) = match args {
-        [class_name, constructor, ..] => (class_name, constructor),
-        _ => return Ok(false.into()),
+    let [class_name, constructor, ..] = args else {
+        return Ok(false.into());
     };
 
     let constructor = match constructor {

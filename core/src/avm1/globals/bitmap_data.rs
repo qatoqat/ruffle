@@ -686,10 +686,10 @@ fn color_transform<'gc>(
         return Ok((-2).into());
     };
     let color_transform = args.get_value(1);
-    let color_transform = match ColorTransformObject::cast(color_transform) {
-        Some(color_transform) => (*color_transform).clone(),
-        None => return Ok((-3).into()),
+    let Some(color_transform) = ColorTransformObject::cast(color_transform) else {
+        return Ok((-3).into());
     };
+    let color_transform = (*color_transform).clone();
 
     operations::color_transform(
         activation.gc(),
@@ -1143,10 +1143,10 @@ fn pixel_dissolve<'gc>(
         None => 0,
     };
 
-    let num_pixels = match args.get(4) {
-        Some(num_pixels) => num_pixels.coerce_to_i32(activation)?,
-        None => return Ok(0.into()),
+    let Some(num_pixels) = args.get(4) else {
+        return Ok(0.into());
     };
+    let num_pixels = num_pixels.coerce_to_i32(activation)?;
 
     let fill_color = match args.get(5) {
         Some(fill_color) => fill_color.coerce_to_u32(activation)?,

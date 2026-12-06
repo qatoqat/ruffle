@@ -168,10 +168,10 @@ fn index_of<'gc>(
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
     let this = Value::from(this).coerce_to_string(activation)?;
-    let pattern = match args.get(0) {
-        None => return Ok(Value::Undefined),
-        Some(s) => s.clone().coerce_to_string(activation)?,
+    let Some(pattern) = args.get(0) else {
+        return Ok(Value::Undefined);
     };
+    let pattern = pattern.coerce_to_string(activation)?;
 
     let start_index = match args.get(1) {
         None | Some(Value::Undefined) => 0,
@@ -192,10 +192,10 @@ fn last_index_of<'gc>(
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
     let this = Value::from(this).coerce_to_string(activation)?;
-    let pattern = match args.get(0) {
-        None => return Ok(Value::Undefined),
-        Some(s) => s.clone().coerce_to_string(activation)?,
+    let Some(pattern) = args.get(0) else {
+        return Ok(Value::Undefined);
     };
+    let pattern = pattern.coerce_to_string(activation)?;
 
     let start_index = match args.get(1) {
         None | Some(Value::Undefined) => this.len(),

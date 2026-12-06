@@ -309,9 +309,8 @@ pub fn browse<'gc>(
         return Ok(Value::Undefined);
     }
 
-    let file_filters = match parse_file_filters(activation, args.first().copied())? {
-        Some(filters) => filters,
-        None => return Ok(false.into()),
+    let Some(file_filters) = parse_file_filters(activation, args.first().copied())? else {
+        return Ok(false.into());
     };
 
     let dialog = activation.context.ui.display_file_open_dialog(file_filters);
@@ -347,19 +346,18 @@ pub fn download<'gc>(
         let url_string = url.coerce_to_string(activation)?.to_string();
 
         // Invalid domain should bail out with false
-        let url = match Url::parse(&url_string) {
-            Ok(url) => url,
-            Err(_) => return Ok(false.into()),
+        let Ok(url) = Url::parse(&url_string) else {
+            return Ok(false.into());
         };
 
         let file_name = match args.get(1) {
             Some(file_name) => file_name.coerce_to_string(activation)?.to_string(),
             None => {
                 // Try to get the end of the path as a file name, if we can't bail and return false
-                match url.path().split('/').next_back() {
-                    Some(path_end) => path_end.to_string(),
-                    None => return Ok(false.into()),
-                }
+                let Some(path_end) = url.path().split('/').next_back() else {
+                    return Ok(false.into());
+                };
+                path_end.to_string()
             }
         };
 
@@ -406,9 +404,8 @@ pub fn upload<'gc>(
             let url_string = url.coerce_to_string(activation)?.to_string();
 
             // Invalid domain should bail out with false
-            let url = match Url::parse(&url_string) {
-                Ok(url) => url,
-                Err(_) => return Ok(false.into()),
+            let Ok(url) = Url::parse(&url_string) else {
+                return Ok(false.into());
             };
 
             // We should only allow uploads to http(s) urls

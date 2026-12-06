@@ -407,11 +407,8 @@ fn line_gradient_style<'gc>(
             // Silently fail if too many arguments are passed.
             return Ok(Value::Undefined);
         }
-        let gradient_type = if let Some(gradient) =
-            parse_gradient_type(gradient_type.coerce_to_string(activation)?)
-        {
-            gradient
-        } else {
+        let Some(gradient_type) = parse_gradient_type(gradient_type.coerce_to_string(activation)?)
+        else {
             avm_warn!(
                 activation,
                 "lineGradientStyle() received invalid fill type {:?}",
@@ -422,11 +419,9 @@ fn line_gradient_style<'gc>(
         let colors = colors.coerce_to_object_or_bare(activation)?;
         let alphas = alphas.coerce_to_object_or_bare(activation)?;
         let ratios = ratios.coerce_to_object_or_bare(activation)?;
-        let records = if let Some(records) =
+        let Some(records) =
             build_gradient_records(activation, "lineGradientStyle()", colors, alphas, ratios)?
-        {
-            records
-        } else {
+        else {
             return Ok(Value::Undefined);
         };
         let matrix = matrix.coerce_to_object_or_bare(activation)?;
@@ -636,11 +631,8 @@ fn begin_gradient_fill<'gc>(
             // Silently fail if too many arguments are passed.
             return Ok(Value::Undefined);
         }
-        let gradient_type = if let Some(gradient) =
-            parse_gradient_type(gradient_type.coerce_to_string(activation)?)
-        {
-            gradient
-        } else {
+        let Some(gradient_type) = parse_gradient_type(gradient_type.coerce_to_string(activation)?)
+        else {
             avm_warn!(
                 activation,
                 "beginGradientFill() received invalid fill type {:?}",
@@ -651,11 +643,9 @@ fn begin_gradient_fill<'gc>(
         let colors = colors.coerce_to_object_or_bare(activation)?;
         let alphas = alphas.coerce_to_object_or_bare(activation)?;
         let ratios = ratios.coerce_to_object_or_bare(activation)?;
-        let records = if let Some(records) =
+        let Some(records) =
             build_gradient_records(activation, "beginGradientFill()", colors, alphas, ratios)?
-        {
-            records
-        } else {
+        else {
             return Ok(Value::Undefined);
         };
         let matrix = matrix.coerce_to_object_or_bare(activation)?;
@@ -904,16 +894,14 @@ fn duplicate_movie_clip<'gc>(
     activation: &mut Activation<'_, 'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let name = match args.get(0) {
-        Some(name) => name.coerce_to_string(activation)?,
-        None => {
-            avm_error!(
-                activation,
-                "MovieClip.duplicateMovieClip: Too few parameters"
-            );
-            return Ok(Value::Undefined);
-        }
+    let Some(name) = args.get(0) else {
+        avm_error!(
+            activation,
+            "MovieClip.duplicateMovieClip: Too few parameters"
+        );
+        return Ok(Value::Undefined);
     };
+    let name = name.coerce_to_string(activation)?;
     let depth = match args.get(1) {
         Some(depth) => depth.coerce_to_i32(activation)?,
         None => 0,
@@ -1355,10 +1343,7 @@ fn swap_depths<'gc>(
         return Ok(Value::Undefined);
     }
 
-    let mut parent = if let Some(parent) = movie_clip.avm1_parent().and_then(|o| o.as_movie_clip())
-    {
-        parent
-    } else {
+    let Some(mut parent) = movie_clip.avm1_parent().and_then(|o| o.as_movie_clip()) else {
         return Ok(Value::Undefined);
     };
 

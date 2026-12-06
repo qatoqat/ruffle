@@ -255,10 +255,10 @@ impl<'a, 'gc> Activation<'a, 'gc> {
     ) -> Option<Object<'gc>> {
         let mut obj = self.global_object();
         for name in path {
-            match obj.get_data(name, self) {
-                Some(Value::Object(o)) => obj = o,
-                _ => return None,
-            }
+            let Some(Value::Object(o)) = obj.get_data(name, self) else {
+                return None;
+            };
+            obj = o;
         }
         Some(obj)
     }

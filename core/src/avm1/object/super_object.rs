@@ -68,10 +68,10 @@ impl<'gc> SuperObject<'gc> {
     fn base_proto(&self, activation: &mut Activation<'_, 'gc>) -> Option<Object<'gc>> {
         let mut proto = self.this();
         for _ in 0..self.depth() {
-            match proto.proto(activation) {
-                Value::Object(p) => proto = p,
-                _ => return None,
-            }
+            let Value::Object(p) = proto.proto(activation) else {
+                return None;
+            };
+            proto = p;
         }
         Some(proto)
     }

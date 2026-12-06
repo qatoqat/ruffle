@@ -179,10 +179,10 @@ fn load<'gc>(
     this: Object<'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let url = match args.get(0) {
-        Some(val) => val.coerce_to_string(activation)?,
-        None => return Ok(false.into()),
+    let Some(val) = args.get(0) else {
+        return Ok(false.into());
     };
+    let url = val.coerce_to_string(activation)?;
 
     let request = Request::get(url.to_utf8_lossy().into_owned());
 
