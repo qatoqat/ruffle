@@ -2435,7 +2435,10 @@ impl<'a, 'gc> Activation<'a, 'gc> {
             result = activation.run_actions(parent_data.to_unbounded_subslice(actions));
         }
 
+        // A halting error (such as a timeout) skips `finally`, so a `return` there can't
+        // swallow it.
         if let Some(actions) = action.finally_body
+            && !result.as_ref().is_err_and(Error::halts)
             && let ReturnType::Explicit(value) =
                 self.run_actions(parent_data.to_unbounded_subslice(actions))?
         {
