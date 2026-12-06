@@ -9,11 +9,31 @@
 use crate::as_texture;
 use crate::mesh::as_mesh;
 use crate::utils::{BufferDimensions, capture_image};
+use foldhash::fast::{FixedState, FoldHasher};
 use ruffle_render::commands::{Command, CommandList, RenderBlendMode};
 use ruffle_render::matrix::Matrix;
 use ruffle_render::transform::Transform;
-use std::hash::{Hash, Hasher};
+use std::hash::{BuildHasher, Hash, Hasher};
 use swf::Twips;
+
+/// The signature's hasher: foldhash mixes 16 bytes per multiply (FNV, used before, one byte),
+/// and the hashing below packs its words so a transform is three of them. Fixed seed, so keys
+/// are the same from frame to frame.
+fn hasher() -> FoldHasher<'static> {
+    FixedState::with_seed(0x6461_6d61_6765).build_hasher()
+}
+
+/// Two 64-bit words as one 128-bit write (one multiply).
+#[inline(always)]
+fn pair(lo: u64, hi: u64) -> u128 {
+    u128::from(lo) | (u128::from(hi) << 64)
+}
+
+/// Two 32-bit words as one 64-bit word.
+#[inline(always)]
+fn word(lo: u32, hi: u32) -> u64 {
+    u64::from(lo) | (u64::from(hi) << 32)
+}
 
 /// Pixels added around every entry's bounds: rasterization reaches at most a pixel past the
 /// geometry (lines are a pixel wide, snapped bitmaps move by at most one).
@@ -57,32 +77,35 @@ fn signature_into(commands: &CommandList, out: &mut Vec<Entry>) {
     struct Mask {
         outer: u64,
         drawing: bool,
-        draws: fnv::FnvHasher,
+        draws: FoldHasher<'static>,
         value: u64,
     }
     let mut masks: Vec<Mask> = Vec::new();
     let mut context = 0u64;
-    let mix = |parts: &[u64]| {
-        let mut h = fnv::FnvHasher::default();
-        for p in parts {
-            h.write_u64(*p);
-        }
+    let mix = |a: u64, b: u64, c: u64| {
+        let mut h = hasher();
+        h.write_u128(pair(a, b));
+        h.write_u64(c);
         h.finish()
     };
     let entries = commands.commands.iter().map(|command| {
-            let mut h = fnv::FnvHasher::default();
+            let mut h = hasher();
             let bounds = hash_command(command, &mut h);
             let own = h.finish();
-            let key = mix(&[own, context]);
+            let key = {
+                let mut k = hasher();
+                k.write_u128(pair(own, context));
+                k.finish()
+            };
             match command {
                 Command::PushMask => {
                     masks.push(Mask {
                         outer: context,
                         drawing: true,
-                        draws: fnv::FnvHasher::default(),
+                        draws: hasher(),
                         value: 0,
                     });
-                    context = mix(&[context, 1, masks.len() as u64]);
+                    context = mix(context, 1, masks.len() as u64);
                 }
                 Command::ActivateMask | Command::DeactivateMask => {
                     if let Some(m) = masks.last_mut() {
@@ -90,7 +113,7 @@ fn signature_into(commands: &CommandList, out: &mut Vec<Entry>) {
                         if !m.drawing {
                             m.value = m.draws.finish();
                         }
-                        context = mix(&[m.outer, 2 + m.drawing as u64, m.value]);
+                        context = mix(m.outer, 2 + m.drawing as u64, m.value);
                     }
                 }
                 Command::PopMask => {
@@ -121,7 +144,7 @@ fn signature_into(commands: &CommandList, out: &mut Vec<Entry>) {
 /// What `diff` works in, kept between frames so each frame doesn't allocate it again.
 #[derive(Default)]
 pub struct Scratch {
-    seen: fnv::FnvHashMap<u64, (u32, usize, u32, usize)>,
+    seen: std::collections::HashMap<u64, (u32, usize, u32, usize), FixedState>,
     pairs: Vec<(usize, usize)>,
     tails: Vec<usize>,
     back: Vec<usize>,
@@ -213,26 +236,44 @@ fn list_bounds(list: &CommandList, h: &mut impl Hasher) -> Option<Rect> {
     bounds
 }
 
+/// The matrix as three words: a b, c d, tx ty.
+#[inline(always)]
+fn matrix_words(m: &Matrix) -> [u64; 3] {
+    [
+        word(m.a.to_bits(), m.b.to_bits()),
+        word(m.c.to_bits(), m.d.to_bits()),
+        word(m.tx.get() as u32, m.ty.get() as u32),
+    ]
+}
+
 fn hash_matrix(m: &Matrix, h: &mut impl Hasher) {
-    for f in [m.a, m.b, m.c, m.d] {
-        h.write_u32(f.to_bits());
-    }
-    h.write_i32(m.tx.get());
-    h.write_i32(m.ty.get());
+    let [ab, cd, t] = matrix_words(m);
+    h.write_u128(pair(ab, cd));
+    h.write_u64(t);
 }
 
 /// Hashes the transform; None if it has a perspective projection (bounds unknown).
 fn hash_transform(t: &Transform, h: &mut impl Hasher) -> bool {
-    hash_matrix(&t.matrix, h);
-    h.write_u64(t.tz.to_bits());
-    for f in t
-        .color_transform
-        .mult_rgba_normalized()
-        .into_iter()
-        .chain(t.color_transform.add_rgba_normalized())
-    {
-        h.write_u32(f.to_bits());
-    }
+    let [ab, cd, tr] = matrix_words(&t.matrix);
+    h.write_u128(pair(ab, cd));
+    h.write_u128(pair(tr, t.tz.to_bits()));
+    // The color transform's own fields: what it draws is a function of them, one to one.
+    let c = &t.color_transform;
+    let w = |a: i16, b: i16, c: i16, d: i16| {
+        word(
+            u32::from(a as u16) | (u32::from(b as u16) << 16),
+            u32::from(c as u16) | (u32::from(d as u16) << 16),
+        )
+    };
+    h.write_u128(pair(
+        w(
+            c.r_multiply.get(),
+            c.g_multiply.get(),
+            c.b_multiply.get(),
+            c.a_multiply.get(),
+        ),
+        w(c.r_add, c.g_add, c.b_add, c.a_add),
+    ));
     t.perspective_projection.is_none()
 }
 
@@ -827,6 +868,45 @@ mod tests {
         assert_ne!(a[3].key, b[3].key);
         assert!(a[1].keep && a[5].keep && !a[3].keep);
         assert_eq!(a[3].key, signature(&list(swf::Color::RED))[3].key);
+    }
+
+    #[test]
+    fn every_transform_field_changes_the_key() {
+        let base = Transform::default();
+        let key = |t: &Transform| {
+            let mut h = hasher();
+            hash_transform(t, &mut h);
+            h.finish()
+        };
+        let mut variants = vec![base.clone()];
+        let mut add = |f: &dyn Fn(&mut Transform)| {
+            let mut t = base.clone();
+            f(&mut t);
+            variants.push(t);
+        };
+        add(&|t| t.matrix.a = 2.0);
+        add(&|t| t.matrix.b = 0.5);
+        add(&|t| t.matrix.c = 0.5);
+        add(&|t| t.matrix.d = 2.0);
+        add(&|t| t.matrix.tx = Twips::new(1));
+        add(&|t| t.matrix.ty = Twips::new(1));
+        add(&|t| t.matrix.ty = Twips::new(-1));
+        add(&|t| t.tz = 1.0);
+        add(&|t| t.color_transform.r_multiply = swf::Fixed8::from_bits(1));
+        add(&|t| t.color_transform.g_multiply = swf::Fixed8::from_bits(1));
+        add(&|t| t.color_transform.b_multiply = swf::Fixed8::from_bits(1));
+        add(&|t| t.color_transform.a_multiply = swf::Fixed8::from_bits(-1));
+        add(&|t| t.color_transform.r_add = 1);
+        add(&|t| t.color_transform.g_add = -1);
+        add(&|t| t.color_transform.b_add = 1);
+        add(&|t| t.color_transform.a_add = 255);
+        let keys: Vec<u64> = variants.iter().map(key).collect();
+        for (i, a) in keys.iter().enumerate() {
+            for b in &keys[i + 1..] {
+                assert_ne!(a, b);
+            }
+        }
+        assert_eq!(keys[0], key(&base));
     }
 
     #[test]

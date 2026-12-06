@@ -5079,6 +5079,7 @@ dependencies = [
  "clap",
  "enum-map",
  "fnv",
+ "foldhash",
  "futures",
  "image",
  "indexmap",
