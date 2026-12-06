@@ -151,9 +151,9 @@ pub struct CommandRenderer<'encoder> {
     chunk_buffers: &'encoder ChunkBuffers,
     current_pipeline: Option<&'encoder wgpu::RenderPipeline>,
     current_index_buffer: Option<&'encoder wgpu::Buffer>,
-    /// The vertex buffer and range set last, and the stencil reference: setting the same again
-    /// only adds work to the pass.
-    current_vertices: Option<(&'encoder wgpu::Buffer, std::ops::Range<u64>)>,
+    /// The vertex buffer set last, and the stencil reference: setting the same again only adds
+    /// work to the pass.
+    current_vertices: Option<&'encoder wgpu::Buffer>,
     current_stencil: Option<u32>,
 }
 
@@ -240,13 +240,11 @@ impl<'encoder> CommandRenderer<'encoder> {
             .vertex_buffer
             .as_ref()
             .unwrap_or(&self.chunk_buffers.vertex_buffer);
-        if self
-            .current_vertices
-            .as_ref()
-            .is_none_or(|(b, r)| *b != buffer || *r != draw_offsets.vertices)
-        {
-            render_pass.set_vertex_buffer(0, buffer.slice(draw_offsets.vertices.clone()));
-            self.current_vertices = Some((buffer, draw_offsets.vertices.clone()));
+        // Bound whole: draws differ only in their base vertex, so meshes sharing a buffer need
+        // no rebinding (each one adds a command to the pass and to its replay).
+        if self.current_vertices != Some(buffer) {
+            render_pass.set_vertex_buffer(0, buffer.slice(..));
+            self.current_vertices = Some(buffer);
         }
 
         if self.current_index_buffer != Some(&draw_offsets.index_buffer) {
@@ -259,7 +257,7 @@ impl<'encoder> CommandRenderer<'encoder> {
 
         render_pass.draw_indexed(
             draw_offsets.indices.clone(),
-            0,
+            draw_offsets.base_vertex,
             draw_offsets.instances.clone(),
         );
     }

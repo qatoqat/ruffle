@@ -77,6 +77,7 @@ pub enum DrawVertices<'a> {
     CustomBuffers {
         vertex_buffer: wgpu::Buffer,
         vertex_range: Range<wgpu::BufferAddress>,
+        base_vertex: i32,
         index_buffer: wgpu::Buffer,
         indices: Range<u32>,
     },
@@ -87,8 +88,16 @@ pub struct DrawOffsets {
     pub vertex_buffer: Option<wgpu::Buffer>,
     pub index_buffer: wgpu::Buffer,
     pub vertices: Range<wgpu::BufferAddress>,
+    /// `vertices.start` counted in vertices of the draw's own format: drawn with the buffer
+    /// bound from offset 0 (once per pass) and this base vertex.
+    pub base_vertex: i32,
     pub indices: Range<u32>,
     pub instances: Range<u32>,
+}
+
+/// The base vertex of strided vertices `range` of `T`.
+fn base_of<T>(range: &Range<wgpu::BufferAddress>) -> i32 {
+    (range.start / size_of::<T>() as u64) as i32
 }
 
 impl DrawOffsets {
@@ -125,7 +134,7 @@ impl ChunkBufferBuilder {
 
         // It's extremely likely that every chunk will have a quad, so let's prime those eagerly and save some complexity later
         let quad_pos_uv_vertices = vertices
-            .add(&[
+            .add_strided(&[
                 PosUvVertex {
                     position: [0.0, 0.0],
                     uv: [0.0, 0.0, 1.0],
@@ -145,7 +154,7 @@ impl ChunkBufferBuilder {
             ])
             .expect("Buffer was just created, quad vertices should fit");
         let quad_pos_vertices = vertices
-            .add(&[
+            .add_strided(&[
                 PosVertex {
                     position: [0.0, 0.0],
                 },
@@ -161,7 +170,7 @@ impl ChunkBufferBuilder {
             ])
             .expect("Buffer was just created, quad vertices should fit");
         let quad_pos_color_vertices = vertices
-            .add(&[
+            .add_strided(&[
                 PosColorVertex {
                     position: [0.0, 0.0],
                     color: [1.0, 1.0, 1.0, 1.0],
@@ -218,19 +227,24 @@ impl ChunkBufferBuilder {
     ) -> Result<DrawOffsets, (BufferFull, DrawVertices<'a>)> {
         let instances = instance..instance + 1;
         Ok(match vertices {
-            DrawVertices::CustomPosUvQuad(vertex_bytes) => DrawOffsets {
-                vertex_buffer: None,
-                index_buffer: quad.index_buffer.clone(),
-                vertices: self
+            DrawVertices::CustomPosUvQuad(vertex_bytes) => {
+                let range = self
                     .vertices
-                    .add(vertex_bytes)
-                    .map_err(|_| (BufferFull, vertices))?,
-                indices: quad.indices_quad.clone(),
-                instances,
-            },
+                    .add_strided::<PosUvVertex>(bytemuck::cast_slice(vertex_bytes))
+                    .map_err(|_| (BufferFull, vertices))?;
+                DrawOffsets {
+                    vertex_buffer: None,
+                    index_buffer: quad.index_buffer.clone(),
+                    base_vertex: base_of::<PosUvVertex>(&range),
+                    vertices: range,
+                    indices: quad.indices_quad.clone(),
+                    instances,
+                }
+            }
             DrawVertices::PosQuad => DrawOffsets {
                 vertex_buffer: None,
                 index_buffer: quad.index_buffer.clone(),
+                base_vertex: base_of::<PosVertex>(&self.quad_pos_vertices),
                 vertices: self.quad_pos_vertices.clone(),
                 indices: quad.indices_quad.clone(),
                 instances,
@@ -238,6 +252,7 @@ impl ChunkBufferBuilder {
             DrawVertices::PosColorQuad => DrawOffsets {
                 vertex_buffer: None,
                 index_buffer: quad.index_buffer.clone(),
+                base_vertex: base_of::<PosColorVertex>(&self.quad_pos_color_vertices),
                 vertices: self.quad_pos_color_vertices.clone(),
                 indices: quad.indices_quad.clone(),
                 instances,
@@ -245,6 +260,7 @@ impl ChunkBufferBuilder {
             DrawVertices::PosUvQuad => DrawOffsets {
                 vertex_buffer: None,
                 index_buffer: quad.index_buffer.clone(),
+                base_vertex: base_of::<PosUvVertex>(&self.quad_pos_uv_vertices),
                 vertices: self.quad_pos_uv_vertices.clone(),
                 indices: quad.indices_quad.clone(),
                 instances,
@@ -252,6 +268,7 @@ impl ChunkBufferBuilder {
             DrawVertices::Line => DrawOffsets {
                 vertex_buffer: None,
                 index_buffer: quad.index_buffer.clone(),
+                base_vertex: base_of::<PosColorVertex>(&self.quad_pos_color_vertices),
                 vertices: self.quad_pos_color_vertices.clone(),
                 indices: quad.indices_line.clone(),
                 instances,
@@ -259,6 +276,7 @@ impl ChunkBufferBuilder {
             DrawVertices::RectLine => DrawOffsets {
                 vertex_buffer: None,
                 index_buffer: quad.index_buffer.clone(),
+                base_vertex: base_of::<PosColorVertex>(&self.quad_pos_color_vertices),
                 vertices: self.quad_pos_color_vertices.clone(),
                 indices: quad.indices_line_rect.clone(),
                 instances,
@@ -266,11 +284,13 @@ impl ChunkBufferBuilder {
             DrawVertices::CustomBuffers {
                 vertex_buffer,
                 vertex_range,
+                base_vertex,
                 index_buffer,
                 indices,
             } => DrawOffsets {
                 vertex_buffer: Some(vertex_buffer),
                 index_buffer,
+                base_vertex,
                 vertices: vertex_range,
                 indices,
                 instances,

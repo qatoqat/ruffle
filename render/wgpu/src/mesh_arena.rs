@@ -6,7 +6,7 @@ use std::ops::Range;
 
 /// The size of a shared buffer (a mesh larger than this gets one of its own).
 const CHUNK: u64 = 1 << 18;
-/// Placements start at this alignment (vertex buffer offsets, and writes in multiples of 4).
+/// Placements start at a multiple of this at least (writes in multiples of 4).
 const ALIGN: u64 = 16;
 
 /// Hands out space in shared buffers of one usage. A buffer lives as long as a mesh placed in
@@ -27,18 +27,22 @@ impl Arena {
         }
     }
 
-    /// Writes `data` into a shared buffer; returns it and where the data starts.
+    /// Writes `data` into a shared buffer; returns it and where the data starts, a multiple of
+    /// `align` (itself a multiple of 4; 0 for the default `ALIGN`).
     pub fn place(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         data: &[u8],
+        align: u64,
     ) -> (wgpu::Buffer, u64) {
+        let align = if align == 0 { ALIGN } else { align };
+        debug_assert!(align.is_multiple_of(4));
         let size = (data.len() as u64).next_multiple_of(4).max(4);
         let fits = self
             .current
             .as_ref()
-            .is_some_and(|(buffer, used)| used.next_multiple_of(ALIGN) + size <= buffer.size());
+            .is_some_and(|(buffer, used)| used.next_multiple_of(align) + size <= buffer.size());
         if !fits {
             let buffer = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(self.label),
@@ -49,7 +53,7 @@ impl Arena {
             self.current = Some((buffer, 0));
         }
         let (buffer, used) = self.current.as_mut().expect("a current buffer");
-        let start = used.next_multiple_of(ALIGN);
+        let start = used.next_multiple_of(align);
         if data.len() as u64 == size {
             queue.write_buffer(buffer, start, data);
         } else {

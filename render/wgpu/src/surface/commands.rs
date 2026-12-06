@@ -446,6 +446,7 @@ impl CommandHandler for WgpuCommandHandler<'_, '_> {
             let vertices = DrawVertices::CustomBuffers {
                 vertex_buffer: mesh.vertex_buffer.clone(),
                 vertex_range: draw.vertices.clone(),
+                base_vertex: draw.base_vertex,
                 index_buffer: mesh.index_buffer.clone(),
                 indices,
             };

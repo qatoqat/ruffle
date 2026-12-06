@@ -393,12 +393,19 @@ impl<T: RenderTarget> WgpuRenderBackend<T> {
                 wgpu::BufferUsages::UNIFORM,
             )
         };
+        // Each draw's vertices start at a multiple of its vertex size within the mesh
+        // (`add_strided`), so a mesh placed at a common multiple of those sizes can be drawn from
+        // its shared buffer bound once at offset 0, with a base vertex per draw.
+        let vertex_align = draws.iter().fold(4, |align, d| {
+            let stride = d.vertex_stride();
+            align * stride / gcd(align, stride)
+        });
         let (device, queue) = (&self.descriptors.device, &self.descriptors.queue);
         let (vertex_buffer, vertex_base) =
             self.mesh_vertices
-                .place(device, queue, vertex_buffer.bytes());
+                .place(device, queue, vertex_buffer.bytes(), vertex_align);
         let (index_buffer, index_base) =
-            self.mesh_indices.place(device, queue, index_buffer.bytes());
+            self.mesh_indices.place(device, queue, index_buffer.bytes(), 0);
         // Indices count from each draw's own vertices, so only the ranges move.
         let index_base = (index_base / 4) as u32;
 
@@ -1646,4 +1653,11 @@ impl ActiveFrame {
             self.submit_direct(descriptors);
         }
     }
+}
+
+fn gcd(mut a: u64, mut b: u64) -> u64 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
 }

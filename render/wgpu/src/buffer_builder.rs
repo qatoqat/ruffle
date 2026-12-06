@@ -64,6 +64,23 @@ impl BufferBuilder {
         Ok((start_pos as wgpu::BufferAddress)..(self.inner.len() as wgpu::BufferAddress))
     }
 
+    /// Like `add`, but starts at a multiple of `size_of::<T>()` (padding with zeroes), so the
+    /// values can be drawn as vertices `start / size_of::<T>()..` of a buffer bound from 0.
+    pub fn add_strided<T: NoUninit + AnyBitPattern>(
+        &mut self,
+        value: &[T],
+    ) -> Result<Range<wgpu::BufferAddress>, BufferFull> {
+        let stride = size_of::<T>();
+        let start_pos = self.inner.len().next_multiple_of(stride);
+        let slice: &[u8] = bytemuck::cast_slice(value);
+        if (start_pos + slice.len()) as u64 > self.limit {
+            return Err(BufferFull);
+        }
+        self.inner.resize(start_pos, 0);
+        self.inner.extend_from_slice(slice);
+        Ok((start_pos as wgpu::BufferAddress)..(self.inner.len() as wgpu::BufferAddress))
+    }
+
     pub fn finish(
         self,
         device: &wgpu::Device,

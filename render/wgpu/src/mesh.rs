@@ -43,16 +43,28 @@ pub struct PendingDraw {
 }
 
 impl PendingDraw {
+    /// The size of one of this draw's vertices.
+    pub fn vertex_stride(&self) -> u64 {
+        match self.draw_type {
+            PendingDrawType::Color => size_of::<PosColorVertex>() as u64,
+            PendingDrawType::Gradient { .. } | PendingDrawType::Bitmap { .. } => {
+                size_of::<PosUvVertex>() as u64
+            }
+        }
+    }
+
     pub fn finish(
         self,
         descriptors: &Descriptors,
         uniform_buffer: &wgpu::Buffer,
         gradients: &[CommonGradient],
     ) -> Draw {
+        let base_vertex = (self.vertices.start / self.vertex_stride()) as i32;
         Draw {
             draw_type: self
                 .draw_type
                 .finish(descriptors, uniform_buffer, gradients),
+            base_vertex,
             vertices: self.vertices,
             indices: self.index_offset..(self.index_offset + self.num_indices),
             mask_indices: self.index_offset..(self.index_offset + self.num_mask_indices),
@@ -64,6 +76,8 @@ impl PendingDraw {
 pub struct Draw {
     pub draw_type: DrawType,
     pub vertices: Range<wgpu::BufferAddress>,
+    /// `vertices.start` in vertices: where they are in the buffer bound from offset 0.
+    pub base_vertex: i32,
     pub indices: Range<u32>,
     pub mask_indices: Range<u32>,
 }
@@ -88,7 +102,7 @@ impl PendingDraw {
                     .map(PosColorVertex::from)
                     .collect();
                 vertex_buffer
-                    .add(&vertices)
+                    .add_strided(&vertices)
                     .expect("Mesh vertex buffer was too large!")
             }
             TessDrawType::Gradient { matrix, .. } => {
@@ -98,7 +112,7 @@ impl PendingDraw {
                     .map(|v| PosUvVertex::from_tessellator(v, matrix))
                     .collect();
                 vertex_buffer
-                    .add(&vertices)
+                    .add_strided(&vertices)
                     .expect("Mesh vertex buffer was too large!")
             }
             TessDrawType::Bitmap(bitmap) => {
@@ -108,7 +122,7 @@ impl PendingDraw {
                     .map(|v| PosUvVertex::from_tessellator(v, &bitmap.matrix))
                     .collect();
                 vertex_buffer
-                    .add(&vertices)
+                    .add_strided(&vertices)
                     .expect("Mesh vertex buffer was too large!")
             }
         };
