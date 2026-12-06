@@ -77,14 +77,11 @@ pub fn call<'gc>(
         return Ok(Value::Null);
     }
 
-    let name = args
-        .get(0)
-        .unwrap_or(&Value::Undefined)
-        .coerce_to_string(activation)?;
+    let name = args.get_string(activation, 0)?;
 
     let external_args = args
+        .rest(1)
         .iter()
-        .skip(1)
         .map(|arg| ExternalValue::from_avm1(activation, arg.to_owned()))
         .collect::<Result<Vec<ExternalValue>, Error<'gc>>>()?;
 

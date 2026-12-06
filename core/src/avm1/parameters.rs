@@ -18,7 +18,20 @@ pub trait ParametersExt<'gc> {
     fn get_value(&self, index: usize) -> Value<'gc>;
 
     /// Gets the value at the given index, if it exists.
+    ///
+    /// Use this only where a missing argument and an explicit `undefined` behave differently
+    /// (as in `String.indexOf`); otherwise prefer [`Self::get_value`] or [`Self::take`].
     fn get_optional(&self, index: usize) -> Option<Value<'gc>>;
+
+    /// The first `N` values, with `undefined` for each one that is missing:
+    /// `let [name, depth] = args.take();`
+    #[inline]
+    fn take<const N: usize>(&self) -> [Value<'gc>; N] {
+        std::array::from_fn(|i| self.get_value(i))
+    }
+
+    /// The values from `index` on; empty if there are not that many.
+    fn rest(&self, index: usize) -> &[Value<'gc>];
 
     /// Gets the value at the given index as an Object.
     /// The value will be coerced to an Object, even if it's undefined/missing.
@@ -98,7 +111,6 @@ pub trait ParametersExt<'gc> {
 
     /// Gets the value at the given index as an u16.
     /// The value will be coerced to an u16, even if it's undefined/missing.
-    #[expect(dead_code, reason = "kept for API completeness")]
     fn get_u16(
         &self,
         activation: &mut Activation<'_, 'gc>,
@@ -275,5 +287,10 @@ impl<'gc> ParametersExt<'gc> for &[Value<'gc>] {
     #[inline]
     fn get_optional(&self, index: usize) -> Option<Value<'gc>> {
         self.get(index).copied()
+    }
+
+    #[inline]
+    fn rest(&self, index: usize) -> &[Value<'gc>] {
+        self.get(index..).unwrap_or_default()
     }
 }

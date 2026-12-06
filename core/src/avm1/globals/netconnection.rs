@@ -1,4 +1,5 @@
 use crate::avm1::amf::{Amf0ReferenceCache, deserialize_value, serialize_net_connection};
+use crate::avm1::parameters::ParametersExt;
 use crate::avm1::property_decl::{DeclContext, PropertyOrder, StaticDeclarations, SystemClass};
 use crate::avm1::{
     Activation, ActivationIdentifier, Error, ExecutionReason, NativeObject, Object, Value,
@@ -224,10 +225,7 @@ fn add_header<'gc>(
         return Ok(Value::Undefined);
     };
 
-    let name = args
-        .get(0)
-        .unwrap_or(&Value::Undefined)
-        .coerce_to_string(activation)?;
+    let name = args.get_string(activation, 0)?;
     let must_understand = args
         .get(1)
         .unwrap_or(&Value::Bool(true))
@@ -258,10 +256,7 @@ fn call<'gc>(
         return Ok(Value::Undefined);
     };
 
-    let command = args
-        .get(0)
-        .unwrap_or(&Value::Undefined)
-        .coerce_to_string(activation)?;
+    let command = args.get_string(activation, 0)?;
     let mut arguments = Vec::new();
 
     if args.len() > 2 {

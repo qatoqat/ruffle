@@ -1,5 +1,6 @@
 use crate::avm1::activation::Activation;
 use crate::avm1::error::Error;
+use crate::avm1::parameters::ParametersExt;
 use crate::avm1::property_decl::{DeclContext, StaticDeclarations};
 use crate::avm1::{Object, Value};
 use crate::events::KeyCode;
@@ -41,11 +42,7 @@ pub fn is_down<'gc>(
     _this: Object<'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let key = KeyCode::from_code(
-        args.get(0)
-            .unwrap_or(&Value::Undefined)
-            .coerce_to_i32(activation)? as u32,
-    );
+    let key = KeyCode::from_code(args.get_i32(activation, 0)? as u32);
 
     Ok(activation.context.input.is_key_down(key).into())
 }
@@ -58,11 +55,7 @@ pub fn is_toggled<'gc>(
     // This is not perfect: Flash Player could get the status of the Caps Lock, Num Lock,
     // and Scroll Lock keys properly. We are just toggling them if the Ruffle window is
     // in focus. This is the desired behavior for all keys, except these three.
-    let key = KeyCode::from_code(
-        args.get(0)
-            .unwrap_or(&Value::Undefined)
-            .coerce_to_i32(activation)? as u32,
-    );
+    let key = KeyCode::from_code(args.get_i32(activation, 0)? as u32);
 
     Ok(activation.context.input.is_key_toggled(key).into())
 }

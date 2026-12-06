@@ -95,7 +95,7 @@ fn constructor<'gc>(
     this: Object<'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let this = match args.get(0).unwrap_or(&Value::Undefined) {
+    let this = match args.get_value(0) {
         Value::Undefined | Value::Null => this,
         val => val.coerce_to_object_or_bare(activation)?,
     };
@@ -108,7 +108,7 @@ fn function<'gc>(
     _this: Object<'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let obj = match args.get(0).unwrap_or(&Value::Undefined) {
+    let obj = match args.get_value(0) {
         Value::Undefined | Value::Null => Object::new_without_proto(activation.gc()),
         val => val.coerce_to_object_or_bare(activation)?,
     };
@@ -123,8 +123,7 @@ pub fn add_property<'gc>(
 ) -> Result<Value<'gc>, Error<'gc>> {
     if let Some(name) = args.get(0) {
         let name = name.coerce_to_string(activation)?;
-        let getter = args.get(1).unwrap_or(&Value::Undefined);
-        let setter = args.get(2).unwrap_or(&Value::Undefined);
+        let [_, getter, setter] = args.take();
 
         match getter {
             Value::Object(get) if !name.is_empty() => {
@@ -132,18 +131,12 @@ pub fn add_property<'gc>(
                     this.add_property_with_case(
                         activation,
                         name,
-                        get.to_owned(),
-                        Some(set.to_owned()),
+                        get,
+                        Some(set),
                         Attribute::empty(),
                     );
                 } else if let Value::Null = setter {
-                    this.add_property_with_case(
-                        activation,
-                        name,
-                        get.to_owned(),
-                        None,
-                        Attribute::READ_ONLY,
-                    );
+                    this.add_property_with_case(activation, name, get, None, Attribute::READ_ONLY);
                 } else {
                     return Ok(false.into());
                 }
@@ -260,14 +253,11 @@ fn watch<'gc>(
     } else {
         return Ok(false.into());
     };
-    let callback = args
-        .get(1)
-        .unwrap_or(&Value::Undefined)
-        .coerce_to_object_or_bare(activation)?;
+    let callback = args.get_object(activation, 1)?;
     if callback.as_function().is_none() {
         return Ok(false.into());
     }
-    let user_data = args.get(2).cloned().unwrap_or(Value::Undefined);
+    let user_data = args.get_value(2);
 
     this.watch(activation, name, callback, user_data);
 
@@ -301,7 +291,7 @@ fn broadcast_message<'gc>(
         return Ok(Value::Undefined);
     };
 
-    let call_args = &args[1..];
+    let call_args = args.rest(1);
     let has_listeners = broadcast_internal(this, call_args, event_name, activation)?;
     Ok(if has_listeners {
         true.into()

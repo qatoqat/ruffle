@@ -4,6 +4,7 @@
 
 use crate::avm1::activation::Activation;
 use crate::avm1::error::Error;
+use crate::avm1::parameters::ParametersExt;
 use crate::avm1::property_decl::{DeclContext, StaticDeclarations};
 use crate::avm1::{Object, Value};
 use crate::display_object::StageDisplayState;
@@ -58,12 +59,7 @@ fn set_align<'gc>(
     _this: Object<'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let align = args
-        .get(0)
-        .unwrap_or(&Value::Undefined)
-        .coerce_to_string(activation)?
-        .parse()
-        .unwrap_or_default();
+    let align = args.get_string(activation, 0)?.parse().unwrap_or_default();
     activation
         .context
         .stage
@@ -96,12 +92,7 @@ fn set_scale_mode<'gc>(
     _this: Object<'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let scale_mode = args
-        .get(0)
-        .unwrap_or(&Value::Undefined)
-        .coerce_to_string(activation)?
-        .parse()
-        .unwrap_or_default();
+    let scale_mode = args.get_string(activation, 0)?.parse().unwrap_or_default();
     activation
         .context
         .stage
@@ -128,10 +119,7 @@ fn set_display_state<'gc>(
     _this: Object<'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let display_state = args
-        .get(0)
-        .unwrap_or(&Value::Undefined)
-        .coerce_to_string(activation)?;
+    let display_state = args.get_string(activation, 0)?;
 
     if display_state.eq_ignore_case(WStr::from_units(b"fullscreen")) {
         activation

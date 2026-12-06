@@ -4,6 +4,7 @@ use crate::avm1::Object;
 use crate::avm1::activation::Activation;
 use crate::avm1::error::Error;
 use crate::avm1::object::NativeObject;
+use crate::avm1::parameters::ParametersExt;
 use crate::avm1::property_decl::{
     self, DeclContext, PropertyOrder, StaticDeclarations, SystemClass,
 };
@@ -55,11 +56,7 @@ pub fn attach_video<'gc>(
     activation: &mut Activation<'_, 'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let source = args
-        .get(0)
-        .cloned()
-        .unwrap_or(Value::Undefined)
-        .coerce_to_object_or_bare(activation)?;
+    let source = args.get_object(activation, 0)?;
 
     if let NativeObject::NetStream(ns) = source.native() {
         video.attach_netstream(activation.context, ns);

@@ -2,6 +2,7 @@ use ruffle_macros::istr;
 
 use crate::avm1::activation::Activation;
 use crate::avm1::error::Error;
+use crate::avm1::parameters::ParametersExt;
 use crate::avm1::property_decl::{DeclContext, PropertyOrder, StaticDeclarations, SystemClass};
 use crate::avm1::{Attribute, Object, Value};
 use crate::avm1_stub;
@@ -29,7 +30,7 @@ fn constructor<'gc>(
     this: Object<'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let name = args.get(0).cloned().unwrap_or(Value::Undefined);
+    let name = args.get_value(0);
     this.define_value(
         activation.gc(),
         istr!("name"),

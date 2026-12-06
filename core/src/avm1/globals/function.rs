@@ -60,12 +60,7 @@ pub fn call<'gc>(
         .try_get_object(activation, 0)?
         .unwrap_or_else(|| activation.global_object());
 
-    let empty = [];
-    let args = match myargs.len() {
-        0 => &empty,
-        1 => &empty,
-        _ => &myargs[1..],
-    };
+    let args = myargs.rest(1);
 
     // NOTE: does not use `Object::call`, as `super()` only works with direct calls.
     match func.as_function() {
@@ -92,7 +87,7 @@ pub fn apply<'gc>(
         .try_get_object(activation, 0)?
         .unwrap_or_else(|| activation.global_object());
 
-    let args_object = myargs.get(1).cloned().unwrap_or(Value::Undefined);
+    let args_object = myargs.get_value(1);
     let length = match args_object {
         Value::Object(a) => a.length(activation)? as usize,
         _ => 0,

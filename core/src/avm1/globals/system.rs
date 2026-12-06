@@ -1,5 +1,6 @@
 use crate::avm1::activation::Activation;
 use crate::avm1::error::Error;
+use crate::avm1::parameters::ParametersExt;
 use crate::avm1::property_decl::{DeclContext, StaticDeclarations};
 use crate::avm1::{Object, Value};
 use crate::avm1_stub;
@@ -38,11 +39,7 @@ pub fn set_clipboard<'gc>(
     _this: Object<'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let new_content = args
-        .get(0)
-        .unwrap_or(&Value::Undefined)
-        .coerce_to_string(activation)?
-        .to_string();
+    let new_content = args.get_string(activation, 0)?.to_string();
 
     activation.context.ui.set_clipboard_content(new_content);
 
@@ -73,11 +70,7 @@ pub fn set_use_code_page<'gc>(
     _this: Object<'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let value = args
-        .get(0)
-        .unwrap_or(&Value::Undefined)
-        .to_owned()
-        .as_bool(activation.swf_version());
+    let value = args.get_bool(activation, 0);
 
     activation.context.system.use_codepage = value;
 
@@ -97,11 +90,7 @@ pub fn set_exact_settings<'gc>(
     _this: Object<'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let value = args
-        .get(0)
-        .unwrap_or(&Value::Undefined)
-        .to_owned()
-        .as_bool(activation.swf_version());
+    let value = args.get_bool(activation, 0);
 
     activation.context.system.exact_settings = value;
 

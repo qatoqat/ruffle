@@ -535,7 +535,7 @@ fn draw<'gc>(
         .unwrap_or(&false.into())
         .as_bool(activation.swf_version());
 
-    let source_value = args.get(0).copied().unwrap_or(Value::Undefined);
+    let source_value = args.get_value(0);
     let source_object = source_value.coerce_to_object_or_bare(activation)?;
 
     let source = match get_bitmap_data(source_object) {
@@ -604,10 +604,7 @@ fn apply_filter<'gc>(
         BitmapDataResult::NotBitmapData(_) => return Ok((-2).into()),
     };
 
-    let source_rect = args
-        .get(1)
-        .unwrap_or(&Value::Undefined)
-        .coerce_to_object_or_bare(activation)?;
+    let source_rect = args.get_object(activation, 1)?;
 
     let src_min_x = source_rect
         .get(istr!("x"), activation)?
@@ -622,10 +619,7 @@ fn apply_filter<'gc>(
         .get(istr!("height"), activation)?
         .coerce_to_f64(activation)? as u32;
 
-    let dest_point = args
-        .get(2)
-        .unwrap_or(&Value::Undefined)
-        .coerce_to_object_or_bare(activation)?;
+    let dest_point = args.get_object(activation, 2)?;
 
     let dest_x = dest_point
         .get(istr!("x"), activation)?
@@ -634,10 +628,7 @@ fn apply_filter<'gc>(
         .get(istr!("y"), activation)?
         .coerce_to_f64(activation)? as i32;
 
-    let filter_object = args
-        .get(3)
-        .unwrap_or(&Value::Undefined)
-        .coerce_to_object_or_bare(activation)?;
+    let filter_object = args.get_object(activation, 3)?;
     let filter = bitmap_filter::avm1_to_filter(filter_object, activation.context);
 
     if let Some(filter) = filter {
@@ -1306,10 +1297,7 @@ fn load_bitmap<'gc>(
     this: Object<'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let name = args
-        .get(0)
-        .unwrap_or(&Value::Undefined)
-        .coerce_to_string(activation)?;
+    let name = args.get_string(activation, 0)?;
 
     let library = &*activation.context.library;
 

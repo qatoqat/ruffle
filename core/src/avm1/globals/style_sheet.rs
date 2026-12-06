@@ -1,5 +1,6 @@
 use std::fmt;
 
+use crate::avm1::parameters::ParametersExt;
 use crate::avm1::property_decl::{DeclContext, PropertyOrder, StaticDeclarations, SystemClass};
 use crate::avm1::{Activation, Error, Object, Value};
 use crate::avm1::{ArrayBuilder, ExecutionReason, NativeObject};
@@ -113,16 +114,13 @@ fn set_style<'gc>(
     let styles = this
         .get_stored(istr!("_styles"), activation)?
         .coerce_to_object_or_bare(activation)?;
-    let name = args
-        .get(0)
-        .unwrap_or(&Value::Undefined)
-        .coerce_to_string(activation)?;
-    let object = args.get(1).unwrap_or(&Value::Undefined);
+    let name = args.get_string(activation, 0)?;
+    let object = args.get_value(1);
 
-    css.set(name, shallow_copy(activation, *object)?, activation)?;
+    css.set(name, shallow_copy(activation, object)?, activation)?;
     let text_format = this.call_method(
         istr!("transform"),
-        &[shallow_copy(activation, *object)?],
+        &[shallow_copy(activation, object)?],
         activation,
         ExecutionReason::Special,
     )?;
@@ -149,10 +147,7 @@ fn get_style<'gc>(
     let css = this
         .get_stored(istr!("_css"), activation)?
         .coerce_to_object_or_bare(activation)?;
-    let name = args
-        .get(0)
-        .unwrap_or(&Value::Undefined)
-        .coerce_to_string(activation)?;
+    let name = args.get_string(activation, 0)?;
     let style = css.get(name, activation)?;
     shallow_copy(activation, style)
 }
@@ -389,10 +384,7 @@ fn parse_css<'gc>(
     this: Object<'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let source = args
-        .get(0)
-        .unwrap_or(&Value::Undefined)
-        .coerce_to_string(activation)?;
+    let source = args.get_string(activation, 0)?;
 
     if let Ok(css) = CssStream::new(&source).parse() {
         for (selector, properties) in css.into_iter() {

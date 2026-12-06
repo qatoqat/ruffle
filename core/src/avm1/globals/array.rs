@@ -433,7 +433,7 @@ pub fn splice<'gc>(
     let result = ArrayBuilder::new(activation)
         .with((0..delete_count).map(|i| this.get_element(activation, start + i)));
 
-    let items = if args.len() > 2 { &args[2..] } else { &[] };
+    let items = args.rest(2);
     if items.len() as i32 > delete_count {
         for i in (start + delete_count..length).rev() {
             splice_internal(activation, this, delete_count, items, i)?;

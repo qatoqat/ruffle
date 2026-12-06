@@ -5,6 +5,7 @@ use crate::avm1::activation::Activation;
 use crate::avm1::error::Error;
 use crate::avm1::globals::bitmap_filter;
 use crate::avm1::globals::movie_clip::{new_rectangle, object_to_rectangle};
+use crate::avm1::parameters::ParametersExt;
 use crate::avm1::property_decl::{DeclContext, PropertyOrder, StaticDeclarations, SystemClass};
 use crate::avm1::{Object, Value, globals};
 use crate::avm1_stub;
@@ -29,7 +30,7 @@ macro_rules! button_setter {
         |activation, this, args| {
             if let Some(display_object) = this.as_display_object() {
                 if let Some(button) = display_object.as_avm1_button() {
-                    let value = args.get(0).unwrap_or(&Value::Undefined).clone();
+                    let value = args.get_value(0);
                     $name(button, activation, value)?;
                 }
             }

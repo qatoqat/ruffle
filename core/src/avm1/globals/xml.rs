@@ -4,6 +4,7 @@ use std::cell::Cell;
 
 use crate::avm_warn;
 use crate::avm1::function::ExecutionReason;
+use crate::avm1::parameters::ParametersExt;
 use crate::avm1::property_decl::{DeclContext, PropertyOrder, StaticDeclarations, SystemClass};
 use crate::avm1::xml::{ELEMENT_NODE, TEXT_NODE, XmlNode};
 use crate::avm1::{Activation, Attribute, Error, NativeObject, Object, Value};
@@ -419,7 +420,7 @@ fn send_and_load<'gc>(
     this: Object<'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let url_val = args.get(0).cloned().unwrap_or(Value::Undefined);
+    let url_val = args.get_value(0);
 
     if let Value::Null = url_val {
         return Ok(Value::Undefined);
@@ -441,7 +442,7 @@ fn load<'gc>(
     this: Object<'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let url_val = args.get(0).cloned().unwrap_or(Value::Undefined);
+    let url_val = args.get_value(0);
 
     if let Value::Null = url_val {
         return Ok(false.into());
@@ -462,7 +463,7 @@ fn on_data<'gc>(
     this: Object<'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let src = args.get(0).cloned().unwrap_or(Value::Undefined);
+    let src = args.get_value(0);
 
     if let Value::Undefined = src {
         this.call_method(

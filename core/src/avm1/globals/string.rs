@@ -4,6 +4,7 @@ use ruffle_macros::istr;
 
 use crate::avm1::activation::Activation;
 use crate::avm1::error::Error;
+use crate::avm1::parameters::ParametersExt;
 use crate::avm1::property::Attribute;
 use crate::avm1::property_decl::{DeclContext, PropertyOrder, StaticDeclarations, SystemClass};
 use crate::avm1::{ArrayBuilder, NativeObject, Object, Value};
@@ -92,10 +93,7 @@ fn char_at<'gc>(
 ) -> Result<Value<'gc>, Error<'gc>> {
     let this_val = Value::from(this);
     let string = this_val.coerce_to_string(activation)?;
-    let i = args
-        .get(0)
-        .unwrap_or(&Value::Undefined)
-        .coerce_to_i32(activation)?;
+    let i = args.get_i32(activation, 0)?;
 
     let ret = usize::try_from(i)
         .ok()
@@ -114,10 +112,7 @@ fn char_code_at<'gc>(
 ) -> Result<Value<'gc>, Error<'gc>> {
     let this_val = Value::from(this);
     let this = this_val.coerce_to_string(activation)?;
-    let i = args
-        .get(0)
-        .unwrap_or(&Value::Undefined)
-        .coerce_to_i32(activation)?;
+    let i = args.get_i32(activation, 0)?;
     let is_swf5 = activation.swf_version() == 5;
     let ret = if i >= 0 {
         this.get(i as usize)
@@ -225,12 +220,7 @@ fn slice<'gc>(
 
     let this_val = Value::from(this);
     let this = this_val.coerce_to_string(activation)?;
-    let start_index = string_wrapping_index(
-        args.get(0)
-            .unwrap_or(&Value::Undefined)
-            .coerce_to_i32(activation)?,
-        this.len(),
-    );
+    let start_index = string_wrapping_index(args.get_i32(activation, 0)?, this.len());
     let end_index = match args.get(1) {
         None | Some(Value::Undefined) => this.len(),
         Some(n) => string_wrapping_index(n.coerce_to_i32(activation)?, this.len()),
@@ -249,15 +239,15 @@ fn split<'gc>(
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
     let this = Value::from(this).coerce_to_string(activation)?;
-    let limit = match args.get(1).unwrap_or(&Value::Undefined) {
+    let limit = match args.get_value(1) {
         Value::Undefined => usize::MAX,
         limit => limit.coerce_to_i32(activation)?.max(0) as usize,
     };
     // Contrary to the docs, in SWFv5 the default delimiter is comma (,)
     // and the empty string behaves the same as undefined does in later SWF versions.
     let is_swf5 = activation.swf_version() == 5;
-    if let Some(delimiter) = match args.get(0).unwrap_or(&Value::Undefined) {
-        &Value::Undefined => is_swf5.then_some(istr!(",")),
+    if let Some(delimiter) = match args.get_value(0) {
+        Value::Undefined => is_swf5.then_some(istr!(",")),
         v => Some(v.coerce_to_string(activation)?).filter(|s| !(is_swf5 && s.is_empty())),
     } {
         if delimiter.is_empty() {
@@ -297,12 +287,7 @@ fn substr<'gc>(
 
     let this_val = Value::from(this);
     let this = this_val.coerce_to_string(activation)?;
-    let start_index = string_wrapping_index(
-        args.get(0)
-            .unwrap_or(&Value::Undefined)
-            .coerce_to_i32(activation)?,
-        this.len(),
-    );
+    let start_index = string_wrapping_index(args.get_i32(activation, 0)?, this.len());
 
     let len = match args.get(1) {
         None | Some(Value::Undefined) => this.len() as i32,

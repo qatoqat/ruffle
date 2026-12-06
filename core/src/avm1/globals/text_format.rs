@@ -28,8 +28,8 @@ macro_rules! setter {
     ($name:ident) => {
         |activation, this, args| {
             if let NativeObject::TextFormat(text_format) = this.native() {
-                let value = args.get(0).unwrap_or(&Value::Undefined);
-                $name(activation, &mut text_format.borrow_mut(), value)?;
+                let value = args.get_value(0);
+                $name(activation, &mut text_format.borrow_mut(), &value)?;
             }
             Ok(Value::Undefined)
         }
@@ -526,11 +526,7 @@ fn get_text_extent<'gc>(
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
     let movie = activation.base_clip().movie();
-    let text = args
-        .get(0)
-        .cloned()
-        .unwrap_or(Value::Undefined)
-        .coerce_to_string(activation)?;
+    let text = args.get_string(activation, 0)?;
     let width = args.try_get_f64(activation, 1, UndefinedAs::None)?;
 
     let temp_edittext = EditText::new(
@@ -588,62 +584,46 @@ fn constructor<'gc>(
     this: Object<'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    fn get_arg_as_i32<'gc>(
+    // Unlike the setters, the constructor neither rounds nor clamps these.
+    fn optional_i32<'gc>(
         activation: &mut Activation<'_, 'gc>,
-        arg: Option<&Value<'gc>>,
+        value: Value<'gc>,
     ) -> Result<Option<f64>, Error<'gc>> {
-        Ok(match arg.unwrap_or(&Value::Undefined) {
+        Ok(match value {
             Value::Undefined | Value::Null => None,
             value => Some(value.coerce_to_i32(activation)?.into()),
         })
     }
 
+    let [
+        font,
+        size,
+        color,
+        bold,
+        italic,
+        underline,
+        url,
+        target,
+        align,
+        left_margin,
+        right_margin,
+        indent,
+        leading,
+    ] = args.take();
     let mut text_format: TextFormat = Default::default();
-    set_font(
-        activation,
-        &mut text_format,
-        args.get(0).unwrap_or(&Value::Undefined),
-    )?;
-    text_format.size = get_arg_as_i32(activation, args.get(1))?;
-    set_color(
-        activation,
-        &mut text_format,
-        args.get(2).unwrap_or(&Value::Undefined),
-    )?;
-    set_bold(
-        activation,
-        &mut text_format,
-        args.get(3).unwrap_or(&Value::Undefined),
-    )?;
-    set_italic(
-        activation,
-        &mut text_format,
-        args.get(4).unwrap_or(&Value::Undefined),
-    )?;
-    set_underline(
-        activation,
-        &mut text_format,
-        args.get(5).unwrap_or(&Value::Undefined),
-    )?;
-    set_url(
-        activation,
-        &mut text_format,
-        args.get(6).unwrap_or(&Value::Undefined),
-    )?;
-    set_target(
-        activation,
-        &mut text_format,
-        args.get(7).unwrap_or(&Value::Undefined),
-    )?;
-    set_align(
-        activation,
-        &mut text_format,
-        args.get(8).unwrap_or(&Value::Undefined),
-    )?;
-    text_format.left_margin = get_arg_as_i32(activation, args.get(9))?;
-    text_format.right_margin = get_arg_as_i32(activation, args.get(10))?;
-    text_format.indent = get_arg_as_i32(activation, args.get(11))?;
-    text_format.leading = get_arg_as_i32(activation, args.get(12))?;
+    set_font(activation, &mut text_format, &font)?;
+    text_format.size = optional_i32(activation, size)?;
+    set_color(activation, &mut text_format, &color)?;
+    set_bold(activation, &mut text_format, &bold)?;
+    set_italic(activation, &mut text_format, &italic)?;
+    set_underline(activation, &mut text_format, &underline)?;
+    set_url(activation, &mut text_format, &url)?;
+    set_target(activation, &mut text_format, &target)?;
+    set_align(activation, &mut text_format, &align)?;
+    text_format.left_margin = optional_i32(activation, left_margin)?;
+    text_format.right_margin = optional_i32(activation, right_margin)?;
+    text_format.indent = optional_i32(activation, indent)?;
+    text_format.leading = optional_i32(activation, leading)?;
     // Flash Player still converts the arguments above, but doesn't define
     // anything if `this` already has native data (of any class).
     let is_new = this.set_native(

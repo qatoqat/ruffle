@@ -1,6 +1,7 @@
 use crate::avm1::amf::{
     Amf0ReferenceCache, SerializationContext, deserialize_lso_value, recursive_serialize,
 };
+use crate::avm1::parameters::ParametersExt;
 use crate::avm1::property_decl::{DeclContext, PropertyOrder, StaticDeclarations, SystemClass};
 use crate::avm1::{Activation, Attribute, Error, NativeObject, Object, Value};
 use crate::avm1_stub;
@@ -127,10 +128,7 @@ fn get_local<'gc>(
     _this: Object<'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let name = args
-        .get(0)
-        .unwrap_or(&Value::Undefined)
-        .coerce_to_string(activation)?;
+    let name = args.get_string(activation, 0)?;
     let local_path = if let Some(Value::String(local_path)) = args.get(1) {
         Some(local_path.to_utf8_lossy())
     } else {

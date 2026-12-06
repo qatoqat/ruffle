@@ -6,6 +6,7 @@ use crate::avm1::activation::Activation;
 use crate::avm1::error::Error;
 use crate::avm1::globals::date::Date;
 use crate::avm1::globals::object::define_listeners;
+use crate::avm1::parameters::ParametersExt;
 use crate::avm1::property_decl::{DeclContext, PropertyOrder, StaticDeclarations, SystemClass};
 use crate::avm1::{Attribute, NativeObject, Object, Value};
 use crate::avm1_stub;
@@ -179,10 +180,7 @@ pub fn set_post_data<'gc>(
     this: Object<'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let post_data = args
-        .get(0)
-        .unwrap_or(&Value::Undefined)
-        .coerce_to_string(activation)?;
+    let post_data = args.get_string(activation, 0)?;
 
     if let NativeObject::FileReference(file_ref) = this.native() {
         let write = Gc::write(activation.gc(), file_ref.0);

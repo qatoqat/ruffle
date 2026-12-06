@@ -1,3 +1,4 @@
+use crate::avm1::parameters::ParametersExt;
 use crate::avm1::property_decl::{DeclContext, PropertyOrder, StaticDeclarations, SystemClass};
 use crate::avm1::{Activation, Error, NativeObject, Object, Value};
 use crate::avm1_stub;
@@ -123,7 +124,7 @@ fn pause<'gc>(
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
     if let NativeObject::NetStream(ns) = this.native() {
-        let action = args.get(0).cloned().unwrap_or(Value::Undefined);
+        let action = args.get_value(0);
         let is_pause = action.as_bool(activation.swf_version());
 
         if matches!(action, Value::Undefined) {
@@ -144,11 +145,7 @@ fn seek<'gc>(
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
     if let NativeObject::NetStream(ns) = this.native() {
-        let offset = args
-            .get(0)
-            .cloned()
-            .unwrap_or(Value::Undefined)
-            .coerce_to_f64(activation)?;
+        let offset = args.get_f64(activation, 0)?;
 
         ns.seek(activation.context, offset * 1000.0, false);
     }
@@ -164,11 +161,7 @@ fn set_buffer_time<'gc>(
     if let NativeObject::NetStream(ns) = this.native() {
         avm1_stub!(activation, "NetStream", "setBufferTime");
 
-        let buffer_time = args
-            .get(0)
-            .cloned()
-            .unwrap_or(Value::Undefined)
-            .coerce_to_f64(activation)?;
+        let buffer_time = args.get_f64(activation, 0)?;
 
         ns.set_buffer_time(buffer_time);
     }

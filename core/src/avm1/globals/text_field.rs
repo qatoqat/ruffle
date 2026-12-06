@@ -2,6 +2,7 @@ use crate::avm1::activation::Activation;
 use crate::avm1::error::Error;
 use crate::avm1::globals::{bitmap_filter, text_format};
 use crate::avm1::object::NativeObject;
+use crate::avm1::parameters::ParametersExt;
 use crate::avm1::property_decl::{DeclContext, PropertyOrder, StaticDeclarations, SystemClass};
 use crate::avm1::{ArrayBuilder, Object, Value, globals};
 use crate::display_object::{
@@ -44,7 +45,7 @@ macro_rules! tf_setter {
         |activation, this, args| {
             if let Some(display_object) = this.as_display_object() {
                 if let Some(edit_text) = display_object.as_edit_text() {
-                    let value = args.get(0).unwrap_or(&Value::Undefined).clone();
+                    let value = args.get_value(0);
                     $set(edit_text, activation, value)?;
                 }
             }
@@ -253,10 +254,7 @@ fn replace_sel<'gc>(
     activation: &mut Activation<'_, 'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let text = args
-        .get(0)
-        .unwrap_or(&Value::Undefined)
-        .coerce_to_string(activation)?;
+    let text = args.get_string(activation, 0)?;
 
     // TODO: The AS2 reference says that this only works if you first call TextField.focus(),
     // but that doesn't seem to be the case; seems to default to inserting at the start of the text.
@@ -284,21 +282,9 @@ fn replace_text<'gc>(
     activation: &mut Activation<'_, 'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let from = args
-        .get(0)
-        .cloned()
-        .unwrap_or(Value::Undefined)
-        .coerce_to_f64(activation)?;
-    let to = args
-        .get(1)
-        .cloned()
-        .unwrap_or(Value::Undefined)
-        .coerce_to_f64(activation)?;
-    let text = args
-        .get(2)
-        .cloned()
-        .unwrap_or(Value::Undefined)
-        .coerce_to_string(activation)?;
+    let from = args.get_f64(activation, 0)?;
+    let to = args.get_f64(activation, 1)?;
+    let text = args.get_string(activation, 2)?;
 
     text_field.replace_text(from as usize, to as usize, &text, activation.context);
 

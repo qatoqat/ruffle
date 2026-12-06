@@ -1,3 +1,4 @@
+use crate::avm1::parameters::ParametersExt;
 use crate::avm1::property_decl::{DeclContext, PropertyOrder, StaticDeclarations, SystemClass};
 use crate::avm1::{Activation, Error, ExecutionReason, NativeObject, Object, Value};
 use crate::context::UpdateContext;
@@ -92,10 +93,7 @@ fn set_timeout<'gc>(
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
     if let Some(xml_socket) = XmlSocket::cast(this.into()) {
-        let timeout = args
-            .get(0)
-            .unwrap_or(&Value::Undefined)
-            .coerce_to_u32(activation)?;
+        let timeout = args.get_u32(activation, 0)?;
 
         xml_socket.set_timeout(timeout);
     }
@@ -145,10 +143,7 @@ pub fn connect<'gc>(
             host
         };
         let host = host.coerce_to_string(activation)?;
-        let port = args
-            .get(1)
-            .unwrap_or(&Value::Undefined)
-            .coerce_to_u16(activation)?;
+        let port = args.get_u16(activation, 1)?;
 
         let UpdateContext {
             sockets, navigator, ..
@@ -172,12 +167,7 @@ pub fn send<'gc>(
     if let Some(xml_socket) = XmlSocket::cast(this.into())
         && let Some(handle) = xml_socket.handle()
     {
-        let mut data = args
-            .get(0)
-            .unwrap_or(&Value::Undefined)
-            .coerce_to_string(activation)?
-            .to_string()
-            .into_bytes();
+        let mut data = args.get_string(activation, 0)?.to_string().into_bytes();
 
         // The string needs to end with a null byte.
         data.push(0);

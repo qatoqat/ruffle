@@ -13,6 +13,7 @@ use crate::avm1::activation::Activation;
 use crate::avm1::clamp::Clamp;
 use crate::avm1::error::Error;
 use crate::avm1::function::FunctionObject;
+use crate::avm1::parameters::ParametersExt;
 use crate::avm1::property_decl::{DeclContext, PropertyOrder, StaticDeclarations, SystemClass};
 use crate::avm1::{ArrayBuilder, Attribute, ExecutionReason, NativeObject, Object, Value};
 use crate::backend::audio::{SoundHandle, SoundInstanceHandle};
@@ -445,10 +446,7 @@ fn attach_sound<'gc>(
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
     if let NativeObject::Sound(sound) = this.native() {
-        let name = args
-            .get(0)
-            .unwrap_or(&Value::Undefined)
-            .coerce_to_string(activation)?;
+        let name = args.get_string(activation, 0)?;
 
         // A Sound that has had `loadSound()` called on it
         // can never again have sound characters attached to it.
@@ -590,10 +588,7 @@ fn load_sound<'gc>(
         && let Some(url) = args.get(0)
     {
         let url = url.coerce_to_string(activation)?;
-        let is_streaming = args
-            .get(1)
-            .unwrap_or(&Value::Undefined)
-            .as_bool(activation.swf_version());
+        let is_streaming = args.get_bool(activation, 1);
 
         let mut load_id = 0;
 
@@ -723,10 +718,7 @@ fn set_transform<'gc>(
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
     if let NativeObject::Sound(sound) = this.native() {
-        let obj = args
-            .get(0)
-            .unwrap_or(&Value::Undefined)
-            .coerce_to_object_or_bare(activation)?;
+        let obj = args.get_object(activation, 0)?;
 
         let owner = sound.owner(activation);
 

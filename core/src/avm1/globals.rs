@@ -1,6 +1,7 @@
 use crate::avm1::activation::Activation;
 use crate::avm1::error::Error;
 use crate::avm1::globals::asnative::as_set_native_method;
+use crate::avm1::parameters::ParametersExt;
 use crate::avm1::property_decl::DeclContext;
 use crate::avm1::{Avm1, Object, Value};
 use crate::context::UpdateContext;
@@ -115,10 +116,7 @@ pub fn trace<'gc>(
     // undefined to "" in SWF6 and below. It also doesn't log
     // anything outside of the Flash editor's trace window.
     // Ruffle does not respect the latter behavior, and will treat it the same as an `Action::Trace`.
-    let out = args
-        .get(0)
-        .unwrap_or(&Value::Undefined)
-        .coerce_to_string(activation)?;
+    let out = args.get_string(activation, 0)?;
     activation.context.avm_trace(&out.to_utf8_lossy());
     Ok(Value::Undefined)
 }
@@ -323,25 +321,22 @@ pub fn create_timer<'gc>(
         Some(Value::Object(o)) if o.as_function().is_some() => (
             TimerCallback::Avm1Function {
                 func: *o,
-                params: args.get(2..).unwrap_or_default().to_vec(),
+                params: args.rest(2).to_vec(),
             },
-            args.get(1),
+            args.get_value(1),
         ),
         Some(Value::Object(o)) => (
             TimerCallback::Avm1Method {
                 this: *o,
-                method_name: args
-                    .get(1)
-                    .unwrap_or(&Value::Undefined)
-                    .coerce_to_string(activation)?,
-                params: args.get(3..).map(|s| s.to_vec()).unwrap_or_default(),
+                method_name: args.get_string(activation, 1)?,
+                params: args.rest(3).to_vec(),
             },
-            args.get(2),
+            args.get_value(2),
         ),
         _ => return Ok(Value::Undefined),
     };
 
-    let interval = match interval.unwrap_or(&Value::Undefined) {
+    let interval = match interval {
         Value::Undefined => return Ok(Value::Undefined),
         value => value.coerce_to_i32(activation)?,
     };
@@ -364,10 +359,7 @@ pub fn clear_interval<'gc>(
     _this: Object<'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let id = args
-        .get(0)
-        .unwrap_or(&Value::Undefined)
-        .coerce_to_i32(activation)?;
+    let id = args.get_i32(activation, 0)?;
     if !activation.context.timers.remove_timer_by_id(id) {
         tracing::info!("clearInterval: Timer {} does not exist", id);
     }

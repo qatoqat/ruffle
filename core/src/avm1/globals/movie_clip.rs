@@ -5,6 +5,7 @@ use crate::avm1::error::Error;
 use crate::avm1::globals::matrix::gradient_object_to_matrix;
 use crate::avm1::globals::{self, AVM_DEPTH_BIAS, AVM_MAX_DEPTH, bitmap_filter};
 use crate::avm1::object::NativeObject;
+use crate::avm1::parameters::ParametersExt;
 use crate::avm1::property_decl::{DeclContext, PropertyOrder, StaticDeclarations, SystemClass};
 use crate::avm1::{self, ArrayBuilder, Object, Value};
 use crate::backend::navigator::NavigationMethod;
@@ -56,7 +57,7 @@ macro_rules! mc_setter {
         |activation, this, args| {
             if let Some(display_object) = this.as_display_object() {
                 if let Some(movie_clip) = display_object.as_movie_clip() {
-                    let value = args.get(0).unwrap_or(&Value::Undefined).clone();
+                    let value = args.get_value(0);
                     $set(movie_clip, activation, value)?;
                 }
             }
@@ -275,15 +276,9 @@ fn attach_bitmap<'gc>(
             .wrapping_add(AVM_DEPTH_BIAS);
 
         // TODO: Implement pixel snapping
-        let _pixel_snapping = args
-            .get(2)
-            .unwrap_or(&Value::Undefined)
-            .as_bool(activation.swf_version());
+        let _pixel_snapping = args.get_bool(activation, 2);
 
-        let smoothing = args
-            .get(3)
-            .unwrap_or(&Value::Undefined)
-            .as_bool(activation.swf_version());
+        let smoothing = args.get_bool(activation, 3);
 
         //TODO: do attached BitmapDatas have character ids?
         let display_object = Bitmap::new_with_bitmap_data(
@@ -578,9 +573,7 @@ fn begin_bitmap_fill<'gc>(
             let id = movie_clip.drawing_mut().add_bitmap(bitmap);
 
             let mut matrix = avm1::globals::matrix::object_to_matrix_or_default(
-                args.get(1)
-                    .unwrap_or(&Value::Undefined)
-                    .coerce_to_object_or_bare(activation)?,
+                args.get_object(activation, 1)?,
                 activation,
             )?;
             // Flash matrix is in pixels. Scale from pixels to twips.
@@ -617,7 +610,7 @@ fn begin_gradient_fill<'gc>(
     activation: &mut Activation<'_, 'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    if Value::Undefined == *args.get(0).unwrap_or(&Value::Undefined) {
+    if Value::Undefined == args.get_value(0) {
         // The path has no fill if the first parameter is `undefined`, or if no parameters are passed.
         movie_clip.drawing_mut().set_fill_style(None);
     } else if let (Some(gradient_type), Some(colors), Some(alphas), Some(ratios), Some(matrix)) = (
@@ -842,34 +835,14 @@ fn create_text_field<'gc>(
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
     let movie = activation.base_clip().movie();
-    let instance_name = args.get(0).cloned().unwrap_or(Value::Undefined);
-    let depth = args
-        .get(1)
-        .cloned()
-        .unwrap_or(Value::Undefined)
-        .coerce_to_f64(activation)?;
+    let instance_name = args.get_value(0);
+    let depth = args.get_f64(activation, 1)?;
 
     // x, y, width, and height are integers here
-    let x = args
-        .get(2)
-        .cloned()
-        .unwrap_or(Value::Undefined)
-        .coerce_to_i32(activation)? as f64;
-    let y = args
-        .get(3)
-        .cloned()
-        .unwrap_or(Value::Undefined)
-        .coerce_to_i32(activation)? as f64;
-    let width = args
-        .get(4)
-        .cloned()
-        .unwrap_or(Value::Undefined)
-        .coerce_to_i32(activation)? as f64;
-    let height = args
-        .get(5)
-        .cloned()
-        .unwrap_or(Value::Undefined)
-        .coerce_to_i32(activation)? as f64;
+    let x = args.get_i32(activation, 2)? as f64;
+    let y = args.get_i32(activation, 3)? as f64;
+    let width = args.get_i32(activation, 4)? as f64;
+    let height = args.get_i32(activation, 5)? as f64;
 
     let text_field: DisplayObject<'gc> =
         EditText::new(activation.context, movie, x, y, width, height).into();
@@ -1102,7 +1075,7 @@ pub fn goto_frame<'gc>(
 ) -> Result<Value<'gc>, Error<'gc>> {
     let mut call_frame = None;
 
-    match args.get(0).cloned().unwrap_or(Value::Undefined) {
+    match args.get_value(0) {
         // A direct goto only runs if n is an integer
         Value::Number(n) if n.fract() == 0.0 => {
             // Frame #
@@ -1224,22 +1197,10 @@ fn start_drag<'gc>(
         .unwrap_or(false);
 
     let constraint_args = if args.len() > 1 {
-        let x_min = args
-            .get(1)
-            .unwrap_or(&Value::Undefined)
-            .coerce_to_f64(activation)?;
-        let y_min = args
-            .get(2)
-            .unwrap_or(&Value::Undefined)
-            .coerce_to_f64(activation)?;
-        let x_max = args
-            .get(3)
-            .unwrap_or(&Value::Undefined)
-            .coerce_to_f64(activation)?;
-        let y_max = args
-            .get(4)
-            .unwrap_or(&Value::Undefined)
-            .coerce_to_f64(activation)?;
+        let x_min = args.get_f64(activation, 1)?;
+        let y_min = args.get_f64(activation, 2)?;
+        let x_max = args.get_f64(activation, 3)?;
+        let y_max = args.get_f64(activation, 4)?;
         Some([x_min, y_min, x_max, y_max])
     } else {
         None
@@ -1337,7 +1298,7 @@ fn swap_depths<'gc>(
     activation: &mut Activation<'_, 'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let arg = args.get(0).cloned().unwrap_or(Value::Undefined);
+    let arg = args.get_value(0);
 
     if movie_clip.avm1_removed() {
         return Ok(Value::Undefined);
@@ -1387,7 +1348,7 @@ fn local_to_global<'gc>(
     activation: &mut Activation<'_, 'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    if let Value::Object(point) = args.get(0).unwrap_or(&Value::Undefined) {
+    if let Value::Object(point) = args.get_value(0) {
         // localToGlobal does no coercion; it fails if the properties are not numbers.
         // It does not search the prototype chain and ignores virtual properties.
         if let (Value::Number(x), Value::Number(y)) = (
@@ -1521,7 +1482,7 @@ pub fn get_url<'gc>(
     if let Some(url_val) = args.get(0) {
         let url = url_val.coerce_to_string(activation)?;
         if let Some(fscommand) = fscommand::parse(&url) {
-            let fsargs_val = args.get(1).cloned().unwrap_or(Value::Undefined);
+            let fsargs_val = args.get_value(1);
             let fsargs = fsargs_val.coerce_to_string(activation)?;
             fscommand::handle(fscommand, &fsargs, activation)?;
             return Ok(Value::Undefined);
@@ -1553,7 +1514,7 @@ fn global_to_local<'gc>(
     activation: &mut Activation<'_, 'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    if let Value::Object(point) = args.get(0).unwrap_or(&Value::Undefined) {
+    if let Value::Object(point) = args.get_value(0) {
         // globalToLocal does no coercion; it fails if the properties are not numbers.
         // It does not search the prototype chain and ignores virtual properties.
         if let (Value::Number(x), Value::Number(y)) = (
@@ -1589,9 +1550,9 @@ fn load_movie<'gc>(
     activation: &mut Activation<'_, 'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let url_val = args.get(0).cloned().unwrap_or(Value::Undefined);
+    let url_val = args.get_value(0);
     let url = url_val.coerce_to_string(activation)?;
-    let method = args.get(1).cloned().unwrap_or(Value::Undefined);
+    let method = args.get_value(1);
     let method = NavigationMethod::from_method_str(&method.coerce_to_string(activation)?);
     let target_obj = target.object1_or_bare(activation.gc());
     let request = activation.object_into_request(target_obj, url, method);
@@ -1615,9 +1576,9 @@ fn load_variables<'gc>(
     activation: &mut Activation<'_, 'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let url_val = args.get(0).cloned().unwrap_or(Value::Undefined);
+    let url_val = args.get_value(0);
     let url = url_val.coerce_to_string(activation)?;
-    let method = args.get(1).cloned().unwrap_or(Value::Undefined);
+    let method = args.get_value(1);
     let method = NavigationMethod::from_method_str(&method.coerce_to_string(activation)?);
     let target = target.object1_or_bare(activation.gc());
     let request = activation.object_into_request(target, url, method);

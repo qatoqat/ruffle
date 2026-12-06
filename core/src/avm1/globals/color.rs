@@ -5,6 +5,7 @@
 
 use crate::avm1::activation::Activation;
 use crate::avm1::error::Error;
+use crate::avm1::parameters::ParametersExt;
 use crate::avm1::property::Attribute;
 use crate::avm1::property_decl::{DeclContext, PropertyOrder, StaticDeclarations, SystemClass};
 use crate::avm1::{Object, Value};
@@ -36,7 +37,7 @@ fn constructor<'gc>(
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
     // The target display object that this color will modify.
-    let target = args.get(0).cloned().unwrap_or(Value::Undefined);
+    let target = args.get_value(0);
     // Set undocumented `target` property
     this.define_value(
         activation.gc(),
@@ -135,10 +136,7 @@ fn set_rgb<'gc>(
             parent.invalidate_cached_bitmap();
         }
 
-        let rgb = args
-            .get(0)
-            .unwrap_or(&Value::Undefined)
-            .coerce_to_i32(activation)?;
+        let rgb = args.get_i32(activation, 0)?;
         let [b, g, r, _] = rgb.to_le_bytes();
 
         let base = target.base();
@@ -200,10 +198,7 @@ fn set_transform<'gc>(
 
         let base = target.base();
         let mut color_transform = base.color_transform();
-        let transform = args
-            .get(0)
-            .unwrap_or(&Value::Undefined)
-            .coerce_to_object_or_bare(activation)?;
+        let transform = args.get_object(activation, 0)?;
         set_color_mult(
             activation,
             transform,

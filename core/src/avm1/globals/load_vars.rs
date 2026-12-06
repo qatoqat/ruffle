@@ -4,6 +4,7 @@
 use crate::avm1::activation::Activation;
 use crate::avm1::error::Error;
 use crate::avm1::function::ExecutionReason;
+use crate::avm1::parameters::ParametersExt;
 use crate::avm1::property::Attribute;
 use crate::avm1::property_decl::{DeclContext, PropertyOrder, StaticDeclarations, SystemClass};
 use crate::avm1::{Object, Value};
@@ -106,12 +107,12 @@ fn on_data<'gc>(
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
     // Default implementation forwards to decode and onLoad.
-    let success = match args.get(0).unwrap_or(&Value::Undefined) {
+    let success = match args.get_value(0) {
         Value::Undefined | Value::Null => false,
         val => {
             this.call_method(
                 istr!("decode"),
-                &[*val],
+                &[val],
                 activation,
                 ExecutionReason::FunctionCall,
             )?;
@@ -155,10 +156,7 @@ fn send<'gc>(
         None => istr!(""),
     };
 
-    let method_name = args
-        .get(2)
-        .unwrap_or(&Value::Undefined)
-        .coerce_to_string(activation)?;
+    let method_name = args.get_string(activation, 2)?;
     let method = NavigationMethod::from_method_str(&method_name).unwrap_or(NavigationMethod::Post);
 
     use indexmap::IndexMap;
@@ -193,16 +191,13 @@ fn send_and_load<'gc>(
     this: Object<'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let url_val = args.get(0).cloned().unwrap_or(Value::Undefined);
+    let url_val = args.get_value(0);
     let url = url_val.coerce_to_string(activation)?;
     let Some(&Value::Object(target)) = args.get(1) else {
         return Ok(false.into());
     };
 
-    let method_name = args
-        .get(2)
-        .unwrap_or(&Value::Undefined)
-        .coerce_to_string(activation)?;
+    let method_name = args.get_string(activation, 2)?;
     let method = NavigationMethod::from_method_str(&method_name).unwrap_or(NavigationMethod::Post);
 
     spawn_load_var_fetch(activation, target, url, Some((this, method)))?;
