@@ -1,5 +1,5 @@
 use crate::avm1::activation::Activation;
-use crate::avm1::error::Error;
+use crate::avm1::error::{Error, ignore_property_recursion};
 use crate::avm1::function::{ExecutionName, ExecutionReason, FunctionObject};
 use crate::avm1::object::{NativeObject, stage_object};
 use crate::avm1::property::{Attribute, Property};
@@ -390,7 +390,8 @@ impl<'gc> Object<'gc> {
 
         if let Some(setter) = setter
             && let Some(exec) = setter.as_function()
-            && let Err(Error::ThrownValue(e)) = exec.exec(
+        {
+            ignore_property_recursion(exec.exec(
                 ExecutionName::Static("[Setter]"),
                 activation,
                 this.into(),
@@ -398,9 +399,7 @@ impl<'gc> Object<'gc> {
                 &[value],
                 ExecutionReason::PropertyCall { property_id },
                 setter,
-            )
-        {
-            return Err(Error::ThrownValue(e));
+            ))?;
         }
 
         match self
@@ -678,21 +677,18 @@ impl<'gc> Object<'gc> {
 
         if let Some(watcher) = watcher {
             let old_value = self.get_stored(name, activation)?;
-            match watcher.call(activation, property_id, name, old_value, *value, this) {
-                Ok(v) => *value = v,
-                Err(e @ Error::ThrownValue(_)) => {
-                    // The watcher sets undefined when throwing.
-                    *value = Value::Undefined;
-                    result = Err(e);
-                }
-                Err(Error::PropertyRecursionLimit) => {
-                    // Just ignore the call on property recursion limit.
-                }
+            let call = watcher.call(activation, property_id, name, old_value, *value, this);
+            match ignore_property_recursion(call) {
+                Ok(Some(v)) => *value = v,
+                Ok(None) => {}
                 Err(e) => {
-                    // Propagate any other errors (e.g. stack overflow).
+                    if e.is_catchable() {
+                        // The watcher sets undefined when throwing.
+                        *value = Value::Undefined;
+                    }
                     result = Err(e);
                 }
-            };
+            }
         }
 
         result

@@ -23,6 +23,7 @@ use crate::avm1::globals::xml::Xml;
 use crate::avm1::globals::xml_socket::XmlSocket;
 use crate::avm1::object::super_object::SuperObject;
 use crate::avm1::xml::XmlNode;
+use crate::avm1::error::ignore_property_recursion;
 use crate::avm1::{Activation, Error, Value};
 use crate::bitmap::bitmap_data::BitmapData;
 use crate::display_object::{
@@ -266,15 +267,7 @@ impl<'gc> Object<'gc> {
             while let Value::Object(this_proto) = proto {
                 if this_proto.has_own_virtual_hashed(activation, name, hash) {
                     let result = this_proto.call_setter(name, this.into(), value, activation);
-                    match result {
-                        Ok(_) => {}
-                        Err(Error::PropertyRecursionLimit) => {
-                            // Flash ignores it for compatibility with SWF<7.
-                        }
-                        Err(e) => {
-                            return Err(e);
-                        }
-                    }
+                    ignore_property_recursion(result)?;
                     return Ok(());
                 }
 
@@ -496,20 +489,11 @@ pub fn search_prototype<'gc>(
                 .call_getter_hashed(name, hash, this.into(), activation)
                 .transpose(),
         };
-        if let Some(result) = getter_result {
-            match result {
-                Err(Error::PropertyRecursionLimit) => {
-                    // Flash falls back to local resolution for compatibility
-                    // with SWF<7.
-                }
-                // TODO Should we propagate all errors here?
-                Err(e @ Error::ThrownValue(_)) => return Err(e),
-                Err(e @ Error::FunctionRecursionLimit(_)) => return Err(e),
-                _ => {
-                    let value = result.unwrap_or(Value::Undefined);
-                    return Ok(Some((value, depth)));
-                }
-            };
+        // On the property recursion limit, Flash falls back to local resolution.
+        if let Some(result) = getter_result
+            && let Some(value) = ignore_property_recursion(result)?
+        {
+            return Ok(Some((value, depth)));
         }
 
         match lookup {

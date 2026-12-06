@@ -28,3 +28,41 @@ pub enum Error<'gc> {
     #[error("A script has thrown a custom error.")]
     ThrownValue(Value<'gc>),
 }
+
+impl Error<'_> {
+    /// Whether script can catch this error with `try`/`catch`.
+    pub fn is_catchable(&self) -> bool {
+        matches!(self, Error::ThrownValue(_))
+    }
+
+    /// Whether this error stops all further AVM1 execution once it reaches the
+    /// top of an action list (see `Avm1::handle_error`).
+    ///
+    /// Every new variant must be classified here.
+    pub fn halts(&self) -> bool {
+        match self {
+            Error::ThrownValue(_) => false,
+            Error::PrototypeRecursionLimit
+            | Error::ExecutionTimeout
+            | Error::FunctionRecursionLimit(_)
+            | Error::SpecialRecursionLimit
+            | Error::PropertyRecursionLimit
+            | Error::InvalidBytecode(_) => true,
+        }
+    }
+}
+
+/// The result of a getter, setter or watcher call, with `PropertyRecursionLimit`
+/// turned into `Ok(None)`.
+///
+/// Flash ignores that limit at virtual-property sites (for compatibility with SWF<7),
+/// while every other error, catchable or halting, propagates.
+pub fn ignore_property_recursion<'gc, T>(
+    result: Result<T, Error<'gc>>,
+) -> Result<Option<T>, Error<'gc>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(Error::PropertyRecursionLimit) => Ok(None),
+        Err(e) => Err(e),
+    }
+}

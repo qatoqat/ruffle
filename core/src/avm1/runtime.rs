@@ -714,9 +714,6 @@ impl<'gc> Avm1<'gc> {
                 activation
                     .context
                     .avm_warning(&format!("Uncaught exception, {string}"));
-
-                // Continue execution without halting.
-                return;
             }
             Error::InvalidBytecode(swf_error) => {
                 tracing::error!("{}: {}", error, swf_error);
@@ -725,7 +722,9 @@ impl<'gc> Avm1<'gc> {
                 tracing::error!("{}", error);
             }
         }
-        activation.context.avm1.halt();
+        if error.halts() {
+            activation.context.avm1.halt();
+        }
     }
 }
 
