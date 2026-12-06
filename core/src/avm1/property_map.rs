@@ -4,11 +4,15 @@
 //! the insertion order of properties, which is necessary for accurate
 //! enumeration order.
 
+#![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
+
 use crate::string::{AvmString, Units, WStr, utils as string_utils};
 use foldhash::fast::FixedState;
 use gc_arena::Collect;
 use indexmap::{Equivalent, IndexMap};
+use std::alloc::Layout;
 use std::hash::{Hash, Hasher};
+use std::ptr::NonNull;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Bumped whenever a property that decides whether an AVM1 clip is in button mode (one of
@@ -127,8 +131,13 @@ fn short_hash(hash: u64) -> u32 {
 /// A small map in one allocation: `{len, cap}`, then `cap` entries, then their `cap` short
 /// hashes. The map itself is one pointer (every AVM1 object holds one); empty maps allocate
 /// nothing. A lookup scans the packed hashes and compares a key only on a hash match.
+///
+/// Invariant: `ptr` is `None`, or it points to a live allocation made with
+/// `Thin::layout(cap)` for the `cap` in its header, with `1 <= cap <= SMALL_MAX` and
+/// `len <= cap`; the first `len` entries (at `ENTRIES_OFFSET`) and the first `len` hashes
+/// (at `hashes_offset(cap)`) are initialized, and the map owns those entries.
 struct Thin<'gc, V> {
-    ptr: Option<std::ptr::NonNull<ThinHeader>>,
+    ptr: Option<NonNull<ThinHeader>>,
     _marker: std::marker::PhantomData<SmallEntry<'gc, V>>,
 }
 
@@ -139,6 +148,12 @@ struct ThinHeader {
 }
 
 impl<'gc, V> Thin<'gc, V> {
+    /// The entries directly follow the 8-byte header (no padding: see the assert).
+    const ENTRIES_OFFSET: usize = {
+        assert!(align_of::<SmallEntry<'static, V>>() <= size_of::<ThinHeader>());
+        size_of::<ThinHeader>()
+    };
+
     const fn new() -> Self {
         Self {
             ptr: None,
@@ -146,56 +161,70 @@ impl<'gc, V> Thin<'gc, V> {
         }
     }
 
+    /// Where the hashes of an allocation for `cap` entries start: right after the entries,
+    /// so growing in place with `realloc` only has to move the few hashes up.
     #[inline(always)]
-    #[expect(
-        clippy::unwrap_used,
-        reason = "cap is at most SMALL_MAX, so the layout cannot overflow"
-    )]
-    fn layout(cap: usize) -> (std::alloc::Layout, usize) {
-        use std::alloc::Layout;
-        // Header, then the entries (at a fixed offset), then their hashes: growing in place
-        // with `realloc` only has to move the few hashes up.
-        let (l, _entries) = Layout::new::<ThinHeader>()
-            .extend(Layout::array::<SmallEntry<'gc, V>>(cap).unwrap())
-            .unwrap();
-        let (l, hashes) = l.extend(Layout::array::<u32>(cap).unwrap()).unwrap();
-        (l.pad_to_align(), hashes)
+    const fn hashes_offset(cap: usize) -> usize {
+        (Self::ENTRIES_OFFSET + cap * size_of::<SmallEntry<'gc, V>>())
+            .next_multiple_of(align_of::<u32>())
+    }
+
+    /// The allocation for `cap` entries: header, entries, hashes.
+    fn layout(cap: usize) -> Layout {
+        const SMALL: &str = "a thin map has at most SMALL_MAX entries";
+        let entries = Layout::array::<SmallEntry<'gc, V>>(cap).expect(SMALL);
+        let hashes = Layout::array::<u32>(cap).expect(SMALL);
+        let (layout, entries_at) = Layout::new::<ThinHeader>().extend(entries).expect(SMALL);
+        let (layout, hashes_at) = layout.extend(hashes).expect(SMALL);
+        debug_assert_eq!(entries_at, Self::ENTRIES_OFFSET);
+        debug_assert_eq!(hashes_at, Self::hashes_offset(cap));
+        layout.pad_to_align()
+    }
+
+    #[inline(always)]
+    fn header(&self) -> Option<&ThinHeader> {
+        // SAFETY: by the invariant, a `ptr` points to a live allocation that starts with an
+        // initialized header, and nothing writes to it while `&self` is borrowed.
+        self.ptr.map(|p| unsafe { p.as_ref() })
     }
 
     #[inline(always)]
     fn len(&self) -> usize {
-        match self.ptr {
-            None => 0,
-            Some(p) => unsafe { (*p.as_ptr()).len as usize },
-        }
+        self.header().map_or(0, |h| h.len as usize)
     }
 
     #[inline(always)]
     fn cap(&self) -> usize {
-        match self.ptr {
-            None => 0,
-            Some(p) => unsafe { (*p.as_ptr()).cap as usize },
-        }
+        self.header().map_or(0, |h| h.cap as usize)
     }
 
+    /// # Safety
+    /// `p` is a thin map allocation with room for at least `cap` entries.
     #[inline(always)]
-    fn hashes_ptr(p: std::ptr::NonNull<ThinHeader>, cap: usize) -> *mut u32 {
-        let offset = Self::layout(cap).1;
-        unsafe { p.as_ptr().cast::<u8>().add(offset).cast() }
+    unsafe fn hashes_ptr(p: NonNull<ThinHeader>, cap: usize) -> NonNull<u32> {
+        // SAFETY: `hashes_offset(cap)` is within that allocation, or one past its end when
+        // it has room for no hashes at all.
+        unsafe { p.byte_add(Self::hashes_offset(cap)).cast() }
     }
 
+    /// # Safety
+    /// `p` is a thin map allocation.
     #[inline(always)]
-    fn entries_ptr(p: std::ptr::NonNull<ThinHeader>) -> *mut SmallEntry<'gc, V> {
-        const { assert!(std::mem::align_of::<SmallEntry<'static, ()>>() <= 8) };
-        // The entries directly follow the 8-byte header.
-        unsafe { p.as_ptr().cast::<u8>().add(std::mem::size_of::<ThinHeader>()).cast() }
+    unsafe fn entries_ptr(p: NonNull<ThinHeader>) -> NonNull<SmallEntry<'gc, V>> {
+        // SAFETY: the allocation holds at least the header, so `ENTRIES_OFFSET` (its size) is
+        // within it or one past its end.
+        unsafe { p.byte_add(Self::ENTRIES_OFFSET).cast() }
     }
 
     #[inline(always)]
     fn hashes(&self) -> &[u32] {
         match self.ptr {
             None => &[],
-            Some(p) => unsafe { std::slice::from_raw_parts(Self::hashes_ptr(p, self.cap()), self.len()) },
+            // SAFETY: by the invariant, the first `len` hashes of an allocation for `cap`
+            // entries are initialized; `&self` keeps them from being changed.
+            Some(p) => unsafe {
+                std::slice::from_raw_parts(Self::hashes_ptr(p, self.cap()).as_ptr(), self.len())
+            },
         }
     }
 
@@ -203,8 +232,10 @@ impl<'gc, V> Thin<'gc, V> {
     fn entries(&self) -> &[SmallEntry<'gc, V>] {
         match self.ptr {
             None => &[],
+            // SAFETY: by the invariant, the first `len` entries are initialized; `&self` keeps
+            // them from being changed.
             Some(p) => unsafe {
-                std::slice::from_raw_parts(Self::entries_ptr(p), self.len())
+                std::slice::from_raw_parts(Self::entries_ptr(p).as_ptr(), self.len())
             },
         }
     }
@@ -213,46 +244,55 @@ impl<'gc, V> Thin<'gc, V> {
     fn entries_mut(&mut self) -> &mut [SmallEntry<'gc, V>] {
         match self.ptr {
             None => &mut [],
+            // SAFETY: as in `entries`, and `&mut self` makes the borrow unique.
             Some(p) => unsafe {
-                std::slice::from_raw_parts_mut(Self::entries_ptr(p), self.len())
+                std::slice::from_raw_parts_mut(Self::entries_ptr(p).as_ptr(), self.len())
             },
         }
     }
 
-    /// Resizes to `cap` slots (`cap >= len`), in place when the allocator can.
+    /// Grows to `cap` slots, in place when the allocator can.
     fn reallocate(&mut self, cap: usize) {
-        let len = self.len();
-        assert!(cap >= len && cap > 0 && cap <= u32::MAX as usize);
-        let layout = Self::layout(cap).0;
-        let new = unsafe {
-            match self.ptr {
-                None => {
-                    let raw = std::alloc::alloc(layout);
-                    let Some(new) = std::ptr::NonNull::new(raw.cast::<ThinHeader>()) else {
-                        std::alloc::handle_alloc_error(layout)
-                    };
-                    new.as_ptr().write(ThinHeader { len: 0, cap: 0 });
-                    new
+        let (len, old_cap) = (self.len(), self.cap());
+        // Shrinking would have to move the hashes down first; nothing needs it.
+        assert!(cap > old_cap && cap <= SMALL_MAX);
+        let layout = Self::layout(cap);
+        let new = match self.ptr {
+            None => {
+                // SAFETY: `layout` has a non-zero size (it holds at least the header).
+                let raw = unsafe { std::alloc::alloc(layout) };
+                let Some(new) = NonNull::new(raw.cast::<ThinHeader>()) else {
+                    std::alloc::handle_alloc_error(layout)
+                };
+                // SAFETY: `new` is a fresh allocation, big and aligned enough for a header.
+                unsafe { new.write(ThinHeader { len: 0, cap: 0 }) };
+                new
+            }
+            Some(old) => {
+                // SAFETY: by the invariant, `old` was allocated with `layout(old_cap)`, which
+                // has the same alignment as `layout`; the new size is non-zero and, being at
+                // most that of SMALL_MAX entries, cannot overflow `isize`.
+                let raw = unsafe {
+                    std::alloc::realloc(old.as_ptr().cast(), Self::layout(old_cap), layout.size())
+                };
+                let Some(new) = NonNull::new(raw.cast::<ThinHeader>()) else {
+                    std::alloc::handle_alloc_error(layout)
+                };
+                // SAFETY: `realloc` kept the old contents, so the `len` hashes are still at
+                // the old offset; both ranges are within the new allocation, which has room
+                // for `cap > old_cap` entries. They may overlap, hence `copy`.
+                unsafe {
+                    std::ptr::copy(
+                        Self::hashes_ptr(new, old_cap).as_ptr(),
+                        Self::hashes_ptr(new, cap).as_ptr(),
+                        len,
+                    );
                 }
-                Some(old) => {
-                    let old_cap = self.cap();
-                    let old_layout = Self::layout(old_cap).0;
-                    if cap < old_cap {
-                        // Shrinking: move the hashes down before the tail goes away.
-                        std::ptr::copy(Self::hashes_ptr(old, old_cap), Self::hashes_ptr(old, cap), len);
-                    }
-                    let raw = std::alloc::realloc(old.as_ptr().cast(), old_layout, layout.size());
-                    let Some(new) = std::ptr::NonNull::new(raw.cast::<ThinHeader>()) else {
-                        std::alloc::handle_alloc_error(layout)
-                    };
-                    if cap > old_cap {
-                        // Growing: the hashes are still at the old offset; move them up.
-                        std::ptr::copy(Self::hashes_ptr(new, old_cap), Self::hashes_ptr(new, cap), len);
-                    }
-                    new
-                }
+                new
             }
         };
+        // SAFETY: `new` starts with an initialized header, and `cap <= SMALL_MAX` fits in u32.
+        // With `cap` written, the invariant holds again.
         unsafe { (*new.as_ptr()).cap = cap as u32 };
         self.ptr = Some(new);
     }
@@ -268,6 +308,8 @@ impl<'gc, V> Thin<'gc, V> {
         self.reserve_exact(1);
         let p = self.ptr.expect("reserve_exact(1) allocated");
         let (len, cap) = (self.len(), self.cap());
+        // SAFETY: `len < cap` after `reserve_exact(1)`, so slot `len` of both arrays is in the
+        // allocation and uninitialized; bumping `len` afterwards keeps the invariant.
         unsafe {
             Self::hashes_ptr(p, cap).add(len).write(hash);
             Self::entries_ptr(p).add(len).write(entry);
@@ -280,12 +322,23 @@ impl<'gc, V> Thin<'gc, V> {
         assert!(index < len);
         let p = self.ptr.expect("a non-empty map is allocated");
         let cap = self.cap();
+        // SAFETY: `index < len`, so the entry read is initialized; it is moved out and the
+        // initialized tails `index + 1..len` of both arrays move down over it (overlapping,
+        // hence `copy`). Then `len - 1` entries and hashes are initialized, as the header says.
         unsafe {
             let h = Self::hashes_ptr(p, cap);
             let e = Self::entries_ptr(p);
             let out = e.add(index).read();
-            std::ptr::copy(h.add(index + 1), h.add(index), len - index - 1);
-            std::ptr::copy(e.add(index + 1), e.add(index), len - index - 1);
+            std::ptr::copy(
+                h.add(index + 1).as_ptr(),
+                h.add(index).as_ptr(),
+                len - index - 1,
+            );
+            std::ptr::copy(
+                e.add(index + 1).as_ptr(),
+                e.add(index).as_ptr(),
+                len - index - 1,
+            );
             (*p.as_ptr()).len -= 1;
             out
         }
@@ -294,15 +347,17 @@ impl<'gc, V> Thin<'gc, V> {
     /// Takes every entry out, in order, leaving this empty.
     fn take_all(&mut self) -> Vec<SmallEntry<'gc, V>> {
         let len = self.len();
+        let cap = self.cap();
         let mut out = Vec::with_capacity(len);
         if let Some(p) = self.ptr.take() {
-            let cap = unsafe { (*p.as_ptr()).cap as usize };
+            // SAFETY: the `len` initialized entries are moved (bitwise) into `out`'s spare
+            // capacity, which cannot overlap the map's allocation; `self.ptr` is already
+            // `None`, so the map no longer owns them, and its allocation, made with
+            // `layout(cap)`, is freed without dropping them.
             unsafe {
-                let e = Self::entries_ptr(p);
-                for i in 0..len {
-                    out.push(e.add(i).read());
-                }
-                std::alloc::dealloc(p.as_ptr().cast(), Self::layout(cap).0);
+                std::ptr::copy_nonoverlapping(Self::entries_ptr(p).as_ptr(), out.as_mut_ptr(), len);
+                out.set_len(len);
+                std::alloc::dealloc(p.as_ptr().cast(), Self::layout(cap));
             }
         }
         out
@@ -311,15 +366,16 @@ impl<'gc, V> Thin<'gc, V> {
 
 impl<V> Drop for Thin<'_, V> {
     fn drop(&mut self) {
+        let (len, cap) = (self.len(), self.cap());
         if let Some(p) = self.ptr.take() {
+            // SAFETY: the map owns its `len` initialized entries, which are dropped once here;
+            // then its allocation, made with `layout(cap)`, is freed.
             unsafe {
-                let len = (*p.as_ptr()).len as usize;
-                let cap = (*p.as_ptr()).cap as usize;
                 std::ptr::drop_in_place(std::ptr::slice_from_raw_parts_mut(
-                    Self::entries_ptr(p),
+                    Self::entries_ptr(p).as_ptr(),
                     len,
                 ));
-                std::alloc::dealloc(p.as_ptr().cast(), Self::layout(cap).0);
+                std::alloc::dealloc(p.as_ptr().cast(), Self::layout(cap));
             }
         }
     }
