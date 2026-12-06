@@ -1,0 +1,515 @@
+{
+ "env": {
+  "date": "2026-12-06 19:00",
+  "cpu": "AMD Ryzen 5 7600X 6-Core Processor",
+  "nproc": 12,
+  "java": "openjdk version \"27.0.1.1\" 2026-11-17",
+  "asc_rs": "55422c58c asc-rs: M1/M2 - every asc caller runs asc-rs in-process, no Java anywhere",
+  "loadavg_start": [
+   "1.52",
+   "0.76",
+   "1.17"
+  ],
+  "runs": 7,
+  "corpus_runs": 3,
+  "loadavg_end": [
+   "2.20",
+   "1.54",
+   "1.41"
+  ]
+ },
+ "jobs": [
+  {
+   "job": "hello (avm2/uncaught_error_basic)",
+   "asc-rs": {
+    "wall_median": 0.015850149997277185,
+    "wall_min": 0.015297517005819827,
+    "cpu_median": 0.015708,
+    "rss_kib_median": 20588,
+    "ok": true
+   },
+   "java": {
+    "wall_median": 0.11359580600401387,
+    "wall_min": 0.11187681899900781,
+    "cpu_median": 0.32780899999999996,
+    "rss_kib_median": 80200,
+    "ok": true
+   },
+   "java-tuned": {
+    "wall_median": 0.09288940899568843,
+    "wall_min": 0.09092848100408446,
+    "cpu_median": 0.152886,
+    "rss_kib_median": 55428,
+    "ok": true
+   },
+   "identical": true,
+   "output_bytes": 528
+  },
+  {
+   "job": "bench3/cp_clips",
+   "asc-rs": {
+    "wall_median": 0.01635864000127185,
+    "wall_min": 0.015775057996506803,
+    "cpu_median": 0.016202,
+    "rss_kib_median": 20588,
+    "ok": true
+   },
+   "java": {
+    "wall_median": 0.12216556000203127,
+    "wall_min": 0.12071648799610557,
+    "cpu_median": 0.373777,
+    "rss_kib_median": 85916,
+    "ok": true
+   },
+   "java-tuned": {
+    "wall_median": 0.09705077000398887,
+    "wall_min": 0.09497166800429113,
+    "cpu_median": 0.172595,
+    "rss_kib_median": 59816,
+    "ok": true
+   },
+   "identical": true,
+   "output_bytes": 1399
+  },
+  {
+   "job": "bench3/cp_depth",
+   "asc-rs": {
+    "wall_median": 0.01661282499844674,
+    "wall_min": 0.01589773099840386,
+    "cpu_median": 0.016482,
+    "rss_kib_median": 20588,
+    "ok": true
+   },
+   "java": {
+    "wall_median": 0.12103694899997208,
+    "wall_min": 0.11496135000197683,
+    "cpu_median": 0.364631,
+    "rss_kib_median": 81268,
+    "ok": true
+   },
+   "java-tuned": {
+    "wall_median": 0.09577550100220833,
+    "wall_min": 0.09354938699834747,
+    "cpu_median": 0.168204,
+    "rss_kib_median": 59636,
+    "ok": true
+   },
+   "identical": true,
+   "output_bytes": 1052
+  },
+  {
+   "job": "bench3/cp_events",
+   "asc-rs": {
+    "wall_median": 0.01628096200147411,
+    "wall_min": 0.01611795100325253,
+    "cpu_median": 0.016149999999999998,
+    "rss_kib_median": 20588,
+    "ok": true
+   },
+   "java": {
+    "wall_median": 0.12006500700226752,
+    "wall_min": 0.11662937900109682,
+    "cpu_median": 0.36556900000000003,
+    "rss_kib_median": 80096,
+    "ok": true
+   },
+   "java-tuned": {
+    "wall_median": 0.09534060199803207,
+    "wall_min": 0.09438470999884885,
+    "cpu_median": 0.167268,
+    "rss_kib_median": 59500,
+    "ok": true
+   },
+   "identical": true,
+   "output_bytes": 1308
+  },
+  {
+   "job": "bench3/cp_packets",
+   "asc-rs": {
+    "wall_median": 0.016225425999436993,
+    "wall_min": 0.015639769997505937,
+    "cpu_median": 0.01607,
+    "rss_kib_median": 20588,
+    "ok": true
+   },
+   "java": {
+    "wall_median": 0.11969206699723145,
+    "wall_min": 0.11527222199947573,
+    "cpu_median": 0.367785,
+    "rss_kib_median": 87688,
+    "ok": true
+   },
+   "java-tuned": {
+    "wall_median": 0.09531216799950926,
+    "wall_min": 0.09403433300030883,
+    "cpu_median": 0.167579,
+    "rss_kib_median": 59828,
+    "ok": true
+   },
+   "identical": true,
+   "output_bytes": 1286
+  },
+  {
+   "job": "bench3/cp_shell",
+   "asc-rs": {
+    "wall_median": 0.016265562997432426,
+    "wall_min": 0.01601281100010965,
+    "cpu_median": 0.016114,
+    "rss_kib_median": 20588,
+    "ok": true
+   },
+   "java": {
+    "wall_median": 0.12279709599533817,
+    "wall_min": 0.12038995799957775,
+    "cpu_median": 0.380252,
+    "rss_kib_median": 91632,
+    "ok": true
+   },
+   "java-tuned": {
+    "wall_median": 0.09853591299906839,
+    "wall_min": 0.0948742239997955,
+    "cpu_median": 0.174847,
+    "rss_kib_median": 59728,
+    "ok": true
+   },
+   "identical": true,
+   "output_bytes": 1400
+  },
+  {
+   "job": "bench3/cp_ui",
+   "asc-rs": {
+    "wall_median": 0.016158138001628686,
+    "wall_min": 0.015603050000208896,
+    "cpu_median": 0.015996999999999997,
+    "rss_kib_median": 20588,
+    "ok": true
+   },
+   "java": {
+    "wall_median": 0.11853386100119678,
+    "wall_min": 0.11561486600112403,
+    "cpu_median": 0.356554,
+    "rss_kib_median": 80012,
+    "ok": true
+   },
+   "java-tuned": {
+    "wall_median": 0.09597859900532058,
+    "wall_min": 0.09461284599819919,
+    "cpu_median": 0.16788599999999998,
+    "rss_kib_median": 59616,
+    "ok": true
+   },
+   "identical": true,
+   "output_bytes": 1146
+  },
+  {
+   "job": "bench3/g_arrays",
+   "asc-rs": {
+    "wall_median": 0.016766317996371072,
+    "wall_min": 0.01595269700192148,
+    "cpu_median": 0.01663,
+    "rss_kib_median": 20588,
+    "ok": true
+   },
+   "java": {
+    "wall_median": 0.11593779199756682,
+    "wall_min": 0.11440350799966836,
+    "cpu_median": 0.339377,
+    "rss_kib_median": 79420,
+    "ok": true
+   },
+   "java-tuned": {
+    "wall_median": 0.09329034599795705,
+    "wall_min": 0.09249562999320915,
+    "cpu_median": 0.15718500000000002,
+    "rss_kib_median": 55768,
+    "ok": true
+   },
+   "identical": true,
+   "output_bytes": 992
+  },
+  {
+   "job": "bench3/g_classes",
+   "asc-rs": {
+    "wall_median": 0.016262648001429625,
+    "wall_min": 0.01580048699543113,
+    "cpu_median": 0.016106,
+    "rss_kib_median": 20588,
+    "ok": true
+   },
+   "java": {
+    "wall_median": 0.12253754300036235,
+    "wall_min": 0.11946139900101116,
+    "cpu_median": 0.38368599999999997,
+    "rss_kib_median": 88804,
+    "ok": true
+   },
+   "java-tuned": {
+    "wall_median": 0.09724985199864022,
+    "wall_min": 0.09458667699800571,
+    "cpu_median": 0.173079,
+    "rss_kib_median": 59804,
+    "ok": true
+   },
+   "identical": true,
+   "output_bytes": 1436
+  },
+  {
+   "job": "bench3/g_closures",
+   "asc-rs": {
+    "wall_median": 0.01621958500618348,
+    "wall_min": 0.015771872000186704,
+    "cpu_median": 0.016039,
+    "rss_kib_median": 20588,
+    "ok": true
+   },
+   "java": {
+    "wall_median": 0.11657108100189362,
+    "wall_min": 0.1140074340000865,
+    "cpu_median": 0.3323,
+    "rss_kib_median": 80128,
+    "ok": true
+   },
+   "java-tuned": {
+    "wall_median": 0.09383196799899451,
+    "wall_min": 0.09180826100055128,
+    "cpu_median": 0.156277,
+    "rss_kib_median": 55680,
+    "ok": true
+   },
+   "identical": true,
+   "output_bytes": 853
+  },
+  {
+   "job": "bench3/g_dict",
+   "asc-rs": {
+    "wall_median": 0.016496593998454046,
+    "wall_min": 0.016143179993378,
+    "cpu_median": 0.016363,
+    "rss_kib_median": 20588,
+    "ok": true
+   },
+   "java": {
+    "wall_median": 0.1154226619983092,
+    "wall_min": 0.11349492699810071,
+    "cpu_median": 0.344052,
+    "rss_kib_median": 80944,
+    "ok": true
+   },
+   "java-tuned": {
+    "wall_median": 0.09306011800072156,
+    "wall_min": 0.09291990000201622,
+    "cpu_median": 0.155742,
+    "rss_kib_median": 55568,
+    "ok": true
+   },
+   "identical": true,
+   "output_bytes": 857
+  },
+  {
+   "job": "bench3/g_fib",
+   "asc-rs": {
+    "wall_median": 0.016351447004126385,
+    "wall_min": 0.015601147002598736,
+    "cpu_median": 0.016193,
+    "rss_kib_median": 20588,
+    "ok": true
+   },
+   "java": {
+    "wall_median": 0.11827131299651228,
+    "wall_min": 0.11409503200411564,
+    "cpu_median": 0.34380299999999997,
+    "rss_kib_median": 81476,
+    "ok": true
+   },
+   "java-tuned": {
+    "wall_median": 0.09361580699624028,
+    "wall_min": 0.09224477499810746,
+    "cpu_median": 0.155792,
+    "rss_kib_median": 55484,
+    "ok": true
+   },
+   "identical": true,
+   "output_bytes": 759
+  },
+  {
+   "job": "bench3/g_loopmath",
+   "asc-rs": {
+    "wall_median": 0.01595402000384638,
+    "wall_min": 0.015705014004197437,
+    "cpu_median": 0.015813,
+    "rss_kib_median": 20588,
+    "ok": true
+   },
+   "java": {
+    "wall_median": 0.1159174560016254,
+    "wall_min": 0.11290997399919434,
+    "cpu_median": 0.327259,
+    "rss_kib_median": 82148,
+    "ok": true
+   },
+   "java-tuned": {
+    "wall_median": 0.0936883160029538,
+    "wall_min": 0.09208427900011884,
+    "cpu_median": 0.153955,
+    "rss_kib_median": 55604,
+    "ok": true
+   },
+   "identical": true,
+   "output_bytes": 754
+  },
+  {
+   "job": "bench3/g_objects",
+   "asc-rs": {
+    "wall_median": 0.01632962499570567,
+    "wall_min": 0.015837095997994766,
+    "cpu_median": 0.016186,
+    "rss_kib_median": 20588,
+    "ok": true
+   },
+   "java": {
+    "wall_median": 0.11954517099366058,
+    "wall_min": 0.11591239699919242,
+    "cpu_median": 0.36053599999999997,
+    "rss_kib_median": 84656,
+    "ok": true
+   },
+   "java-tuned": {
+    "wall_median": 0.09509448699827772,
+    "wall_min": 0.09418616599577945,
+    "cpu_median": 0.166794,
+    "rss_kib_median": 59764,
+    "ok": true
+   },
+   "identical": true,
+   "output_bytes": 938
+  },
+  {
+   "job": "bench3/g_strings",
+   "asc-rs": {
+    "wall_median": 0.015959980999468826,
+    "wall_min": 0.01571321099618217,
+    "cpu_median": 0.015823999999999998,
+    "rss_kib_median": 20588,
+    "ok": true
+   },
+   "java": {
+    "wall_median": 0.119380807998823,
+    "wall_min": 0.1165097560005961,
+    "cpu_median": 0.359927,
+    "rss_kib_median": 81152,
+    "ok": true
+   },
+   "java-tuned": {
+    "wall_median": 0.09395098700042581,
+    "wall_min": 0.09329353399516549,
+    "cpu_median": 0.15969999999999998,
+    "rss_kib_median": 55600,
+    "ok": true
+   },
+   "identical": true,
+   "output_bytes": 949
+  },
+  {
+   "job": "glacier Launcher (-swf, 3 files)",
+   "asc-rs": {
+    "wall_median": 0.021015017002355307,
+    "wall_min": 0.02053865800553467,
+    "cpu_median": 0.020868,
+    "rss_kib_median": 20588,
+    "ok": true
+   },
+   "java": {
+    "wall_median": 0.15298684500157833,
+    "wall_min": 0.15070914299576543,
+    "cpu_median": 0.507415,
+    "rss_kib_median": 91944,
+    "ok": true
+   },
+   "java-tuned": {
+    "wall_median": 0.11580053500074428,
+    "wall_min": 0.11413731500215363,
+    "cpu_median": 0.22577499999999998,
+    "rss_kib_median": 61908,
+    "ok": true
+   },
+   "identical": true,
+   "output_bytes": 10784
+  },
+  {
+   "job": "glacier Ui (-swf, 15 files)",
+   "asc-rs": {
+    "wall_median": 0.03496550799900433,
+    "wall_min": 0.0345572189980885,
+    "cpu_median": 0.034735999999999996,
+    "rss_kib_median": 20588,
+    "ok": true
+   },
+   "java": {
+    "wall_median": 0.2251372309983708,
+    "wall_min": 0.21750906999659492,
+    "cpu_median": 0.8354349999999999,
+    "rss_kib_median": 114264,
+    "ok": true
+   },
+   "java-tuned": {
+    "wall_median": 0.15140669399988838,
+    "wall_min": 0.14989179599797353,
+    "cpu_median": 0.32281099999999996,
+    "rss_kib_median": 66868,
+    "ok": true
+   },
+   "identical": true,
+   "output_bytes": 40669
+  },
+  {
+   "job": "playerglobal (486 files, 22.6k lines)",
+   "asc-rs": {
+    "wall_median": 0.16556075300468365,
+    "wall_min": 0.16066433099331334,
+    "cpu_median": 0.16484200000000002,
+    "rss_kib_median": 66296,
+    "ok": true
+   },
+   "java": {
+    "wall_median": 0.6205096959965886,
+    "wall_min": 0.6030103349985438,
+    "cpu_median": 2.586059,
+    "rss_kib_median": 219180,
+    "ok": true
+   },
+   "java-tuned": {
+    "wall_median": 0.4236391329977778,
+    "wall_min": 0.41611493399977917,
+    "cpu_median": 0.708629,
+    "rss_kib_median": 102640,
+    "ok": true
+   },
+   "identical": true,
+   "output_bytes": 292852
+  }
+ ],
+ "corpus": {
+  "asc-rs": {
+   "items": 166,
+   "wall_median": 2.7032124199467944,
+   "cpu_median": 2.6846080000000003,
+   "peak_rss_kib": 28012,
+   "failed_runs": 0
+  },
+  "java": {
+   "items": 166,
+   "wall_median": 21.47605038898473,
+   "cpu_median": 66.34112300000002,
+   "peak_rss_kib": 103228,
+   "failed_runs": 0
+  },
+  "java-tuned": {
+   "items": 166,
+   "wall_median": 16.69925146901369,
+   "cpu_median": 29.579807000000002,
+   "peak_rss_kib": 63356,
+   "failed_runs": 0
+  },
+  "identical_items": 166
+ }
+}
