@@ -160,6 +160,14 @@ impl BitmapCache {
     }
 
     fn is_dirty(&self, other: &Matrix, source_width: u32, source_height: u32) -> bool {
+        if crate::inexact::on(crate::inexact::NEAR_BITMAP_CACHE)
+            && self.bitmap.is_some()
+            && self.source_width.abs_diff(source_width) <= 1
+            && self.source_height.abs_diff(source_height) <= 1
+            && self.is_near(other)
+        {
+            return false;
+        }
         self.matrix_a != other.a
             || self.matrix_b != other.b
             || self.matrix_c != other.c
@@ -167,6 +175,22 @@ impl BitmapCache {
             || self.source_width != source_width
             || self.source_height != source_height
             || self.bitmap.is_none()
+    }
+
+    /// Whether drawing the contents with `other` would move no part of them, relative to the rest,
+    /// by more than a quarter of a pixel. Tweens leave such rounding errors in the scale on every
+    /// frame. (Never once `make_dirty` was called: all comparisons with NaN fail.)
+    fn is_near(&self, other: &Matrix) -> bool {
+        const MAX_PIXELS: f32 = 0.25;
+        // The bitmap is `|a| * w + |c| * h` wide and `|b| * w + |d| * h` high for contents of size
+        // `w` x `h`, which bounds both.
+        let (width, height) = (self.source_width as f32, self.source_height as f32);
+        let w = (width / self.matrix_a.abs()).min(height / self.matrix_b.abs());
+        let h = (width / self.matrix_c.abs()).min(height / self.matrix_d.abs());
+        let x = (other.a - self.matrix_a).abs() * w + (other.c - self.matrix_c).abs() * h;
+        let y = (other.b - self.matrix_b).abs() * w + (other.d - self.matrix_d).abs() * h;
+        // Unscaled, a new size means new contents.
+        (x > 0.0 || y > 0.0) && x <= MAX_PIXELS && y <= MAX_PIXELS
     }
 
     /// Clears any dirtiness and ensure there's an appropriately sized texture allocated
@@ -3748,3 +3772,37 @@ impl<'gc> DisplayObjectWeak<'gc> {
     }
 }
 
+#[cfg(test)]
+mod bitmap_cache_tests {
+    use super::*;
+
+    #[test]
+    fn near_matrices() {
+        let matrix = |a, b, c, d| Matrix {
+            a,
+            b,
+            c,
+            d,
+            ..Default::default()
+        };
+        // A raindrop of CPZero's map: 25 x 120 pixels, its scale wobbling from frame to frame.
+        let mut cache = BitmapCache {
+            matrix_a: 2.4581,
+            matrix_b: 0.4337,
+            matrix_c: -0.4337,
+            matrix_d: 2.4581,
+            source_width: 25,
+            source_height: 120,
+            ..Default::default()
+        };
+        assert!(cache.is_near(&matrix(2.4588, 0.4339, -0.4339, 2.4588)));
+        // Grown or turned by a pixel.
+        assert!(!cache.is_near(&matrix(2.48, 0.4337, -0.4337, 2.48)));
+        assert!(!cache.is_near(&matrix(2.4581, 0.4537, -0.4537, 2.4581)));
+        // Mirrored, unchanged, and with new contents.
+        assert!(!cache.is_near(&matrix(-2.4581, 0.4337, -0.4337, 2.4581)));
+        assert!(!cache.is_near(&matrix(2.4581, 0.4337, -0.4337, 2.4581)));
+        cache.make_dirty();
+        assert!(!cache.is_near(&matrix(2.4588, 0.4339, -0.4339, 2.4588)));
+    }
+}

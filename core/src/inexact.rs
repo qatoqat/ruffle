@@ -63,6 +63,8 @@ pub const DROP_BITMAP_PIXELS: u32 = 1 << 15;
 pub const SKIP_ARGUMENTS: u32 = 1 << 16;
 /// as3corelib's `JSONDecoder` parses natively (see `avm2::corelib_json`).
 pub const NATIVE_JSON: u32 = 1 << 17;
+/// Cached bitmaps are kept while their object is scaled or turned by less than can be seen.
+pub const NEAR_BITMAP_CACHE: u32 = 1 << 18;
 
 /// Every optional optimization (empty without the `inexact` feature).
 #[cfg(feature = "inexact")]
@@ -189,6 +191,14 @@ pub const ALL: &[Optimization] = &[Optimization {
         gives_up: "The game's JSON data (item lists and other configs) is read by built-in code \
             instead of the game's own script decoder, with the same result; much less garbage \
             is left between the loaded items. Unusual input goes to the game's decoder as before.",
+    },
+    Optimization {
+        bit: NEAR_BITMAP_CACHE,
+        key: "near_bitmap_cache",
+        label: "Keep pictures through tiny changes",
+        gives_up: "Objects drawn from a kept picture (raindrops on the map, glows) redraw it only \
+            once they grow or turn by a quarter of a pixel, not for rounding errors in their \
+            movement. Should look the same; much less graphics work.",
     },
 ];
 #[cfg(not(feature = "inexact"))]
