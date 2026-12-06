@@ -29,6 +29,7 @@ pub mod loader;
 pub mod options;
 pub mod render;
 pub mod script;
+pub mod swf;
 
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -41,6 +42,7 @@ pub use compile::{compile, parse_only};
 pub use loader::{FsLoader, MemLoader, SourceLoader};
 pub use options::{ArgError, MainEnd, MainInvocation, MainJob, Options, Source, parse_main_args};
 pub use script::compile_scripts;
+pub use swf::{SwfError, SwfFile};
 
 /// A successful compilation: the ABC bytes (after `-optimize` if requested)
 /// and the warnings.
@@ -61,6 +63,10 @@ pub struct Output {
     /// With [`Options::dump_slots`]: the traits of every script and class,
     /// read after FlowAnalyzer (the compile stops there; `abc` is empty).
     pub slots: Option<dump_slots::SlotTable>,
+    /// With [`Options::swf`] and an ABC: the SWF `Compiler.makeSwf` writes,
+    /// or why it wrote none. `ScriptCompiler` then writes no ABC
+    /// (`out_path` is `None`).
+    pub swf: Option<Result<SwfFile, SwfError>>,
 }
 
 /// A failed compilation: every diagnostic, in report order.
@@ -154,6 +160,8 @@ struct Emitted {
     out_path: Option<PathBuf>,
     /// [`Output::slots`]
     slots: Option<dump_slots::SlotTable>,
+    /// [`Output::swf`]
+    swf: Option<Result<SwfFile, SwfError>>,
 }
 
 /// The end of every compile: resolve the diagnostics' locations, then
@@ -178,6 +186,7 @@ fn finish(
             out_path: e.out_path,
             log,
             slots: e.slots,
+            swf: e.swf,
         }),
         _ => Err(Failure {
             diagnostics: sess.diags.take(),

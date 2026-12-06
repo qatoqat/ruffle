@@ -47,6 +47,7 @@ use asc_sema::tsort::{DependencyGraph, topological_sort};
 use asc_syntax::ast::{ClassDefinition, NodeTag, Program, ProgramState, RefSetId, StatementList};
 
 use crate::compile::{file_name, new_session, parent_of, path_string, unsupported};
+use crate::swf::{self, SwfError, SwfFile};
 use crate::{Emitted, Failure, Options, Output, Source, SourceLoader, finish, guarded, hooks};
 
 /// Compile `files` as `macromedia.asc.embedding.ScriptCompiler` does.
@@ -98,10 +99,20 @@ pub fn compile_scripts(
         file_count = sc.file.len();
         r
     });
-    log.push(format!(
-        "Files: {file_count} Time: {}ms",
-        started.elapsed().as_millis()
-    ));
+    // A NumberFormatException from `-swf` escapes `main` before this line.
+    let escaped = matches!(
+        emitted,
+        Some(Some(Emitted {
+            swf: Some(Err(SwfError::NotANumber(_))),
+            ..
+        }))
+    );
+    if !escaped {
+        log.push(format!(
+            "Files: {file_count} Time: {}ms",
+            started.elapsed().as_millis()
+        ));
+    }
     // No files, or nothing generated without an error: Java writes nothing.
     let emitted = match emitted {
         Some(Some(e)) => Some(e),
@@ -109,6 +120,7 @@ pub fn compile_scripts(
             abc: Vec::new(),
             out_path: None,
             slots: None,
+            swf: None,
         }),
         _ => None,
     };
@@ -798,11 +810,32 @@ impl ScriptCompiler<'_> {
             abc = asc_abc::optimize::optimize(&abc)
                 .map_err(|e| Diagnostic::ice(None, None, format!("Optimizer.optimize: {e:?}")))?;
         }
+        if let Some(options) = &self.opts.swf {
+            // `Compiler.makeSwf(mainContext, bytes, swfOptions,
+            // out_dir.getCanonicalPath(), outputFile)` instead of the ABC.
+            let abc_version = self.sess.sema.statics.abc_version;
+            let swf = swf::make_swf(&abc, options, abc_version).map(|bytes| SwfFile {
+                path: out_dir.join(format!("{output_file}.swf")),
+                bytes,
+            });
+            match &swf {
+                Ok(file) => self.log.push(file.bytes_written()),
+                Err(e @ SwfError::Invalid) => self.log.push(e.to_string()),
+                Err(SwfError::NotANumber(_)) => {}
+            }
+            return Ok(Some(Emitted {
+                abc,
+                out_path: None,
+                slots: None,
+                swf: Some(swf),
+            }));
+        }
         self.log.push(format!("{output_file}: {}", abc.len()));
         Ok(Some(Emitted {
             abc,
             out_path: Some(out_dir.join(format!("{output_file}.abc"))),
             slots: None,
+            swf: None,
         }))
     }
 
@@ -825,6 +858,7 @@ impl ScriptCompiler<'_> {
             abc: Vec::new(),
             out_path: None,
             slots: Some(table),
+            swf: None,
         }))
     }
 
@@ -1037,5 +1071,41 @@ mod tests {
         if let Err(f) = &r {
             assert!(!f.diagnostics.iter().any(|d| d.is_port_failure()), "{f}");
         }
+    }
+
+    #[test]
+    fn swf_replaces_the_abc() {
+        let mut l = MemLoader::new();
+        l.insert("src/a.as", "package { }");
+        let opts = Options {
+            swf: Some("A,10,10".into()),
+            out_dir: Some("out".into()),
+            ..Options::default()
+        };
+        let out = compile_scripts(&opts, &[Source::new("src/a.as")], &l).unwrap();
+        assert_eq!(out.out_path, None);
+        let file = out.swf.clone().unwrap().unwrap();
+        assert_eq!(file.path, Path::new("out/a.swf"));
+        let spec = swf::SwfSpec::parse("A,10,10").unwrap();
+        assert_eq!(file.bytes, spec.encode(&out.abc, 10));
+        assert_eq!(out.log[0], file.bytes_written());
+        assert!(out.log[1].starts_with("Files: 1 "));
+
+        // Invalid options print asc's message; a bad number escapes `main`
+        // before the `Files:` line.
+        let bad = Options {
+            swf: Some("A".into()),
+            ..opts.clone()
+        };
+        let out = compile_scripts(&bad, &[Source::new("src/a.as")], &l).unwrap();
+        assert_eq!(out.swf, Some(Err(SwfError::Invalid)));
+        assert_eq!(out.log[0], SwfError::Invalid.to_string());
+        let nan = Options {
+            swf: Some("A,x,1".into()),
+            ..opts
+        };
+        let out = compile_scripts(&nan, &[Source::new("src/a.as")], &l).unwrap();
+        assert_eq!(out.swf, Some(Err(SwfError::NotANumber("x".into()))));
+        assert!(out.log.is_empty());
     }
 }

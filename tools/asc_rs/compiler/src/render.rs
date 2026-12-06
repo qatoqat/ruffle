@@ -48,10 +48,11 @@ pub fn error_summary(error_count: u32) -> String {
 }
 
 /// `Compiler.doCompile`'s line after writing `<scriptname>.abc` (stderr): a
-/// blank line, then `<scriptname>.abc, <n> bytes written` unless `-sanity`.
+/// blank line, then `<scriptname>.abc, <n> bytes written` unless `quiet`
+/// (`-sanity`, or a `-swf` that reports the SWF instead).
 // java: Compiler.java:477 doCompile(…) (bytes written)
-pub fn bytes_written(scriptname: &str, len: usize, sanity: bool) -> String {
-    if sanity {
+pub fn bytes_written(scriptname: &str, len: usize, quiet: bool) -> String {
+    if quiet {
         "\n".to_owned()
     } else {
         format!("\n{scriptname}.abc, {len} bytes written\n")

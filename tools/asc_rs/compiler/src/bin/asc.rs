@@ -15,6 +15,12 @@
 //! `Files: N Time: Tms`. On top of that, asc-rs exits 1 when the port itself
 //! failed (an `unported` or internal error) and 101 on a panic.
 //!
+//! `-swf` (`Compiler.makeSwf`): `Main` also writes `<name>.swf` next to the
+//! ABC and reports it instead of the ABC; `ScriptCompiler` writes only the
+//! SWF. A non-numeric `-swf` field is Java's uncaught
+//! `NumberFormatException`: asc-rs prints its first line and stops with
+//! exit status 1, as the JVM does.
+//!
 //! `--dump-slots` (anywhere on the line, asc-rs only) stops each compile
 //! after FlowAnalyzer and prints the trait table to stdout instead of
 //! writing an ABC (DESIGN.md §6.4; compare it with `abcdiff --slots-diff`).
@@ -26,8 +32,8 @@ use std::process::ExitCode;
 use asc_compiler::options::{main_usage, missing_filespec_message};
 use asc_compiler::render::{RenderStyle, bytes_written, error_summary, render_all};
 use asc_compiler::{
-    Failure, FsLoader, MainEnd, Options, Output, compile, compile_scripts, panic_message,
-    parse_main_args, run_on_compiler_stack,
+    Failure, FsLoader, MainEnd, Options, Output, SwfError, SwfFile, compile, compile_scripts,
+    panic_message, parse_main_args, run_on_compiler_stack,
 };
 use asc_sema::diag::{DiagCode, Severity};
 
@@ -36,10 +42,11 @@ asc-rs: ActionScript 3.0 compiler for AVM+ (a Rust port of asc 1.0)
 
 Usage:
   asc {-AS3|-ES|-d|-md|-o|-strict|-sanity|-import <file.abc>|-in <file.as>|
-       -config ns::name=value|-use <namespace>|-avmtarget <n>}* file.as
+       -config ns::name=value|-use <namespace>|-avmtarget <n>|
+       -swf classname,width,height[,fps]}* file.as
   asc --script-compiler [-builtin] [-apiversioning] [-optimize] [-d] [-AS3]
        [-out <name>] [-outdir <dir>] [-import <file.abc>] [-config ns::name=value]
-       [@argfile] file.as...
+       [-swf classname,width,height[,fps]] [@argfile] file.as...
 
 Options are those of `java -jar asc.jar` (Main; note that Main ignores
 `-optimize`, only `-o` optimizes) and of macromedia.asc.embedding.ScriptCompiler.
@@ -54,6 +61,9 @@ Options are those of `java -jar asc.jar` (Main; note that Main ignores
 #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Status {
     Ok,
+    /// An exception Java does not catch ends asc (`-swf` with a field that
+    /// is not a number).
+    Uncaught,
     /// An `unported`/internal error of asc-rs.
     PortFailure,
     Panic,
@@ -63,7 +73,7 @@ impl Status {
     fn code(self) -> ExitCode {
         match self {
             Status::Ok => ExitCode::SUCCESS,
-            Status::PortFailure => ExitCode::FAILURE,
+            Status::Uncaught | Status::PortFailure => ExitCode::FAILURE,
             Status::Panic => ExitCode::from(101),
         }
     }
@@ -143,6 +153,9 @@ fn main_compiler(args: &[String], dump_slots: bool) -> ExitCode {
             Ok(Err(f)) => main_failure(&mut *err, &f),
         };
         status = status.max(s);
+        if s == Status::Uncaught {
+            return status.code();
+        }
     }
     match inv.end {
         MainEnd::Done => status.code(),
@@ -171,8 +184,35 @@ fn main_success(err: &mut dyn Write, opts: &Options, out: &Output) -> Status {
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let _ = err.write_all(bytes_written(&name, out.abc.len(), opts.sanity).as_bytes());
-    Status::Ok
+    let quiet = opts.sanity || out.swf.is_some();
+    let _ = err.write_all(bytes_written(&name, out.abc.len(), quiet).as_bytes());
+    match &out.swf {
+        Some(swf) => write_swf(err, swf),
+        None => Status::Ok,
+    }
+}
+
+/// The rest of `Compiler.makeSwf`: write the SWF and report it, or print
+/// why there is none.
+fn write_swf(err: &mut dyn Write, swf: &Result<SwfFile, SwfError>) -> Status {
+    match swf {
+        Ok(file) => {
+            if let Err(e) = std::fs::write(&file.path, &file.bytes) {
+                // Java prints the stack trace and goes on.
+                let _ = writeln!(err, "asc-rs: cannot write {}: {e}", file.path.display());
+            }
+            let _ = writeln!(err, "{}", file.bytes_written());
+            Status::Ok
+        }
+        Err(e @ SwfError::Invalid) => {
+            let _ = writeln!(err, "{e}");
+            Status::Ok
+        }
+        Err(e @ SwfError::NotANumber(_)) => {
+            let _ = writeln!(err, "Exception in thread \"main\" {e}");
+            Status::Uncaught
+        }
+    }
 }
 
 /// The diagnostics and `N errors found`. `Main.handleFile`'s own refusals
@@ -236,8 +276,18 @@ fn script_compiler(args: &[String], dump_slots: bool) -> ExitCode {
             {
                 let _ = writeln!(err, "asc-rs: cannot write {}: {e}", path.display());
             }
+            // `makeSwf`'s report is in the log already.
+            if let Some(Ok(file)) = &out.swf
+                && let Err(e) = std::fs::write(&file.path, &file.bytes)
+            {
+                let _ = writeln!(err, "asc-rs: cannot write {}: {e}", file.path.display());
+            }
             for l in &out.log {
                 let _ = writeln!(err, "{l}");
+            }
+            if let Some(Err(e @ SwfError::NotANumber(_))) = &out.swf {
+                let _ = writeln!(err, "Exception in thread \"main\" {e}");
+                return Status::Uncaught.code();
             }
             Status::Ok
         }

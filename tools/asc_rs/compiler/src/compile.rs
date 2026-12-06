@@ -22,7 +22,8 @@
 //! session), `status(cx)` (`cx.error_count()`), `CompilerPlug` (the
 //! [`Options`] are the plug), `IncludeInfo` (a name and the bytes). Out of
 //! scope (refused through `Options::unsupported`): parse-tree dumps, IL
-//! listings, asdoc, the lint mode, `-swf`, `-exe`, `-O2`, native tables.
+//! listings, asdoc, the lint mode, `-exe`, `-O2`, native tables. `-swf`
+//! (`Compiler.makeSwf`) is [`crate::swf`]; the CLI writes the file.
 
 use std::path::{Path, PathBuf};
 
@@ -43,6 +44,7 @@ use asc_sema::session::{self, Session};
 use asc_syntax::ast::{Program, StatementList};
 
 use crate::options::unable_to_open_message;
+use crate::swf::{self, SwfFile};
 use crate::{Emitted, Failure, Options, Output, Source, SourceLoader, finish, guarded, hooks};
 
 /// Compile `main` as `java -jar asc.jar` does (`Main.handleFile` →
@@ -104,6 +106,7 @@ pub fn parse_only(
             abc: Vec::new(),
             out_path: None,
             slots: None,
+            swf: None,
         })
     });
     finish(sess, parsed, Vec::new())
@@ -251,6 +254,7 @@ fn do_compile(
             abc: Vec::new(),
             out_path: None,
             slots,
+            swf: None,
         });
     }
     let mut abc = emitter.emit();
@@ -259,21 +263,30 @@ fn do_compile(
             abc,
             out_path: None,
             slots: None,
+            swf: None,
         });
     }
     if opts.optimize {
         abc = asc_abc::optimize::optimize(&abc)
             .map_err(|e| Diagnostic::ice(None, None, format!("Optimizer.optimize: {e:?}")))?;
     }
-    let out = format!("{scriptname}.abc");
-    let out_path = match &pathspec {
-        Some(p) => Path::new(p).join(out),
-        None => PathBuf::from(out),
+    // `new File(pathspec, name)`
+    let out_file = |name: String| match &pathspec {
+        Some(p) => Path::new(p).join(name),
+        None => PathBuf::from(name),
     };
+    // `if (swf_options.length() != 0) makeSwf(…)`, after the ABC is written.
+    let swf = opts.swf.as_deref().filter(|o| !o.is_empty()).map(|o| {
+        swf::make_swf(&abc, o, sess.sema.statics.abc_version).map(|bytes| SwfFile {
+            path: out_file(format!("{scriptname}.swf")),
+            bytes,
+        })
+    });
     Ok(Emitted {
         abc,
-        out_path: Some(out_path),
+        out_path: Some(out_file(format!("{scriptname}.abc"))),
         slots: None,
+        swf,
     })
 }
 
@@ -435,7 +448,7 @@ fn run_passes(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::MemLoader;
+    use crate::{MemLoader, SwfError};
 
     #[test]
     fn a_missing_main_file_is_reported_as_main_does() {
@@ -464,12 +477,60 @@ mod tests {
     #[test]
     fn out_of_scope_flags_are_refused() {
         let opts = Options {
-            unsupported: vec!["-swf Test,1,1".into()],
+            unsupported: vec!["-exe avmplus".into()],
             ..Options::default()
         };
         let f = compile(&opts, Source::new("a.as"), &MemLoader::new()).unwrap_err();
         assert!(f.diagnostics[0].is_port_failure());
-        assert!(f.diagnostics[0].message.contains("-swf"));
+        assert!(f.diagnostics[0].message.contains("-exe"));
+    }
+
+    #[test]
+    fn swf_wraps_the_abc_next_to_it() {
+        let mut l = MemLoader::new();
+        l.insert("dir/Test.as", "package { }");
+        let opts = Options {
+            swf: Some("Test,100,50,24".into()),
+            ..Options::default()
+        };
+        let out = compile(&opts, Source::new("dir/Test.as"), &l).unwrap();
+        // The ABC is still written.
+        assert_eq!(out.out_path.as_deref(), Some(Path::new("dir/Test.abc")));
+        let file = out.swf.unwrap().unwrap();
+        assert_eq!(file.path, Path::new("dir/Test.swf"));
+        let spec = swf::SwfSpec::parse("Test,100,50,24").unwrap();
+        assert_eq!(file.bytes, spec.encode(&out.abc, 10));
+        assert_eq!(
+            file.bytes_written(),
+            format!("Test.swf, {} bytes written", file.bytes.len())
+        );
+
+        // AVM1 makes a version 9 SWF.
+        let avm1 = Options {
+            avm_target: Some(1),
+            ..opts.clone()
+        };
+        let out = compile(&avm1, Source::new("dir/Test.as"), &l).unwrap();
+        assert_eq!(out.swf.unwrap().unwrap().bytes[3], 9);
+
+        // Bad options: no SWF, the compile still succeeds.
+        let bad = Options {
+            swf: Some("Test".into()),
+            ..opts.clone()
+        };
+        let out = compile(&bad, Source::new("dir/Test.as"), &l).unwrap();
+        assert_eq!(out.swf, Some(Err(SwfError::Invalid)));
+        assert!(out.out_path.is_some());
+
+        // `-swf ""` is no `-swf` for Main (`swf_options.length() == 0`).
+        let empty = Options {
+            swf: Some(String::new()),
+            ..opts
+        };
+        assert_eq!(
+            compile(&empty, Source::new("dir/Test.as"), &l).unwrap().swf,
+            None
+        );
     }
 
     #[test]

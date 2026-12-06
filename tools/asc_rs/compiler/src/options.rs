@@ -19,7 +19,7 @@
 //! - `ScriptCompiler` compares whole flags and treats anything else as a file.
 //!
 //! Flags whose effect is out of scope (DESIGN.md §1: IL listings, parse-tree
-//! dumps, `-swf`, `-exe`, the lint mode, asdoc, the `-O2` global optimizer,
+//! dumps, `-exe`, the lint mode, asdoc, the `-O2` global optimizer,
 //! non-English messages) are recorded in [`Options::unsupported`]; the
 //! drivers refuse to compile with them instead of silently ignoring them.
 
@@ -94,6 +94,10 @@ pub struct Options {
     pub out_dir: Option<PathBuf>,
     /// `-out <name>` (ScriptCompiler: the output base name)
     pub out: Option<String>,
+    /// `-swf classname,width,height[,fps]`: also wrap the ABC in a SWF
+    /// (`Main`; [`crate::swf`]), or write only the SWF (`ScriptCompiler`).
+    /// The text as given; it is parsed when the SWF is made.
+    pub swf: Option<String>,
     /// The dialect number when a flag set it explicitly (`Main`: `-AS3`,
     /// `-ES`, `-ES4` or `-<n>`). `None` = from [`Options::as3`]; see
     /// [`Options::effective_dialect`].
@@ -294,10 +298,11 @@ pub fn parse_main_args(args: &[String]) -> Result<MainInvocation, ArgError> {
                         }
                     } else if flag == "-swf" {
                         let v = next_arg(args, &mut i, flag)?;
+                        // `-g` means make it a debuggable SWF.
                         if v.contains("-g") {
                             opts.debug = true;
                         }
-                        opts.unsupported.push(format!("{flag} {v}"));
+                        opts.swf = Some(v.to_owned());
                     }
                 }
                 'e' => {
@@ -572,7 +577,7 @@ impl Options {
                 "-versioncheck" => opts.check_version = true,
                 "-swf" => {
                     let v = next_arg(&args, &mut i, a)?;
-                    opts.unsupported.push(format!("{a} {v}"));
+                    opts.swf = Some(v.to_owned());
                 }
                 _ => files.push(Source::new(a)),
             }
@@ -725,5 +730,23 @@ mod tests {
         // ScriptCompiler matches whole flags: `-md` is a file name there.
         let (_, files) = Options::from_script_compiler_args(&args("-md")).unwrap();
         assert_eq!(files, [Source::new("-md")]);
+    }
+
+    #[test]
+    fn swf_options_are_kept_as_given() {
+        // glacier's launcher/build.sh
+        let o = Options::from_main_args(&args(
+            "-AS3 -strict -import g.abc -in A.as -swf Launcher,950,600,30 Launcher.as",
+        ))
+        .unwrap();
+        assert_eq!(o.swf.as_deref(), Some("Launcher,950,600,30"));
+        assert!(!o.debug && o.unsupported.is_empty());
+        // `-g` anywhere in the value also turns on debug info.
+        let o = Options::from_main_args(&args("-swf A,1,1,-g x.as")).unwrap();
+        assert!(o.debug);
+        let (o, _) = Options::from_script_compiler_args(&args("-swf A,1,1,-g x.as")).unwrap();
+        assert_eq!(o.swf.as_deref(), Some("A,1,1,-g"));
+        // ScriptCompiler does not read `-g` there.
+        assert!(!o.debug);
     }
 }
