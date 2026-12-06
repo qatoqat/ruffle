@@ -18,6 +18,8 @@
 //! ```
 
 pub use asc_abc::{idx, jvm};
+/// The `--dump-slots` table (DESIGN.md §6.4, WP S).
+pub use asc_sema::dump_slots;
 /// asc.util.graph (moved to asc_sema: FlowAnalyzer uses it too).
 pub use asc_sema::tsort;
 
@@ -56,6 +58,9 @@ pub struct Output {
     /// summary (`ScriptCompiler`'s "… not resolved" and "Warning, unable to
     /// open file …", the circular-reference report), in order.
     pub log: Vec<String>,
+    /// With [`Options::dump_slots`]: the traits of every script and class,
+    /// read after FlowAnalyzer (the compile stops there; `abc` is empty).
+    pub slots: Option<dump_slots::SlotTable>,
 }
 
 /// A failed compilation: every diagnostic, in report order.
@@ -147,6 +152,8 @@ fn guarded<T>(
 struct Emitted {
     abc: Vec<u8>,
     out_path: Option<PathBuf>,
+    /// [`Output::slots`]
+    slots: Option<dump_slots::SlotTable>,
 }
 
 /// The end of every compile: resolve the diagnostics' locations, then
@@ -170,6 +177,7 @@ fn finish(
                 .collect(),
             out_path: e.out_path,
             log,
+            slots: e.slots,
         }),
         _ => Err(Failure {
             diagnostics: sess.diags.take(),
@@ -183,15 +191,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unported_drivers_fail_with_a_port_diagnostic() {
+    fn drivers_compile_an_empty_package() {
         let mut loader = MemLoader::new();
         loader.insert("a.as", "package {}");
         let opts = Options::default();
-        let f = compile(&opts, Source::new("a.as"), &loader).unwrap_err();
-        assert!(f.diagnostics.iter().any(Diagnostic::is_port_failure), "{f}");
-        assert!(f.to_string().contains("asc-rs: "), "{f}");
-        let f = compile_scripts(&opts, &[Source::new("a.as")], &loader).unwrap_err();
-        assert!(f.diagnostics.iter().any(Diagnostic::is_port_failure), "{f}");
+        let out = compile(&opts, Source::new("a.as"), &loader).unwrap();
+        assert!(!out.abc.is_empty());
+        let out = compile_scripts(&opts, &[Source::new("a.as")], &loader).unwrap();
+        assert!(!out.abc.is_empty());
+        // `-AS3` without `-import playerglobal.abc` has no AS3 namespace:
+        // Java's #1004, not a port failure.
+        let as3 = Options {
+            as3: true,
+            ..Options::default()
+        };
+        let f = compile(&as3, Source::new("a.as"), &loader).unwrap_err();
+        assert!(
+            !f.diagnostics.iter().any(Diagnostic::is_port_failure),
+            "{f}"
+        );
+        assert!(f.to_string().contains("Error #1004"), "{f}");
         assert!(Options::from_main_args(&["a.as".into()]).is_ok());
     }
 

@@ -532,13 +532,16 @@ pub fn instantiate_parameterized_type(cx: &mut Cx, pname: &QName) -> TypeId {
 
     // TODO (Java): allow for other parameterized types some day.
     let uninstantiated_generic = cx.vector_obj_type();
-    let _ = uninstantiated_generic;
-    // FlowAnalyzer.inheritClassSlotsStatic(cframe, iframe, uninstantiated_generic, cx)
-    // then cframe.copyInstantiationData(uninstantiated_generic): the FA helper
-    // is owned by WP F5 and not ported yet.
-    asc_abc::unported_panic!(
-        "FlowAnalyzer.java:5121 inheritClassSlotsStatic(TypeValue, ObjectValue, TypeValue, Context) (from TypeValue.instantiateParameterizedType)"
-    )
+
+    crate::passes::flow_analyzer::inherit_class_slots_static(
+        cx,
+        cframe,
+        iframe,
+        uninstantiated_generic,
+    );
+    copy_instantiation_data(cx.sema, cframe, uninstantiated_generic);
+
+    cframe
 }
 
 // Not ported: `TypeValue.init()/clear()` (empty statics), `build(Context,

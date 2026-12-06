@@ -125,8 +125,8 @@ pub struct CodeGenerator<'e> {
     pub traverse_binop_right_to_left: bool,
     /// `c_call_sequence`
     pub c_call_sequence: bool,
-    /// `case_exprs`
-    pub case_exprs: Vec<Vec<NodeId>>,
+    /// `case_exprs` (`null` entries are `default:` labels)
+    pub case_exprs: Vec<Vec<Option<NodeId>>>,
     /// `frame` (`null` before the first `pushStackFrame`)
     pub frame: Option<StackFrame>,
     /// `frames`
@@ -149,6 +149,10 @@ pub struct CodeGenerator<'e> {
     pub in_typeof: bool,
     /// `emitScriptNames`
     pub emit_script_names: bool,
+    /// `IncludeDirectiveNode.prev_cx` of the includes being generated,
+    /// innermost last (the node field is dropped, see
+    /// [`asc_syntax::ast::IncludeDirective`]).
+    pub include_switches: Vec<asc_sema::cx::FileSwitch>,
 }
 
 impl<'e> CodeGenerator<'e> {
@@ -172,6 +176,7 @@ impl<'e> CodeGenerator<'e> {
             is_ctor: false,
             in_typeof: false,
             emit_script_names: false,
+            include_switches: Vec::new(),
         }
     }
 }
@@ -310,8 +315,14 @@ impl CodeGenerator<'_> {
     /// Sets the emitter's source position from the node (`setPosition`).
     // java: CodeGenerator.java:4964 checkFeature(Context, Node)
     pub fn check_feature(&mut self, cx: &mut Cx, id: NodeId) -> bool {
-        let _ = id;
-        asc_sema::unported!(cx, "CodeGenerator.java:4964 checkFeature(Context, Node)" => true)
+        if let Some(input) = &cx.fs().input {
+            let pos = asc_syntax::ast::query::pos(cx.ast, id) as i32;
+            let line = input.get_ln_num(pos);
+            let col = input.get_col_pos(pos);
+            self.em.set_position(line, col, pos);
+        }
+
+        true //Evaluator::checkFeature(cx,node);
     }
 }
 
@@ -327,7 +338,7 @@ mod tests {
     use crate::emitter::AbcEmitter;
 
     #[test]
-    fn code_generator_dispatches_to_unported_arms() {
+    fn code_generator_dispatches_to_the_arms() {
         let mut sess = Session::new(Options::default());
         let f = sess.add_file(PathBuf::from("a.as"));
         let id = sess.ast.alloc(
@@ -345,8 +356,9 @@ mod tests {
         assert_eq!((em.ab.major_version, em.ab.minor_version), (46, 16));
         let mut cg = CodeGenerator::new(&mut em);
         assert!(cg.eval(&mut cx, id).is_none());
-        // checkFeature (stub) + the IdentifierNode arm.
-        assert_eq!(sess.diags.len(), 2);
-        assert!(sess.diags.iter().all(|d| d.is_port_failure()));
+        // No input: checkFeature sets no position; the IdentifierNode arm
+        // emits nothing.
+        assert_eq!(cg.em.ab.code.len(), 0);
+        assert_eq!(sess.diags.len(), 0);
     }
 }

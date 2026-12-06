@@ -28,12 +28,6 @@ use asc_sema::passes::constant::ConstantEvaluator;
 use asc_sema::passes::flow_analyzer::FlowAnalyzer;
 use asc_syntax::ast::StatementList;
 
-/// An entry point that is not available yet.
-// java: n/a — the Unported diagnostic of a not-yet-wired call
-fn missing(cx: &Cx, what: &str) -> Diagnostic {
-    Diagnostic::unported(Some(cx.file), None, what)
-}
-
 /// `new Parser(cx, in, filename, encoding, emit_doc_info,
 /// save_comment_nodes).parseProgram()`: parses `source` (the raw bytes of
 /// the input stream) in the current file of `cx` and returns the
@@ -227,19 +221,16 @@ pub(crate) fn include_statements(
 /// another file's global object `from` into `to` (ScriptCompiler).
 // java: ScriptCompiler.java:482 sortInheritance() (FlowAnalyzer.inheritSlots) + :744, :760
 pub(crate) fn inherit_slots(
-    fa: &mut FlowAnalyzer,
+    fa: &FlowAnalyzer,
     cx: &mut Cx,
     from: ObjId,
     to: ObjId,
     builder: BuilderId,
 ) -> Result<(), Diagnostic> {
-    let _ = (fa, from, to, builder);
-    // Wire to WP F5: `FlowAnalyzer::inherit_slots` (FlowAnalyzer.java:5592,
-    // in passes/flow_analyzer/inherit.rs).
-    Err(missing(
-        cx,
-        "FlowAnalyzer.java:5592 inheritSlots(ObjectValue, ObjectValue, Builder, Context) (WP F5)",
-    ))
+    // Java calls the static through the file's FlowAnalyzer instance.
+    let _ = fa;
+    asc_sema::passes::flow_analyzer::inherit_slots(cx, from, to, builder, false);
+    Ok(())
 }
 
 /// `ce.PreprocessDefinitionTypeInfo(cx, programNode)` (ScriptCompiler runs
@@ -250,11 +241,6 @@ pub(crate) fn preprocess_definition_type_info(
     cx: &mut Cx,
     program: NodeId,
 ) -> Result<(), Diagnostic> {
-    let _ = (ce, program);
-    // Wire to WP G1: `ConstantEvaluator::preprocess_definition_type_info`
-    // (ProgramNode overload, passes/constant/preprocess.rs).
-    Err(missing(
-        cx,
-        "ConstantEvaluator.java PreprocessDefinitionTypeInfo(Context, ProgramNode) (WP G1)",
-    ))
+    ce.preprocess_definition_type_info(cx, program);
+    Ok(())
 }

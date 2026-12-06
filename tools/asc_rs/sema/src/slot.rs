@@ -508,17 +508,72 @@ pub fn is_compatible(sema: &Sema, t1: Option<TypeId>, t2: Option<TypeId>) -> boo
 
 /// The unary overload for `t1`, or `0`.
 // java: Slot.java:268 dispatch(Context, TypeValue)
+///
+/// Order-independent: every key is a builtin type with its own `TYPE_*` bit
+/// (PORTING.md §1.3), so at most one key is compatible with `t1`.
 pub fn dispatch_unary(sema: &Sema, slot: SlotId, t1: Option<TypeId>) -> i32 {
-    let _ = (sema, slot, t1);
-    asc_abc::unported_panic!("Slot.java:268 dispatch(Context, TypeValue)")
+    let Some(overloads) = sema.slots[slot]
+        .aux()
+        .and_then(|a| a.unary_overloads.as_ref())
+    else {
+        return 0;
+    };
+    let mut found = None;
+    for (&t, &v) in overloads {
+        if Some(t) == t1 {
+            return v;
+        } else if is_compatible(sema, Some(t), t1) {
+            if found.is_some() {
+                return 0;
+            }
+            found = Some(v);
+        }
+    }
+    found.unwrap_or(0)
 }
 
 /// The binary overload for `(t1, t2)`, or `0`. Mutates: a miss records a
 /// `0` entry for `(t1, t2)` (Java behaviour, which changes later iteration).
 // java: Slot.java:313 dispatch(Context, TypeValue, TypeValue)
+///
+/// The first compatible `(i, j)` pair wins; PORTING.md §1.3 shows the result
+/// does not depend on Java's (identity-hash) iteration order, because only
+/// the inserted `0` entries can share a type bit.
 pub fn dispatch_binary(cx: &mut Cx, slot: SlotId, t1: TypeId, t2: TypeId) -> i32 {
-    let _ = (cx, slot, t1, t2);
-    asc_abc::unported_panic!("Slot.java:313 dispatch(Context, TypeValue, TypeValue)")
+    // (`i == null || t1 == null` cannot happen: both are non-null ids.)
+    if let Some(overloads) = cx.sema.slots[slot]
+        .aux()
+        .and_then(|a| a.binary_overloads.as_ref())
+    {
+        let mut hit = None;
+        for (&i, o) in overloads {
+            if is_compatible(cx.sema, Some(i), Some(t1))
+                && let Some((_, &v)) = o
+                    .iter()
+                    .find(|(j, _)| is_compatible(cx.sema, Some(**j), Some(t2)))
+            {
+                hit = Some(v);
+                break;
+            }
+        }
+        if let Some(v) = hit {
+            debug_assert!(
+                overloads
+                    .iter()
+                    .filter(|(i, _)| is_compatible(cx.sema, Some(**i), Some(t1)))
+                    .flat_map(|(_, o)| o.iter())
+                    .all(|(j, w)| *w == v || !is_compatible(cx.sema, Some(*j), Some(t2))),
+                "asc: order-sensitive binary overload (PORTING.md §1.3)"
+            );
+            return v;
+        }
+    }
+    // A miss records `t1 -> {t2: 0}` (or adds `t2: 0`), then reads it back.
+    let overloads = cx.sema.slots[slot]
+        .aux_mut()
+        .binary_overloads
+        .get_or_insert_with(IndexMap::new);
+    *overloads.entry(t1).or_default().entry(t2).or_insert(0)
 }
 
 #[cfg(test)]
@@ -589,5 +644,38 @@ mod tests {
         let bo = s.aux().and_then(|a| a.binary_overloads.as_ref()).unwrap();
         assert_eq!(bo.len(), 1);
         assert_eq!(bo[&t(0)].iter().collect::<Vec<_>>(), vec![(&t(2), &11)]);
+    }
+
+    #[test]
+    fn dispatch_picks_the_compatible_overload_and_records_misses() {
+        let mut sess = crate::session::Session::new(crate::session::Options::default());
+        let f = sess.add_file(std::path::PathBuf::from("t.as"));
+        let mut cx = sess.cx(f);
+        let (int, num, string) = (cx.int_type(), cx.number_type(), cx.string_type());
+        let s = cx.sema.slots.push(Slot::new_method(None, 1));
+        // No overloads: 0, and a binary miss records `t1 -> {t2: 0}`.
+        assert_eq!(dispatch_unary(cx.sema, s, Some(int)), 0);
+        assert_eq!(dispatch_binary(&mut cx, s, string, int), 0);
+        let bo = |cx: &Cx| {
+            cx.sema.slots[s]
+                .aux()
+                .unwrap()
+                .binary_overloads
+                .clone()
+                .unwrap()
+        };
+        assert_eq!(bo(&cx)[&string].get(&int), Some(&0));
+        cx.sema.slots[s].overload_unary(int, 7);
+        cx.sema.slots[s].overload_unary(num, 8);
+        assert_eq!(dispatch_unary(cx.sema, s, Some(int)), 7);
+        assert_eq!(dispatch_unary(cx.sema, s, Some(num)), 8);
+        assert_eq!(dispatch_unary(cx.sema, s, Some(string)), 0);
+        assert_eq!(dispatch_unary(cx.sema, s, None), 0);
+        cx.sema.slots[s].overload_binary(int, int, 9);
+        assert_eq!(dispatch_binary(&mut cx, s, int, int), 9);
+        // `int, Number` misses: the inner map of `int` gains `Number: 0`.
+        assert_eq!(dispatch_binary(&mut cx, s, int, num), 0);
+        assert_eq!(bo(&cx)[&int].len(), 2);
+        assert_eq!(dispatch_binary(&mut cx, s, int, int), 9);
     }
 }

@@ -222,6 +222,7 @@ Keep this table sorted by Java class. "R3" means merged into the plain name.
 | `ReferenceValue.getSlot/getType/getScopeIndex` | R3 |
 | `ReferenceValue.bindToSlot(cx, obj, q)` / `(cx, name, obj, q)` | R3: `bind_to_slot(cx, r, name, obj, q)` (the 3-argument form forwards `this.name`; confirmed at C0) |
 | `Slot.addMetadata(MetaDataNode)` / `(MetaData)` | `add_metadata_node` / `add_metadata` |
+| `ConstantEvaluator.PreprocessDefinitionTypeInfo(Context, ProgramNode)` / other node overloads; `checkClassInterfaceMethods`/`checkInterfaceInterfaceMethods(…, ObjectValue)` / `(…, TypeValue)` | `preprocess_definition_type_info` / `preprocess_definition_type_info_<node>` (R9; the two `ObjectList` overloads merge into `_list` by R3); plain name / `_cframe` (G1, C2) |
 | `TypeInfo.*` methods | free fns `ti_*`; `getName()` / `getName(Context)` → `ti_get_name` / `ti_get_name_cx`, **not** merged (whichever runs first fixes the cached name) (WP0c, C0) |
 
 ## 7. Statics, globals, singletons

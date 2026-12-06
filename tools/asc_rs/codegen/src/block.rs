@@ -118,7 +118,10 @@ pub struct ConstPools {
     pub ns: Pool<NsKey>,
     /// `constant_double_*`: `f64` bits after NaN canonicalisation.
     pub double: Pool<u64>,
-    /// `constant_uint_*`
+    /// `constant_uint_*`: the low 32 bits of the `uintValue()`. Java keys
+    /// on `Int(bytes, long)`; every `uintValue()` asc produces is either in
+    /// `0..2^28` (short form) or has its low 32 bits ≥ 2^28 (5-byte form,
+    /// which holds only the low 32 bits), so the key is injective.
     pub uint: Pool<u32>,
     /// `constant_int_*`
     pub int: Pool<i32>,
@@ -226,10 +229,12 @@ impl ActionBlock {
     /// "encode into `table[i]`, then call with a copy".
     // java: ActionBlockEmitter.java:407 ActionBlock.addBytesToTable(ObjectList<ByteList>, ByteList)
     pub fn add_bytes_to_table(table: &mut Vec<Vec<u8>>, bytes: Vec<u8>) -> i32 {
-        let _ = (table, bytes);
-        asc_abc::unported_panic!(
-            "ActionBlockEmitter.java:407 ActionBlock.addBytesToTable(ObjectList<ByteList>, ByteList)"
-        )
+        // See if these bytes are already in the table (first match wins).
+        if let Some(idx) = table.iter().position(|list| *list == bytes) {
+            return idx as i32 + 1;
+        }
+        table.push(bytes);
+        table.len() as i32
     }
 }
 
@@ -245,5 +250,18 @@ mod tests {
         assert_eq!(p.add(MnKey::RtqNameL { attr: false }), 1);
         assert_eq!(p.index_of(&MnKey::RtqNameL { attr: true }), Some(2));
         assert_eq!(p.len(), 2);
+    }
+
+    #[test]
+    fn add_bytes_to_table_finds_the_first_equal_entry() {
+        let mut t = vec![vec![1, 2], vec![3]];
+        assert_eq!(ActionBlock::add_bytes_to_table(&mut t, vec![3]), 2);
+        assert_eq!(ActionBlock::add_bytes_to_table(&mut t, vec![4]), 3);
+        // Java's aliasing idiom: encode into `t[i]` in place, then search
+        // with a copy; an earlier equal entry wins and nothing is appended.
+        t[2] = vec![1, 2];
+        let copy = t[2].clone();
+        assert_eq!(ActionBlock::add_bytes_to_table(&mut t, copy), 1);
+        assert_eq!(t.len(), 3);
     }
 }

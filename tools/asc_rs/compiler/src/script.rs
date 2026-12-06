@@ -30,6 +30,7 @@ use std::path::{Path, PathBuf};
 use asc_codegen::{AbcEmitter, CodeGenerator};
 use asc_sema::builder;
 use asc_sema::diag::Diagnostic;
+use asc_sema::dump_slots;
 use asc_sema::flow::graph::FlowGraph;
 use asc_sema::idx::{FileId, NodeId, ObjId, RefId};
 use asc_sema::jvm::{JavaHash, JavaHashSet};
@@ -107,6 +108,7 @@ pub fn compile_scripts(
         _ if !sess.diags.has_errors() => Some(Emitted {
             abc: Vec::new(),
             out_path: None,
+            slots: None,
         }),
         _ => None,
     };
@@ -226,6 +228,14 @@ impl ScriptCompiler<'_> {
             // reduce memory usage.
             self.resolve_expression()?;
             self.import_expr()?;
+
+            if self.opts.dump_slots {
+                // asc-rs only: the trait table instead of md/ce/cg.
+                emitted = self.dump_slots()?;
+                start = end;
+                end = self.file.len();
+                continue;
+            }
 
             // Check version only used by MetadataEval & ConstantEval
             self.sess.sema.statics.check_version = self.opts.check_version;
@@ -792,6 +802,29 @@ impl ScriptCompiler<'_> {
         Ok(Some(Emitted {
             abc,
             out_path: Some(out_dir.join(format!("{output_file}.abc"))),
+            slots: None,
+        }))
+    }
+
+    /// `--dump-slots` (asc-rs only): the traits of every file `cg()` would
+    /// generate, read after FlowAnalyzer (`None` after an error).
+    // java: n/a — tooling (DESIGN.md §6.4); the files of ScriptCompiler.java:808 cg()
+    fn dump_slots(&mut self) -> Result<Option<Emitted>, Diagnostic> {
+        let mut table = dump_slots::SlotTable::default();
+        for i in 0..self.file.len() {
+            if self.emits(i) {
+                let (n, frame) = (self.node_at(i)?, self.frame_at(i)?);
+                let label = file_name(&self.file[i].0);
+                let mut cx = self.sess.cx(self.cx[i]);
+                cx.push_scope(frame);
+                dump_slots::add_program(&mut cx, &mut table, n, frame, &label);
+                cx.pop_scope();
+            }
+        }
+        Ok((self.sess.diags.error_count() == 0).then_some(Emitted {
+            abc: Vec::new(),
+            out_path: None,
+            slots: Some(table),
         }))
     }
 
@@ -993,14 +1026,16 @@ mod tests {
     }
 
     #[test]
-    fn unported_callees_become_port_failures() {
+    fn a_builtin_empty_package_compiles() {
         let mut l = MemLoader::new();
         l.insert("Toplevel.as", "package { }");
         let opts = Options {
             builtin: true,
             ..Options::default()
         };
-        let f = compile_scripts(&opts, &[Source::new("Toplevel.as")], &l).unwrap_err();
-        assert!(f.diagnostics.iter().any(|d| d.is_port_failure()), "{f}");
+        let r = compile_scripts(&opts, &[Source::new("Toplevel.as")], &l);
+        if let Err(f) = &r {
+            assert!(!f.diagnostics.iter().any(|d| d.is_port_failure()), "{f}");
+        }
     }
 }

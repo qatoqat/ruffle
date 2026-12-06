@@ -31,6 +31,7 @@ use asc_sema::Cx;
 use asc_sema::builder;
 use asc_sema::cx::NO_POS;
 use asc_sema::diag::{Diagnostic, ErrorCode};
+use asc_sema::dump_slots;
 use asc_sema::flow::graph::FlowGraph;
 use asc_sema::idx::{FileId, NodeId, ObjId};
 use asc_sema::object;
@@ -102,6 +103,7 @@ pub fn parse_only(
         Ok(Emitted {
             abc: Vec::new(),
             out_path: None,
+            slots: None,
         })
     });
     finish(sess, parsed, Vec::new())
@@ -232,7 +234,7 @@ fn do_compile(
         object::new_built(&mut sess.cx(main_file), bui, None)
     };
 
-    compile_program(
+    let slots = compile_program(
         sess,
         opts,
         main_file,
@@ -244,10 +246,11 @@ fn do_compile(
         loader,
     )?;
 
-    if sess.diags.error_count() != 0 {
+    if sess.diags.error_count() != 0 || opts.dump_slots {
         return Ok(Emitted {
             abc: Vec::new(),
             out_path: None,
+            slots,
         });
     }
     let mut abc = emitter.emit();
@@ -255,6 +258,7 @@ fn do_compile(
         return Ok(Emitted {
             abc,
             out_path: None,
+            slots: None,
         });
     }
     if opts.optimize {
@@ -269,10 +273,12 @@ fn do_compile(
     Ok(Emitted {
         abc,
         out_path: Some(out_path),
+        slots: None,
     })
 }
 
-/// `Compiler.compile`: imports, parse, includes, then the passes.
+/// `Compiler.compile`: imports, parse, includes, then the passes. With
+/// `--dump-slots`, the trait table (the passes stop after FlowAnalyzer).
 // Mirrors Java's long parameter list (Zone F).
 #[allow(clippy::too_many_arguments)]
 // java: Compiler.java:80 compile(Context, ObjectValue, InputStream, String, String, ObjectList, String, String, ObjectList, boolean, boolean, boolean, boolean, boolean, boolean, boolean, boolean, ObjectList)
@@ -286,7 +292,7 @@ fn compile_program(
     source: &[u8],
     includes: &[(String, Vec<u8>)],
     loader: &dyn SourceLoader,
-) -> Result<(), Diagnostic> {
+) -> Result<Option<dump_slots::SlotTable>, Diagnostic> {
     // `-import`: each in its own Context.
     let mut imports = Vec::with_capacity(opts.imports.len());
     for import in &opts.imports {
@@ -365,16 +371,23 @@ fn compile_program(
     sess.ast.node_lists[pkgdefs] = sess.ast.nf.pkg_defs.clone();
 
     let mut cx = sess.cx(main_file);
-    run_passes(&mut cx, opts, emitter, node, filename);
+    let slots = run_passes(&mut cx, opts, emitter, node, filename);
     // Clean up.
     cx.pop_scope();
-    Ok(())
+    Ok(slots)
 }
 
 /// The analysis and generation passes of `Compiler.compile`, each gated on
-/// the session-wide error count.
+/// the session-wide error count. With `--dump-slots` they stop after
+/// FlowAnalyzer and return the trait table (asc-rs only).
 // java: Compiler.java:212 compile(…) (Analyze … Generate)
-fn run_passes(cx: &mut Cx, opts: &Options, emitter: &mut AbcEmitter, node: NodeId, filename: &str) {
+fn run_passes(
+    cx: &mut Cx,
+    opts: &Options,
+    emitter: &mut AbcEmitter,
+    node: NodeId,
+    filename: &str,
+) -> Option<dump_slots::SlotTable> {
     if cx.error_count() == 0 {
         let mut ce = ConfigurationEvaluator::new();
         ce.eval(cx, node);
@@ -387,6 +400,20 @@ fn run_passes(cx: &mut Cx, opts: &Options, emitter: &mut AbcEmitter, node: NodeI
         flower.eval(cx, node);
         // 2. ProgramNode.state == Else
         flower.eval(cx, node);
+    }
+    if opts.dump_slots {
+        return (cx.error_count() == 0).then(|| {
+            let mut table = dump_slots::SlotTable::default();
+            let global = cx.scope();
+            dump_slots::add_program(
+                cx,
+                &mut table,
+                node,
+                global,
+                &file_name(Path::new(filename)),
+            );
+            table
+        });
     }
     if cx.error_count() == 0 && opts.metadata {
         // `new MetaDataEvaluator(emit_debug_info)`
@@ -402,13 +429,13 @@ fn run_passes(cx: &mut Cx, opts: &Options, emitter: &mut AbcEmitter, node: NodeI
         let mut generator = CodeGenerator::new(emitter);
         generator.eval(cx, node);
     }
+    None
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::MemLoader;
-    use asc_sema::diag::DiagCode;
 
     #[test]
     fn a_missing_main_file_is_reported_as_main_does() {
@@ -446,17 +473,11 @@ mod tests {
     }
 
     #[test]
-    fn unported_callees_become_port_failures() {
+    fn an_empty_package_compiles_to_an_abc() {
         let mut l = MemLoader::new();
         l.insert("Test.as", "package { }");
-        let f = compile(&Options::default(), Source::new("Test.as"), &l).unwrap_err();
-        // An unported callee (or an ICE in a half-ported one) somewhere on
-        // the way; never a silent success.
-        let last = f.diagnostics.last().unwrap();
-        assert!(
-            matches!(last.code, DiagCode::Unported | DiagCode::Ice),
-            "{f}"
-        );
+        let out = compile(&Options::default(), Source::new("Test.as"), &l).unwrap();
+        assert!(!out.abc.is_empty());
     }
 
     #[test]

@@ -26,6 +26,7 @@ pub mod api_versions;
 pub mod builder;
 pub mod builtins;
 pub mod cx;
+pub mod dump_slots;
 pub mod flow;
 pub mod metadata;
 pub mod names;

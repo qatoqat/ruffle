@@ -811,7 +811,9 @@ pub fn to_multi_name(sema: &Sema, atoms: &crate::idx::Interner, r: RefId) -> Str
 // java: ReferenceValue.java:799 isConfigRef()
 pub fn is_config_ref(sema: &Sema, r: RefId) -> bool {
     match sema.ns_sets.get(sema.refs[r].namespaces) {
-        [ns] => sema.ns_data(*ns).config_ns,
+        // Java's virtual isConfigNS(): a plain ObjectValue qualifier answers
+        // false (ObjectValue.java:922) instead of failing the cast.
+        [ns] => crate::object::is_config_ns(sema, ns.obj()),
         _ => false,
     }
 }
@@ -1047,5 +1049,29 @@ mod tests {
         cx.sema.ns_data_mut(config).config_ns = true;
         let rc = new_single_ns(&mut cx, None, int, config, get);
         assert!(is_config_ref(cx.sema, rc));
+    }
+
+    #[test]
+    fn multi_name_prints_the_namespace_values_as_a_java_list() {
+        // ScriptCompiler's "… not resolved" line starts with this.
+        let (mut sess, f) = session();
+        let cx = sess.cx(f);
+        let pkg = cx.sema.new_namespace(NsKind::Public);
+        let v = cx.atoms.intern("flash.display");
+        crate::object::set_value(cx.sema, pkg.obj(), v);
+        let public = cx.sema.new_namespace(NsKind::Public);
+        let sprite = cx.atoms.intern("Sprite");
+        let rv = new_single_ns_in(cx.sema, None, sprite, pkg, 0);
+        assert_eq!(
+            to_multi_name(cx.sema, cx.atoms, rv),
+            "[flash.display]::Sprite"
+        );
+        cx.sema.refs[rv].namespaces = cx.sema.ns_sets.intern(&[pkg, public]);
+        assert_eq!(
+            to_multi_name(cx.sema, cx.atoms, rv),
+            "[flash.display, ]::Sprite"
+        );
+        cx.sema.refs[rv].namespaces = cx.sema.ns_sets.intern(&[]);
+        assert_eq!(to_multi_name(cx.sema, cx.atoms, rv), "[]::Sprite");
     }
 }

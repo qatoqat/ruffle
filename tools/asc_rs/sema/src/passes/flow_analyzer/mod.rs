@@ -21,6 +21,12 @@ mod program;
 mod stmt;
 mod vars;
 
+/// The Java statics `FlowAnalyzer.inheritClassSlotsStatic` (also called by
+/// `TypeValue.instantiateParameterizedType`) and `inheritSlots` (also called
+/// by the ScriptCompiler driver); WP F5.
+pub use inherit::{inherit_class_slots_static, inherit_slots};
+
+use asc_syntax::ast::query::{self, ScopeBuilder};
 use asc_syntax::ast::{EvalOverload, NodeTag};
 
 use crate::Cx;
@@ -28,8 +34,9 @@ use crate::idx::NodeId;
 
 use indexmap::IndexSet;
 
+use crate::builder::BuilderTag;
 use crate::flow::graph::FlowGraph;
-use crate::idx::{Atom, ObjId, RefId, TypeInfoId};
+use crate::idx::{Atom, BuilderId, ObjId, RefId, TypeInfoId};
 use crate::names::Names;
 use crate::namespace::NsId;
 use crate::passes::EmitState;
@@ -55,8 +62,9 @@ pub const STATIC: &str = "static";
 /// expressions of the `switch` being analysed.
 #[derive(Clone, Debug, Default)]
 pub struct CaseList {
-    /// The list itself (Java `extends ObjectList<Node>`).
-    pub exprs: Vec<NodeId>,
+    /// The list itself (Java `extends ObjectList<Node>`); `None` is the
+    /// `null` entry of a `default:` label.
+    pub exprs: Vec<Option<NodeId>>,
     /// `hasDefault`
     pub has_default: bool,
 }
@@ -169,6 +177,10 @@ pub struct FlowAnalyzer {
     pub inside_switch: i32,
     /// `inside_loop`
     pub inside_loop: i32,
+    /// `IncludeDirectiveNode.prev_cx` of the includes being analysed,
+    /// innermost last (the `include` arm pushes on the opening directive and
+    /// pops on the closing one; WP F5).
+    pub include_prev_cx: Vec<crate::cx::FileSwitch>,
 }
 
 impl FlowAnalyzer {
@@ -223,6 +235,7 @@ impl FlowAnalyzer {
             loop_index: 0,
             inside_switch: 0,
             inside_loop: 0,
+            include_prev_cx: Vec::new(),
         }
     }
 }
@@ -467,5 +480,59 @@ impl FlowAnalyzer {
         );
         self.es.doing_class = false;
         self.fg.es.doing_class = false;
+    }
+}
+
+/// FlowAnalyzer helpers shared by several work packages (F3–F5).
+impl FlowAnalyzer {
+    /// `cx.scope().builder` as `Node.initializerStatement` tests it.
+    // java: n/a — the `cx.scope().builder instanceof …` tests of the initializerStatement overrides
+    pub(super) fn scope_builder_kind(cx: &Cx) -> ScopeBuilder {
+        let scope = cx.scope();
+        match cx.sema.objects[scope]
+            .builder
+            .map(|b| cx.sema.builder_tag(b))
+        {
+            Some(BuilderTag::Activation | BuilderTag::Catch) => ScopeBuilder::Activation,
+            Some(BuilderTag::Class | BuilderTag::Instance) => ScopeBuilder::ClassOrInstance,
+            _ => ScopeBuilder::Other,
+        }
+    }
+
+    /// `node.initializerStatement(cx)` with the session's NodeFactory.
+    // java: Node.java:280 initializerStatement(Context) (virtual call with cx)
+    pub(super) fn initializer_statement(cx: &mut Cx, node: NodeId) -> NodeId {
+        let scope = Self::scope_builder_kind(cx);
+        cx.nf(|nf| query::initializer_statement(nf, node, scope))
+    }
+
+    /// The innermost `ClassBuilder` on the scope chain.
+    // java: FlowAnalyzer.java:6225 classBuilderOnScopeChain(Context)
+    pub(super) fn class_builder_on_scope_chain(cx: &Cx) -> Option<BuilderId> {
+        cx.get_scopes().iter().rev().find_map(|&scope| {
+            cx.sema.objects[scope]
+                .builder
+                .filter(|&b| cx.sema.builder_tag(b) == BuilderTag::Class)
+        })
+    }
+
+    /// The innermost scope whose builder has a register offset (not a
+    /// catch or `with` scope).
+    // java: FlowAnalyzer.java:6472 getVariableDefinitionScope(Context)
+    pub(super) fn get_variable_definition_scope(cx: &Cx) -> Option<ObjId> {
+        cx.get_scopes().iter().rev().copied().find(|&scope| {
+            let bui = cx.sema.objects[scope]
+                .builder
+                .expect("asc: NPE: scope without a builder in getVariableDefinitionScope");
+            cx.sema.builders[bui].has_register_offset()
+        })
+    }
+
+    /// `xxx_unresolved_sets.last().addAll(unresolved)` (Java does not clear
+    /// `unresolved` here; callers do).
+    // java: n/a — `Set.addAll` of `unresolved` into the top of an unresolved-set stack
+    pub(super) fn add_all_unresolved(&self, cx: &mut Cx, set: Option<RefSetId>) {
+        let set = set.expect("asc: NPE: empty unresolved-set stack");
+        cx.ast.ref_sets[set].extend(self.unresolved.iter().copied());
     }
 }

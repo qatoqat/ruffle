@@ -372,8 +372,11 @@ impl<W: Write> Writer<W> {
     fn write_metadata(&mut self, metadata: &Metadata) -> Result<()> {
         self.write_index(metadata.name)?;
         self.write_u30(metadata.items.len() as u32)?;
+        // All keys, then all values (as the reader and Flash expect).
         for item in &metadata.items {
             self.write_index(item.key)?;
+        }
+        for item in &metadata.items {
             self.write_index(item.value)?;
         }
         Ok(())
@@ -972,6 +975,37 @@ pub mod tests {
                 "Incorrectly written ABC.\nWritten:\n{out:?}\n\nExpected:\n{bytes:?}",
             );
         }
+    }
+
+    #[test]
+    fn write_metadata_keys_then_values() {
+        let metadata = Metadata {
+            name: Index::new(1),
+            items: vec![
+                MetadataItem {
+                    key: Index::new(2),
+                    value: Index::new(3),
+                },
+                MetadataItem {
+                    key: Index::new(4),
+                    value: Index::new(5),
+                },
+            ],
+        };
+        let mut out = vec![];
+        Writer::new(&mut out).write_metadata(&metadata).unwrap();
+        assert_eq!(out, [1, 2, 2, 4, 3, 5]);
+
+        // And the reader gives back the same items.
+        let (_, abc_file, _) = test_data::avm2_tests().into_iter().next().unwrap();
+        let abc_file = AbcFile {
+            metadata: vec![metadata],
+            ..abc_file
+        };
+        let mut out = vec![];
+        Writer::new(&mut out).write(abc_file.clone()).unwrap();
+        let read = crate::avm2::read::Reader::new(&out).read().unwrap();
+        assert_eq!(read.metadata, abc_file.metadata);
     }
 
     #[test]

@@ -383,10 +383,11 @@ impl QName {
 /// Value-level dispatch of the Java `Value` virtuals (`getValue`, `getType`,
 /// …) to `ObjectValue`/`TypeValue`/`ReferenceValue`.
 pub mod dispatch {
-    use super::Value;
+    use super::{ObjKind, Value};
     use crate::cx::Cx;
-    use crate::idx::{Atom, TypeInfoId};
+    use crate::idx::{Atom, Interner, TypeInfoId};
     use crate::session::Sema;
+    use crate::types::TypeId;
 
     // java: Value.java:46 getValue(Context)
     pub fn get_value(cx: &mut Cx, v: Value) -> Option<Value> {
@@ -417,10 +418,14 @@ pub mod dispatch {
         }
     }
 
-    // java: Value.java:71 booleanValue()
-    pub fn boolean_value(sema: &Sema, v: Value) -> bool {
-        let _ = (sema, v);
-        asc_abc::unported_panic!("Value.java:71 booleanValue()")
+    /// `ObjectValue.booleanValue()` (`getValue().equals("true")`, through a
+    /// wrapper); `ReferenceValue` keeps `Value`'s `false`.
+    // java: Value.java:71 booleanValue() + ObjectValue.java:877
+    pub fn boolean_value(sema: &Sema, atoms: &Interner, v: Value) -> bool {
+        match v {
+            Value::Obj(o) => crate::object::boolean_value(sema, atoms, o),
+            Value::Ref(_) => false,
+        }
     }
 
     /// `ObjectValue.hasValue()` (`HAS_VALUE`); a reference has none.
@@ -432,9 +437,83 @@ pub mod dispatch {
         }
     }
 
-    // java: Value.java:76 getPrintableName()
-    pub fn get_printable_name(sema: &Sema, v: Value) -> Atom {
-        let _ = (sema, v);
-        asc_abc::unported_panic!("Value.java:76 getPrintableName()")
+    /// Only `TypeValue` overrides it (its name). Every other value prints
+    /// `Object.toString()`, `<class>@<identity hash>`; the hash is printed
+    /// as `0`. `ObjectValueWrapper` does not forward it, so a wrapped type
+    /// prints the wrapper.
+    // java: Value.java:76 getPrintableName() + TypeValue.java:242
+    pub fn get_printable_name(sema: &Sema, atoms: &mut Interner, v: Value) -> Atom {
+        let class = match v {
+            Value::Obj(o) => match &sema.objects[o].kind {
+                ObjKind::Type(_) => return crate::types::get_printable_name(sema, TypeId(o)),
+                ObjKind::Plain => "ObjectValue",
+                ObjKind::Namespace(n) if n.unresolved.is_some() => "UnresolvedNamespace",
+                ObjKind::Namespace(_) => "NamespaceValue",
+                ObjKind::Wrapper(_) => "ObjectValueWrapper",
+            },
+            Value::Ref(_) => "ReferenceValue",
+        };
+        // NONDET-IN-JAVA: `Object.hashCode()` is the identity hash. No
+        // caller reaches this (the only one passes a coercion's TypeValue).
+        atoms.intern(&format!("macromedia.asc.semantics.{class}@0"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Value;
+    use super::dispatch::{boolean_value, get_printable_name};
+    use crate::namespace::NsKind;
+    use crate::object;
+    use crate::session::{Options, Session};
+    use std::path::PathBuf;
+
+    #[test]
+    fn boolean_value_reads_the_value_through_wrappers_and_refs_are_false() {
+        let mut sess = Session::new(Options::default());
+        let f = sess.add_file(PathBuf::from("t.as"));
+        let cx = sess.cx(f);
+        let ob = object::new_plain(cx.sema);
+        assert!(!boolean_value(cx.sema, cx.atoms, Value::Obj(ob)));
+        let t = cx.atoms.intern("true");
+        object::set_value(cx.sema, ob, t);
+        assert!(boolean_value(cx.sema, cx.atoms, Value::Obj(ob)));
+        let w = object::new_wrapper(cx.sema, ob);
+        assert!(boolean_value(cx.sema, cx.atoms, Value::Obj(w)));
+        let tt = cx.atoms.intern("True");
+        object::set_value(cx.sema, ob, tt);
+        assert!(!boolean_value(cx.sema, cx.atoms, Value::Obj(w)));
+
+        let ns = cx.sema.new_namespace(NsKind::Public);
+        let x = cx.atoms.intern("x");
+        let r = crate::reference::new_single_ns_in(cx.sema, None, x, ns, 0);
+        assert!(!boolean_value(cx.sema, cx.atoms, Value::Ref(r)));
+    }
+
+    #[test]
+    fn printable_name_is_the_type_name_else_the_java_class() {
+        let mut sess = Session::new(Options::default());
+        let f = sess.add_file(PathBuf::from("t.as"));
+        let mut cx = sess.cx(f);
+        let int = cx.int_type();
+        let a = get_printable_name(cx.sema, cx.atoms, Value::Obj(int.obj()));
+        assert_eq!(cx.atoms.str(a), "int");
+
+        let w = object::new_wrapper(cx.sema, int.obj());
+        let a = get_printable_name(cx.sema, cx.atoms, Value::Obj(w));
+        assert_eq!(
+            cx.atoms.str(a),
+            "macromedia.asc.semantics.ObjectValueWrapper@0"
+        );
+        let ob = object::new_plain(cx.sema);
+        let a = get_printable_name(cx.sema, cx.atoms, Value::Obj(ob));
+        assert_eq!(cx.atoms.str(a), "macromedia.asc.semantics.ObjectValue@0");
+        let ns = cx.sema.new_namespace(NsKind::Public);
+        let a = get_printable_name(cx.sema, cx.atoms, Value::Obj(ns.obj()));
+        assert_eq!(cx.atoms.str(a), "macromedia.asc.semantics.NamespaceValue@0");
+        let x = cx.atoms.intern("x");
+        let r = crate::reference::new_single_ns_in(cx.sema, None, x, ns, 0);
+        let a = get_printable_name(cx.sema, cx.atoms, Value::Ref(r));
+        assert_eq!(cx.atoms.str(a), "macromedia.asc.semantics.ReferenceValue@0");
     }
 }

@@ -35,6 +35,11 @@ struct RuffleTestOpts {
     /// Ignore tests that are known to be failing
     #[clap(long, default_value = "compile-silently")]
     compile_mode: CompileMode,
+
+    /// Look for tests under this directory instead of `tests/swfs`
+    /// (asc-rs' corpus runner runs a test on a copy holding its own SWF)
+    #[clap(long)]
+    root_dir: Option<PathBuf>,
 }
 
 fn main() {
@@ -73,11 +78,15 @@ fn main() {
     let mut runner = FsTestsRunner::new();
     let is_listing_only = Arguments::from_args().list;
 
+    let root_dir = ruffle_test_opts
+        .root_dir
+        .clone()
+        .unwrap_or_else(|| PathBuf::from("tests/swfs"));
     let env_clone = env.clone();
     runner
         .with_args_from_libtest_mimic()
         .with_descriptor_name(Cow::Borrowed(TEST_TOML_NAME))
-        .with_root_dir(PathBuf::from("tests/swfs"))
+        .with_root_dir(root_dir)
         .with_test_loader(Box::new(move |params, register_trial| {
             for test in load_test_dir(&params.test_dir, params.test_name) {
                 let trial = trial_for_test(&env_clone, &ruffle_test_opts, test, is_listing_only);

@@ -23,6 +23,15 @@ impl NsId {
     pub fn obj(self) -> ObjId {
         self.0
     }
+
+    /// An element of a Java `Namespaces` list (an `ObjectList<ObjectValue>`,
+    /// such as the AST's shared `ns_lists` or `QualifiedExpressionNode.nss`)
+    /// used as a qualifier. Unchecked, like the Java list: a plain
+    /// `ObjectValue` in it answers `NS_PUBLIC` ([`Sema::ns_kind`]).
+    // java: n/a — Namespaces elements are ObjectValues (for crates outside asc_sema)
+    pub fn from_qualifier(o: ObjId) -> NsId {
+        NsId(o)
+    }
 }
 
 /// `Context.NS_*` (Java `byte`). The discriminants are the Java values; the

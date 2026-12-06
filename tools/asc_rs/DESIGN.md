@@ -911,6 +911,12 @@ so the first front-end output is diffed with a proven optimizer and a proven dif
 - **Levels.** L0 parses · L1 sema clean · L2 our SWF passes the test in Ruffle · L3 structurally
   equal ignoring pool order · L4 byte-identical.
 - **Ratchet.** `tools/asc_rs/CORPUS.md` + `corpus.toml` (item → level). CI fails on any drop.
+- **Profiles.** Run the runner in `dev` or `ci` (`--profile ci`). The workspace `release` profile
+  has `panic = "abort"`, so `catch_unwind` cannot isolate a panicking item there.
+- **L2.** `--l2-cmd "tools/asc_rs/scripts/l2_ruffle_test.sh <bin>"`, where `<bin>` is printed by
+  `cargo test -p tests --test tests --no-run` (the runner's `--root-dir` option points the
+  regression tests at the copies). An ignored test does not count; the 18 no-reference items
+  are all image/stage3d tests, ignored unless the test binary is built with a renderer.
 - **Extra parser corpus**: flex-sdk `frameworks/**/*.as`, if available locally. It is not in the
   current checkout, so this is optional.
 
@@ -926,6 +932,8 @@ so the first front-end output is diffed with a proven optimizer and a proven dif
 `asc --dump-slots` prints `object, name, ns, kind, slot_id, disp_id, var_index` in trait order.
 `abcdiff --slots` extracts the same table from the reference ABC. A match localises FlowAnalyzer
 and builder bugs without CodeGenerator.
+`abcdiff --slots-diff OURS REF` compares two tables; `asc-slots [--filter S | --all]` runs the
+oracle over the corpus (playerglobal by default; also `abcdiff/tests/slots.rs`).
 
 ### 6.5 Triage
 1. **Ladder.** A failure at L0/L1 is a front-end bug, routed by the pass named in the diagnostic
@@ -1145,3 +1153,83 @@ as errors and map to `kError_InternalError`; `Diagnostic::is_port_failure` tells
   skips metadata until fixed. `ruffle_core`'s `debug_ui/avm2.rs` does not build at this base
   (pre-existing, unrelated).
 - L2 needs a test-runner root override (WP-X) before `--l2-cmd` can be used.
+
+### 9.2 C2 integration record (end of phase 2)
+
+**Checkpoints.** Measured on the integrated tree (branch `asc-rs`): `cargo clippy --all-targets
+-D warnings` on the seven asc_rs crates, every asc_rs test (no `#[ignore]` left except the
+optimizer-fixpoint bench), `cargo xtask lint-asc` (0 findings), `swf` `avm2::write` tests and
+`cargo check -p tests --test tests` are green.
+- **C2** holds: `avm2/uncaught_error_basic` is L4 (byte-identical).
+- **C3** holds: `asc-slots --all` matches on all 149 items with a reference, playerglobal on
+  5622/5622 traits.
+- **Corpus**: **L4 149**, L1 18, L0 0, fail 0. Every item with a valid reference is
+  byte-identical, playerglobal included. The 18 L1 items have no reference (unknown
+  `source_sha256`); they compile clean, and L2 cannot be scored for them yet (their regression
+  tests need a renderer, see §6.2).
+
+**Integrator changes.**
+- D1/D2: `slot::dispatch_unary`/`dispatch_binary` (Slot.java:268/:313) ported (the blocker of
+  146 items): first compatible key, a binary miss records `t1 → {t2: 0}`, and a `debug_assert!`
+  checks PORTING.md §1.3's order-independence claim (it holds on the whole corpus). G2's five
+  ignored tests and I3's eight now run.
+- D3: `reference::is_config_ref` uses `object::is_config_ns` (Java's virtual `isConfigNS()` is
+  false for a plain `ObjectValue`; it used to panic on the cast).
+- H3: `StoreDefaultValue` pushes a `noType` slot's namespace value through
+  `NsId::from_qualifier`: `cx.isNamespace` accepts the builtins' plain-object internal namespace
+  (§9.1), and Java's `PushNamespace` takes an `ObjectValue` (it was an ICE on
+  `stage3d/sampler_odd_size`).
+- K: the three driver tests that expected `package {}` to be unported now check that it
+  compiles (and that `-AS3` without the builtins reports Java's #1004, not a port failure).
+
+**Accepted interface changes (non-additive ones signed off here).**
+- F3: `FlowAnalyzer` `CaseList.exprs` and H3: `CodeGenerator.case_exprs` are
+  `Vec<Option<NodeId>>` (Java stores `null` for `default:`).
+- I4: `AbcEmitter::catch(cx, ty, name: Option<&QName>)` (CodeGenerator.java:3396 passes `null`).
+- K2: `value::dispatch::boolean_value` / `get_printable_name` take the interner.
+- F5: `hooks::inherit_slots` takes `&FlowAnalyzer`; `types::instantiate_parameterized_type`
+  returns the instance. S: `Options::dump_slots`, `Output::slots`, `asc --dump-slots`.
+- Additive: `include_prev`/`include_prev_cx`/`include_switches` on MetaDataEvaluator,
+  FlowAnalyzer, ConstantEvaluator and CodeGenerator (stand-ins for
+  `IncludeDirectiveNode.prev_cx`); `passes::{this_ctx, super_ctx}`; `NsId::from_qualifier`
+  (unchecked view of a Java `Namespaces` element); `AbcEmitter::add_utf8`,
+  `add_metadata_info_opt`; `CodeGenerator::if_` (H1, the only port of `If(Context, Node)`);
+  `isClassInitializerReference` is ported once, as a free fn in `generator/member_call.rs`.
+
+**Accepted deviations.**
+- `Context cx = node.cx` is modelled by switching `cx.file` to the node's file and back
+  (`with_node_cx`/`switch_to_node_cx`/`FileGuard`), not by `switchToContext`. It differs only for
+  a main-file node evaluated while an include is active; not seen in the corpus.
+- Java shares some lists by reference where the port copies: `slot.setTypes(list)` with the
+  `ParameterListNode`, a slot's `types`/`decl_styles` with an argument list's
+  `expected_types`/`decl_styles`, `fexpr.namespace_ids` (F4 mirrors the appends). No reader can
+  observe the difference (G1/G3 notes in the module docs).
+- `getRegisterOffset` exists on both CodeGenerator (H3) and the emitter; H1/H2 call the
+  emitter's. The bodies are identical (CodeGenerator.java:4948, ActionBlockEmitter.java:8447).
+- Empty `Vec`/slice stands for Java `null` for `add_metadata` results, `trait_info` metadata and
+  `finish_method`'s `arg_names` (a 0-item `ParameterListNode` would set METHOD_HASPARAMNAMES in
+  Java; the parser never builds one).
+- A metadata entry with a null id and no values is keyed `"null"` (I2); QualifiedIdentifier
+  with no namespace found interns an empty set instead of `[null]` (F2). Both only after an
+  error has already been reported or on inputs no compile reaches.
+- Java NPE/ClassCastException/IndexOutOfBounds sites are `expect("asc: …")` panics (F8),
+  reported as ICEs.
+
+**Closed from §9.1.** The swf metadata write order (K2; abcdiff's re-encode check covers
+metadata again), the L2 test-runner root override (K2), D1's `boolean_value`/
+`get_printable_name` (K2), F5's `inheritClassSlotsStatic`/`inheritSlots`, G1's
+`PreprocessDefinitionTypeInfo`, the `rch_bits` alias (G3's `reset_rch_bits`), I1/I2's use of
+`api_versions`/`EmitUnit::lookup_*`, E's metadata items. The lazy `noType`/`intType` question is
+closed without a change: C3 matches on playerglobal and every reference (S).
+
+**Open, with owners.**
+- D4: `api_versions::parse_int` panics on non-ASCII digits in `[Version(n)]`.
+- Decimal (`use decimal`, `TYPE_decimal`) stays `unported` (non-goal).
+- S/K: the lazy-types corner case (ScriptCompiler whose first file is an `-import`ed `.as` with
+  its own emitter) would need a non-additive FactoryHost callback; no caller does this.
+- S: `--dump-slots` strips API version marks and compares private namespaces by kind only.
+- WP-X/L: score L2 for the 18 no-reference items (renderer-enabled test binary) and the glacier
+  launcher; M2 (playerglobal byte-identical) is already met by the corpus.
+- H3/I4: coverage of switch, finally, `with`, labeled break/continue, interfaces, deferred
+  base classes and `-d` debug info by the L4 items is unmeasured (phase-2 agents saw none of
+  them reach codegen before `Slot.dispatch` landed); es4_nullability is unreachable (Statics).

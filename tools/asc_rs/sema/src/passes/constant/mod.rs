@@ -56,6 +56,10 @@ pub struct ConstantEvaluator {
     pub super_context: Vec<i32>,
     /// `typeInfoPreprocessing_complete`
     pub type_info_preprocessing_complete: bool,
+    /// `IncludeDirectiveNode.prev_cx` of the includes being evaluated, innermost
+    /// last: what `Cx::leave_file` needs when the directive is visited the
+    /// second time (WP G1, `defs.rs`).
+    pub include_switches: Vec<crate::cx::FileSwitch>,
 }
 
 impl ConstantEvaluator {
@@ -75,6 +79,7 @@ impl ConstantEvaluator {
             this_contexts: Vec::new(),
             super_context: Vec::new(),
             type_info_preprocessing_complete: false,
+            include_switches: Vec::new(),
         }
     }
 }
@@ -210,11 +215,6 @@ impl ConstantEvaluator {
         }
     }
 
-    /// At a leader (a node whose block differs from the current one), reset
-    /// `rch_bits` to the block's `in_bits`.
-    // java: ConstantEvaluator.java:91 checkFeature(Context, Node)
-    pub fn check_feature(&mut self, cx: &mut Cx, id: NodeId) -> bool {
-        let _ = id;
-        crate::unported!(cx, "ConstantEvaluator.java:91 checkFeature(Context, Node)" => true)
-    }
+    // `checkFeature` (ConstantEvaluator.java:91) is in `dataflow.rs`, with
+    // the `rch_bits` alias of `block.in_bits` it sets up.
 }

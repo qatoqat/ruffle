@@ -14,6 +14,10 @@
 //! `ScriptCompiler` writes `<outdir>/<out>.abc` and prints `<out>: N` and
 //! `Files: N Time: Tms`. On top of that, asc-rs exits 1 when the port itself
 //! failed (an `unported` or internal error) and 101 on a panic.
+//!
+//! `--dump-slots` (anywhere on the line, asc-rs only) stops each compile
+//! after FlowAnalyzer and prints the trait table to stdout instead of
+//! writing an ABC (DESIGN.md §6.4; compare it with `abcdiff --slots-diff`).
 
 use std::fs::File;
 use std::io::{self, Write};
@@ -40,6 +44,10 @@ Usage:
 Options are those of `java -jar asc.jar` (Main; note that Main ignores
 `-optimize`, only `-o` optimizes) and of macromedia.asc.embedding.ScriptCompiler.
 `asc -h` prints asc's own help.
+
+  --dump-slots   (asc-rs only) stop after FlowAnalyzer and print the trait
+                 table (object, name, ns, kind, slot_id, disp_id, var_index)
+                 to stdout instead of writing the ABC
 ";
 
 /// How the process ends, worst first wins.
@@ -62,19 +70,32 @@ impl Status {
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--help") {
         print!("{USAGE}");
         return ExitCode::SUCCESS;
     }
+    let dump_slots = args.iter().any(|a| a == "--dump-slots");
+    args.retain(|a| a != "--dump-slots");
     match args.split_first() {
-        Some((first, rest)) if first == "--script-compiler" => script_compiler(rest),
-        _ => main_compiler(&args),
+        Some((first, rest)) if first == "--script-compiler" => script_compiler(rest, dump_slots),
+        _ => main_compiler(&args, dump_slots),
+    }
+}
+
+/// Prints `out`'s trait table (`--dump-slots`); `false` when there is none.
+fn print_slots(out: &Output) -> bool {
+    match &out.slots {
+        Some(table) => {
+            print!("{}", table.render());
+            true
+        }
+        None => false,
     }
 }
 
 /// `java -jar asc.jar <args>`.
-fn main_compiler(args: &[String]) -> ExitCode {
+fn main_compiler(args: &[String], dump_slots: bool) -> ExitCode {
     let inv = match parse_main_args(args) {
         Ok(inv) => inv,
         Err(e) => {
@@ -101,7 +122,8 @@ fn main_compiler(args: &[String]) -> ExitCode {
                 Err(e) => eprintln!("asc-rs: cannot write {logfile}: {e}"),
             }
         }
-        let opts = job.opts.clone();
+        let mut opts = job.opts.clone();
+        opts.dump_slots = dump_slots;
         let main = job.main.clone();
         let result = run_on_compiler_stack(move || compile(&opts, main, &FsLoader));
         let s = match result {
@@ -112,6 +134,10 @@ fn main_compiler(args: &[String]) -> ExitCode {
                     panic_message(&*p)
                 );
                 Status::Panic
+            }
+            Ok(Ok(out)) if print_slots(&out) => {
+                let _ = err.write_all(render_all(&out.warnings, RenderStyle::Main).as_bytes());
+                Status::Ok
             }
             Ok(Ok(out)) => main_success(&mut *err, &job.opts, &out),
             Ok(Err(f)) => main_failure(&mut *err, &f),
@@ -179,14 +205,15 @@ fn port_status(f: &Failure) -> Status {
 }
 
 /// `java -cp asc.jar macromedia.asc.embedding.ScriptCompiler <args>`.
-fn script_compiler(args: &[String]) -> ExitCode {
-    let (opts, files) = match Options::from_script_compiler_args(args) {
+fn script_compiler(args: &[String], dump_slots: bool) -> ExitCode {
+    let (mut opts, files) = match Options::from_script_compiler_args(args) {
         Ok(x) => x,
         Err(e) => {
             eprintln!("{e}");
             return ExitCode::FAILURE;
         }
     };
+    opts.dump_slots = dump_slots;
     let result = run_on_compiler_stack(|| compile_scripts(&opts, &files, &FsLoader));
     let mut err = io::stderr();
     let status = match result {
@@ -201,6 +228,9 @@ fn script_compiler(args: &[String]) -> ExitCode {
         Ok(Ok(out)) => {
             let _ =
                 err.write_all(render_all(&out.warnings, RenderStyle::ScriptCompiler).as_bytes());
+            if print_slots(&out) {
+                return Status::Ok.code();
+            }
             if let Some(path) = &out.out_path
                 && let Err(e) = std::fs::write(path, &out.abc)
             {

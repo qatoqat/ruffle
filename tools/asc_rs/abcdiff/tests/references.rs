@@ -66,15 +66,12 @@ fn every_reference_self_diffs_identical_and_decodes() {
             problems.push(format!("{name}: unresolved index in the dump"));
         }
         // Re-encoded by the `swf` crate, the bytes may change but the model
-        // must not. Except metadata: `swf::avm2::write` writes metadata items
-        // as interleaved (key, value) pairs, while the reader (and asc) keep
-        // all keys, then all values, so items with two or more entries come
-        // back scrambled.
+        // (metadata included) must not.
         let rewritten = diff(&write(read(abc)), abc);
         if let Some(f) = rewritten
             .findings
             .iter()
-            .find(|f| !matches!(f.category, Category::Encoding | Category::Metadata))
+            .find(|f| f.category != Category::Encoding)
         {
             problems.push(format!("{name}: re-encoded: {f}"));
         }

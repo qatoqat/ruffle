@@ -27,6 +27,38 @@ use crate::Cx;
 use crate::diag::report_unported;
 use crate::idx::{Atom, NodeId};
 
+/// The `this_contexts` kinds of Java's `Evaluator` interface
+/// (Evaluator.java:33), shared by every pass.
+pub mod this_ctx {
+    /// `Evaluator.global_this`
+    pub const GLOBAL_THIS: i32 = 0;
+    /// `Evaluator.instance_this`
+    pub const INSTANCE_THIS: i32 = 1;
+    /// `Evaluator.error_this`
+    pub const ERROR_THIS: i32 = 2;
+    /// `Evaluator.cinit_this`
+    pub const CINIT_THIS: i32 = 3;
+    /// `Evaluator.package_this`
+    pub const PACKAGE_THIS: i32 = 4;
+    /// `Evaluator.init_this`: in a property initializer, `this` is not allowed.
+    pub const INIT_THIS: i32 = 5;
+}
+
+/// The `super_context` kinds of Java's `Evaluator` interface
+/// (Evaluator.java:40), shared by every pass.
+pub mod super_ctx {
+    /// `Evaluator.super_statement`
+    pub const SUPER_STATEMENT: i32 = 0;
+    /// `Evaluator.super_expression`
+    pub const SUPER_EXPRESSION: i32 = 1;
+    /// `Evaluator.super_error`
+    pub const SUPER_ERROR: i32 = 2;
+    /// `Evaluator.super_error2`: a this/super/return/throw was already seen.
+    pub const SUPER_ERROR2: i32 = 3;
+    /// `Evaluator.super_error_es4`: super must be in the initializer list.
+    pub const SUPER_ERROR_ES4: i32 = 4;
+}
+
 /// The fields of Java's `Emitter` base class, which FlowAnalyzer,
 /// ConstantEvaluator, CodeGenerator, FlowGraphEmitter and
 /// ActionBlockEmitter all extend (DESIGN.md §2.9: "the `doing_method`/
@@ -106,8 +138,9 @@ mod tests {
         let f = sess.add_file(PathBuf::from("a.as"));
         let id = ident(&mut sess, f, 7);
         let mut cx = sess.cx(f);
-        let mut ce = ConfigurationEvaluator::new();
-        assert!(ce.eval(&mut cx, id).is_none());
+        // (ConfigurationEvaluator is fully ported, WP E: call the helper.)
+        let java = "ConfigurationEvaluator.java:78 evaluate(Context, IdentifierNode)";
+        assert!(super::unported_arm::<()>(&mut cx, java, id).is_none());
         let d: Vec<_> = sess.diags.iter().collect();
         assert_eq!(d.len(), 1);
         assert!(d[0].is_port_failure());
@@ -122,6 +155,11 @@ mod tests {
             "{}",
             d[0].message
         );
+        // The ported arm makes a public reference instead.
+        let mut cx = sess.cx(f);
+        let v = ConfigurationEvaluator::new().eval(&mut cx, id);
+        assert!(v.is_some_and(|v| v.is_reference()));
+        assert_eq!(sess.diags.len(), 1);
     }
 
     #[test]
@@ -153,10 +191,11 @@ mod tests {
         assert!(
             MetaDataEvaluator::new(false, false)
                 .eval(&mut cx, id)
-                .is_none()
+                .is_some()
         );
-        // The IdentifierNode arms (FlowAnalyzer's checkFeature is ported).
-        assert_eq!(sess.diags.len(), 2);
+        // The IdentifierNode arms: FlowAnalyzer's (checkFeature is ported);
+        // MetaDataEvaluator's is ported (WP E).
+        assert_eq!(sess.diags.len(), 1);
     }
 
     #[test]

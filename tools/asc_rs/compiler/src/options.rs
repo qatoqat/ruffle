@@ -111,6 +111,10 @@ pub struct Options {
     /// Flags given whose effect asc-rs does not implement (module docs), as
     /// written on the command line.
     pub unsupported: Vec<String>,
+    /// asc-rs only (`asc --dump-slots`, not an asc flag): stop after
+    /// FlowAnalyzer and return the trait table in [`crate::Output::slots`]
+    /// instead of an ABC (DESIGN.md §6.4).
+    pub dump_slots: bool,
 }
 
 impl Options {
