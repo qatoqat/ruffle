@@ -2837,7 +2837,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
                             .map_or(Value::Undefined, Value::from)
                     } else {
                         let name = AvmString::new(self.gc(), name);
-                        object.get(name, self).unwrap()
+                        object.get(name, self)?
                     }
                 }
             };
@@ -2846,11 +2846,10 @@ impl<'a, 'gc> Activation<'a, 'gc> {
             first_element = false;
 
             // Resolve the value to an object while traversing the path.
-            object = if let Some(o) = val.as_object(self) {
-                o
-            } else {
+            let Some(o) = val.as_object(self) else {
                 return Ok(None);
             };
+            object = o;
         }
 
         Ok(Some(object))

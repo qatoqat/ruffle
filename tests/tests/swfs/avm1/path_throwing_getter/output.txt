@@ -1,0 +1,5 @@
+getter p
+caught eval: thrown by p
+getter p
+caught tellTarget: thrown by p
+done
