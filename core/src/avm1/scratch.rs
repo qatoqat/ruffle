@@ -4,6 +4,12 @@
 //! The pools hold only empty buffers, stored with their `'gc` lifetime erased: a buffer is
 //! cleared (every value dropped or reset) before it goes back, so no GC pointer outlives the
 //! call that used it, and `Value` has the same layout whatever its lifetime.
+//!
+//! While in use, a buffer holds GC pointers that the collector does not trace. That is sound
+//! only because gc-arena cannot collect inside `mutate`, and a buffer never outlives the
+//! `mutate` call that took it (it is dropped with the activation that used it). Any change
+//! that lets a collection run while AVM1 code is on the stack (such as incremental collection
+//! inside a frame) must root these buffers first.
 
 use super::Value;
 use std::cell::{Cell, RefCell};
@@ -24,6 +30,7 @@ pub struct Args<'gc>(Vec<Value<'gc>>);
 impl<'gc> Args<'gc> {
     pub fn take() -> Self {
         let vec = ARGS.with(|pool| pool.borrow_mut().pop()).unwrap_or_default();
+        debug_assert!(vec.is_empty());
         // SAFETY: the pooled vector is empty, and `Value<'static>` and `Value<'gc>` have the
         // same layout.
         Self(unsafe { std::mem::transmute::<Vec<Value<'static>>, Vec<Value<'gc>>>(vec) })
@@ -50,7 +57,8 @@ impl Drop for Args<'_> {
         vec.clear();
         // SAFETY: empty, see `take`.
         let vec = unsafe { std::mem::transmute::<Vec<Value<'_>>, Vec<Value<'static>>>(vec) };
-        ARGS.with(|pool| {
+        // The pool may already be gone if this runs while the thread exits.
+        let _ = ARGS.try_with(|pool| {
             if let Ok(mut pool) = pool.try_borrow_mut()
                 && pool.len() < KEEP
             {
@@ -68,6 +76,7 @@ impl<'gc> Registers<'gc> {
         let vec = REGISTERS
             .with(|pool| pool.borrow_mut().pop())
             .unwrap_or_default();
+        debug_assert!(vec.is_empty());
         // SAFETY: empty, see `Args::take`; `Cell` doesn't change the layout.
         let mut vec = unsafe {
             std::mem::transmute::<Vec<Cell<Value<'static>>>, Vec<Cell<Value<'gc>>>>(vec)
@@ -95,12 +104,36 @@ impl Drop for Registers<'_> {
         let vec = unsafe {
             std::mem::transmute::<Vec<Cell<Value<'_>>>, Vec<Cell<Value<'static>>>>(vec)
         };
-        REGISTERS.with(|pool| {
+        // The pool may already be gone if this runs while the thread exits.
+        let _ = REGISTERS.try_with(|pool| {
             if let Ok(mut pool) = pool.try_borrow_mut()
                 && pool.len() < KEEP
             {
                 pool.push(vec);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn buffer_dropped_after_its_pool_is_gone() {
+        thread_local! {
+            static HOLDER: RefCell<Option<Args<'static>>> = const { RefCell::new(None) };
+        }
+
+        // Thread-local destructors run in reverse order of first use, so touching `HOLDER`
+        // before `ARGS` makes the held buffer drop after the pool is destroyed.
+        std::thread::spawn(|| {
+            HOLDER.with(|_| {});
+            let mut args = Args::take();
+            args.push(Value::Undefined);
+            HOLDER.with(|holder| *holder.borrow_mut() = Some(args));
+        })
+        .join()
+        .expect("dropping a buffer during thread exit must not panic");
     }
 }
