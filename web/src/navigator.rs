@@ -1,4 +1,5 @@
 //! Navigator backend for web
+use crate::log_adapter::LogSubscriber;
 use crate::SocketProxy;
 use async_channel::{Receiver, Sender};
 use futures_util::future::Either;
@@ -20,9 +21,6 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
-use tracing_subscriber::Registry;
-use tracing_subscriber::layer::Layered;
-use tracing_wasm::WASMLayer;
 use url::{ParseError, Url};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
@@ -49,7 +47,7 @@ pub enum OpenUrlMode {
 }
 
 pub struct WebNavigatorBackend {
-    log_subscriber: Arc<Layered<WASMLayer, Registry>>,
+    log_subscriber: Arc<LogSubscriber>,
     allow_script_access: bool,
     allow_networking: NetworkingAccessMode,
     upgrade_to_https: bool,
@@ -69,7 +67,7 @@ impl WebNavigatorBackend {
         upgrade_to_https: bool,
         url_rewrite_rules: Vec<(RegExp, String)>,
         base_url: Option<String>,
-        log_subscriber: Arc<Layered<WASMLayer, Registry>>,
+        log_subscriber: Arc<LogSubscriber>,
         open_url_mode: OpenUrlMode,
         socket_proxies: Vec<SocketProxy>,
         credential_allow_list: Vec<String>,
@@ -328,6 +326,10 @@ impl NavigatorBackend for WebNavigatorBackend {
                 return async_return(Err(create_fetch_error(request.url(), e)));
             }
         };
+        #[cfg(feature = "glacier")]
+        if crate::glacier::page().is_some_and(|page| page.skips(&url)) {
+            return async_return(Err(create_fetch_error(url.as_str(), "skipped in settings")));
+        }
 
         let credentials = if let Some(host) = url.host_str() {
             if self
@@ -508,6 +510,10 @@ impl NavigatorBackend for WebNavigatorBackend {
         receiver: Receiver<Vec<u8>>,
         sender: Sender<SocketAction>,
     ) {
+        #[cfg(feature = "glacier")]
+        if let Some(page) = crate::glacier::page() {
+            page.socket(&host, port);
+        }
         let Some(proxy) = self
             .socket_proxies
             .iter()

@@ -5,7 +5,7 @@ mod audio;
 mod builder;
 mod external_interface;
 #[cfg(feature = "glacier")]
-mod glacier;
+pub mod glacier;
 mod input;
 mod log_adapter;
 mod navigator;
@@ -14,6 +14,7 @@ mod ui;
 mod zip;
 
 use crate::builder::RuffleInstanceBuilder;
+use crate::log_adapter::LogSubscriber;
 use external_interface::{external_to_js_value, js_to_external_value};
 use input::{web_input_to_ruffle_key_descriptor, web_to_ruffle_text_control};
 use js_sys::{Error as JsError, Uint8Array};
@@ -31,7 +32,7 @@ use std::str::FromStr;
 use std::sync::Once;
 use std::sync::{Arc, Mutex};
 use std::{cell::RefCell, error::Error, num::NonZeroI32};
-use tracing_subscriber::layer::{Layered, SubscriberExt};
+use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::registry::Registry;
 use tracing_wasm::{WASMLayer, WASMLayerConfigBuilder};
 use ui::WebUiBackend;
@@ -145,7 +146,7 @@ struct RuffleInstance {
     webglcontextlost_callback: Option<JsCallback<WebGlContextEvent>>,
     has_focus: bool,
     trace_observer: Rc<RefCell<JsValue>>,
-    log_subscriber: Arc<Layered<WASMLayer, Registry>>,
+    log_subscriber: Arc<LogSubscriber>,
     pressed_buttons: Vec<GamepadButton>,
 }
 
@@ -610,10 +611,14 @@ impl RuffleHandle {
                 false,
                 move |js_event: PointerEvent| {
                     let _ = ruffle.with_instance(move |instance| {
+                        let scale = instance.pointer_scale();
                         let event = PlayerEvent::MouseMove {
-                            x: js_event.offset_x() * instance.device_pixel_ratio,
-                            y: js_event.offset_y() * instance.device_pixel_ratio,
+                            x: js_event.offset_x() * scale,
+                            y: js_event.offset_y() * scale,
                         };
+                        #[cfg(feature = "glacier")]
+                        glacier::hold_move(event, js_event.buttons() != 0);
+                        #[cfg(not(feature = "glacier"))]
                         let _ = instance.with_core_mut(|core| {
                             core.handle_event(event);
                         });
@@ -667,7 +672,7 @@ impl RuffleHandle {
                                 .unchecked_ref::<Element>()
                                 .set_pointer_capture(js_event.pointer_id());
                         }
-                        let device_pixel_ratio = instance.device_pixel_ratio;
+                        let scale = instance.pointer_scale();
                         let button = match js_event.button() {
                             0 => MouseButton::Left,
                             1 => MouseButton::Middle,
@@ -675,8 +680,8 @@ impl RuffleHandle {
                             _ => MouseButton::Unknown,
                         };
                         let event = PlayerEvent::MouseDown {
-                            x: js_event.offset_x() * device_pixel_ratio,
-                            y: js_event.offset_y() * device_pixel_ratio,
+                            x: js_event.offset_x() * scale,
+                            y: js_event.offset_y() * scale,
                             button,
                             // TODO The index should be provided by the browser, not calculated.
                             index: None,
@@ -707,8 +712,8 @@ impl RuffleHandle {
                                 .release_pointer_capture(js_event.pointer_id());
                         }
                         let event = PlayerEvent::MouseUp {
-                            x: js_event.offset_x() * instance.device_pixel_ratio,
-                            y: js_event.offset_y() * instance.device_pixel_ratio,
+                            x: js_event.offset_x() * instance.pointer_scale(),
+                            y: js_event.offset_y() * instance.pointer_scale(),
                             button: match js_event.button() {
                                 0 => MouseButton::Left,
                                 1 => MouseButton::Middle,
@@ -1126,6 +1131,8 @@ impl RuffleHandle {
     }
 
     fn tick(self, timestamp: f64) {
+        #[cfg(feature = "glacier")]
+        let _busy = glacier::Busy::start();
         let mut dt = 0.0;
         let mut new_dimensions = None;
         let mut gamepad_button_events = Vec::new();
@@ -1134,6 +1141,10 @@ impl RuffleHandle {
             let canvas_width = instance.canvas.client_width();
             let canvas_height = instance.canvas.client_height();
             let device_pixel_ratio = instance.window.device_pixel_ratio(); // Changes via user zooming.
+            #[cfg(feature = "glacier")]
+            if glacier::supersample_changed() {
+                instance.canvas_width = 0;
+            }
             if instance.canvas_width != canvas_width
                 || instance.canvas_height != canvas_height
                 || (instance.device_pixel_ratio - device_pixel_ratio).abs() >= f64::EPSILON
@@ -1242,6 +1253,9 @@ impl RuffleHandle {
                 canvas.set_width(viewport_width);
                 canvas.set_height(viewport_height);
 
+                #[cfg(feature = "glacier")]
+                let (viewport_width, viewport_height, device_pixel_ratio) =
+                    glacier::supersampled(viewport_width, viewport_height, device_pixel_ratio);
                 core.set_viewport_dimensions(ViewportDimensions {
                     width: viewport_width,
                     height: viewport_height,
@@ -1249,12 +1263,20 @@ impl RuffleHandle {
                 });
             }
 
+            #[cfg(feature = "glacier")]
+            glacier::flush_due_move(core, timestamp);
+
             core.tick(FloatDuration::from_millis(dt));
 
-            // Render if the core signals a new frame, or if we resized, or while things glide
-            // between movie frames (smooth motion).
-            let gliding = core.is_playing() && core.in_motion();
-            if core.needs_render() || new_dimensions.is_some() || gliding {
+            // Render if the core signals a new frame, or if we resized.
+            let mut draw = core.needs_render();
+            // The page also knows about smooth motion, and drawing less in the background.
+            #[cfg(feature = "glacier")]
+            if let Some(page) = glacier::page() {
+                draw = page.frame(core, timestamp);
+            }
+            draw |= new_dimensions.is_some();
+            if draw {
                 core.render();
             }
         });
@@ -1301,6 +1323,14 @@ impl RuffleInstance {
         ret
     }
 
+    /// Viewport pixels per CSS pixel, for pointer positions.
+    fn pointer_scale(&self) -> f64 {
+        #[cfg(feature = "glacier")]
+        return self.device_pixel_ratio * glacier::supersample();
+        #[cfg(not(feature = "glacier"))]
+        self.device_pixel_ratio
+    }
+
     fn with_core_mut<F, O>(&self, f: F) -> Result<O, RuffleInstanceError>
     where
         F: FnOnce(&mut ruffle_core::Player) -> O,
@@ -1308,7 +1338,12 @@ impl RuffleInstance {
         let ret = self
             .core
             .try_lock()
-            .map(|mut core| f(&mut core))
+            .map(|mut core| {
+                // A pointer move held back goes before whatever comes next.
+                #[cfg(feature = "glacier")]
+                glacier::flush_move(&mut core);
+                f(&mut core)
+            })
             .map_err(|_| RuffleInstanceError::TryLockError);
         if let Err(e) = &ret {
             tracing::error!("{}", e);
@@ -1394,9 +1429,6 @@ fn global_init() {
     register_uncaught_wasm_error_handler();
 
     tracing::info!("Ruffle WASM module has been initialized");
-
-    #[cfg(feature = "glacier")]
-    wasm_bindgen_futures::spawn_local(glacier::start());
 }
 
 /// Shows the error returned by `make_error` on every Ruffle instance.

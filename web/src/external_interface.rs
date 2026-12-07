@@ -1,4 +1,6 @@
-use crate::{CURRENT_CONTEXT, JavascriptPlayer};
+#[cfg(not(feature = "glacier"))]
+use crate::CURRENT_CONTEXT;
+use crate::JavascriptPlayer;
 use js_sys::{Array, Object};
 use ruffle_core::context::UpdateContext;
 use ruffle_core::external::{
@@ -8,9 +10,6 @@ use std::collections::BTreeMap;
 #[cfg(not(feature = "glacier"))]
 use wasm_bindgen::prelude::wasm_bindgen;
 use wasm_bindgen::{JsCast, JsValue};
-
-#[cfg(feature = "glacier")]
-use crate::glacier::call_external_interface;
 
 #[cfg(not(feature = "glacier"))]
 #[wasm_bindgen(raw_module = "./ruffle-imports.js")]
@@ -34,6 +33,12 @@ impl JavascriptInterface {
 }
 
 impl ExternalInterfaceProvider for JavascriptInterface {
+    #[cfg(feature = "glacier")]
+    fn call_method(&self, context: &mut UpdateContext<'_>, name: &str, args: &[Value]) -> Value {
+        crate::glacier::call(context, name, args)
+    }
+
+    #[cfg(not(feature = "glacier"))]
     fn call_method(&self, context: &mut UpdateContext<'_>, name: &str, args: &[Value]) -> Value {
         let old_context = CURRENT_CONTEXT.with(|v| {
             v.replace(Some(unsafe {

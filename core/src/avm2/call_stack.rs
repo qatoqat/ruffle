@@ -1,3 +1,4 @@
+use crate::avm2::domain::Domain;
 use crate::avm2::function::display_function;
 use crate::avm2::method::Method;
 use crate::string::WString;
@@ -58,6 +59,20 @@ impl<'gc> CallStack<'gc> {
 
     pub fn is_empty(&self) -> bool {
         self.stack.is_empty()
+    }
+
+    /// Whether code of the movie with these (uncompressed) bytes is running, called by no other
+    /// movie's code.
+    pub fn only_from(&self, movie: &[u8], playerglobals: Domain<'gc>) -> bool {
+        let mut found = false;
+        self.stack.iter().all(|method| {
+            if method.translation_unit().domain() == playerglobals {
+                return true;
+            }
+            let own = method.owner_movie().data() == movie;
+            found |= own;
+            own
+        }) && found
     }
 }
 

@@ -1,4 +1,5 @@
 use crate::external_interface::JavascriptInterface;
+use crate::log_adapter::LogSubscriber;
 use crate::navigator::{OpenUrlMode, WebNavigatorBackend};
 use crate::{
     DeviceFontRenderer, JavascriptPlayer, RUFFLE_GLOBAL_PANIC, RuffleHandle, ScrollingBehavior,
@@ -26,8 +27,7 @@ use std::rc::Rc;
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tracing_subscriber::Registry;
-use tracing_subscriber::layer::{Layered, SubscriberExt};
+use tracing_subscriber::layer::SubscriberExt;
 use tracing_wasm::{WASMLayer, WASMLayerConfigBuilder};
 use wasm_bindgen::prelude::*;
 use web_sys::{HtmlCanvasElement, HtmlElement};
@@ -487,14 +487,21 @@ impl RuffleInstanceBuilder {
         });
     }
 
-    pub fn create_log_subscriber(&self) -> Arc<Layered<WASMLayer, Registry>> {
-        let layer = WASMLayer::new(
+    fn create_log_layer(&self) -> WASMLayer {
+        WASMLayer::new(
             WASMLayerConfigBuilder::new()
                 .set_report_logs_in_timings(cfg!(feature = "profiling"))
                 .set_max_level(self.log_level)
                 .build(),
-        );
-        Arc::new(tracing_subscriber::registry().with(layer))
+        )
+    }
+
+    pub fn create_log_subscriber(&self) -> Arc<LogSubscriber> {
+        let layer = self.create_log_layer();
+        #[cfg(not(feature = "glacier"))]
+        return Arc::new(tracing_subscriber::registry().with(layer));
+        #[cfg(feature = "glacier")]
+        Arc::new(tracing_subscriber::registry().with(crate::glacier::log_layer()).with(layer))
     }
 
     #[allow(clippy::unused_async)]
@@ -628,7 +635,7 @@ impl RuffleInstanceBuilder {
 
     pub fn create_audio_backend(
         &self,
-        log_subscriber: Arc<Layered<WASMLayer, Registry>>,
+        log_subscriber: Arc<LogSubscriber>,
     ) -> Box<dyn AudioBackend> {
         if let Ok(audio) = audio::WebAudioBackend::new(log_subscriber) {
             Box::new(audio)
@@ -640,7 +647,7 @@ impl RuffleInstanceBuilder {
 
     pub fn create_navigator(
         &self,
-        log_subscriber: Arc<Layered<WASMLayer, Registry>>,
+        log_subscriber: Arc<LogSubscriber>,
     ) -> WebNavigatorBackend {
         WebNavigatorBackend::new(
             self.allow_script_access,
@@ -668,11 +675,17 @@ impl RuffleInstanceBuilder {
     pub async fn create_player(
         &self,
         js_player: JavascriptPlayer,
-        log_subscriber: Arc<Layered<WASMLayer, Registry>>,
+        log_subscriber: Arc<LogSubscriber>,
     ) -> Result<BuiltPlayer, Box<dyn Error>> {
         let window = web_sys::window().ok_or("Expected window")?;
 
+        #[cfg(not(feature = "glacier"))]
         let (renderer, canvas) = self.create_renderer().await?;
+        #[cfg(feature = "glacier")]
+        let (renderer, canvas) = match crate::glacier::renderer(&self.preferred_renderer).await {
+            Some(renderer) => renderer,
+            None => self.create_renderer().await?,
+        };
 
         let mut builder = PlayerBuilder::new()
             .with_boxed_renderer(renderer)
@@ -699,9 +712,9 @@ impl RuffleInstanceBuilder {
                 use_canvas_font_renderer,
             ))
             // `ExternalVideoBackend` has an internal `SoftwareVideoBackend` that it uses for any non-H.264 video.
-            .with_video(ExternalVideoBackend::new_with_webcodecs(
-                log_subscriber.clone(),
-            ))
+            .with_video(ExternalVideoBackend::new_with_webcodecs(Arc::new(
+                tracing_subscriber::registry().with(self.create_log_layer()),
+            )))
             .with_letterbox(self.letterbox)
             .with_max_execution_duration(self.max_execution_duration)
             .with_player_version(self.player_version)

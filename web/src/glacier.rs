@@ -1,5 +1,6 @@
 //! The `glacier` feature: the page around the player, in Rust (upstream's is TypeScript,
-//! `web/packages/core`). `start` plays what the page's `#player` element describes:
+//! `web/packages/core`). A crate of its own brings what is particular to it (`Page`) and calls
+//! `start`, which plays what the page's `#player` element describes:
 //!
 //! ```html
 //! <div id="player" data-movie="http://host/client.swf" data-page="http://host/play/"
@@ -13,23 +14,145 @@
 //! `data-media` where requests to `media*.clubpenguin.com` go, `data-fonts` font libraries for
 //! device text and `data-warm` files asked for before the movie starts. In the page's address,
 //! `renderer=webgpu` (or another of `RuffleInstanceBuilder::create_renderer`'s names) picks a
-//! renderer and `fps=24` draws movie frames only, without smooth motion between them.
+//! renderer.
 
 use crate::builder::RuffleInstanceBuilder;
 use crate::{RUFFLE_GLOBAL_PANIC, RuffleHandle};
+use futures::future::LocalBoxFuture;
 use js_sys::{Error as JsError, RegExp, Uint8Array};
 use ruffle_core::backend::ui::FontDefinition;
+use ruffle_core::context::UpdateContext;
+use ruffle_core::external::Value;
 use ruffle_core::font::{FontFileData, FontQuery};
 use ruffle_core::tag_utils::{SwfBytes, SwfSlice};
-use ruffle_core::{Color, swf};
+use ruffle_core::{Color, Player, PlayerEvent, swf};
+use ruffle_render::backend::RenderBackend;
 use ruffle_web_common::JsResult;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use tracing_subscriber::{Layer, Registry};
+use url::Url;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
-use web_sys::{AudioBuffer, Document, Element, HtmlElement, PointerEvent, Response};
+use web_sys::{AudioBuffer, Document, Element, HtmlCanvasElement, HtmlElement, KeyboardEvent, PointerEvent, Response};
 
-/// Scripts' garbage collection (sleep and work factor): glacier's "balanced".
-const GC_PACING: (f64, f64) = (0.25, 0.25);
+pub type LogLayer = Box<dyn Layer<Registry> + Send + Sync>;
+pub type Renderer = (Box<dyn RenderBackend>, HtmlCanvasElement);
+
+/// What the page's own crate decides. Called with the player locked where it takes part in a
+/// call, so anything that needs the player waits for the next `frame`.
+pub trait Page {
+    /// Where log lines go besides the browser's console.
+    fn log(&self) -> Option<LogLayer>;
+    /// The renderer (`webgpu`, or WebGL) with its canvas.
+    fn renderer(&self, webgpu: bool) -> LocalBoxFuture<'static, Result<Renderer, Box<dyn std::error::Error>>>;
+    /// Every animation frame, once the movie has advanced: whether to draw now.
+    fn frame(&self, player: &mut Player, now: f64) -> bool;
+    /// How long the last animation frame's work took (ms).
+    fn busy(&self, ms: f64);
+    /// Answers an `ExternalInterface.call`, or leaves it to `call`.
+    fn call(&self, context: &mut UpdateContext<'_>, name: &str, args: &[Value]) -> Option<Value>;
+    /// The movie can now be called by this name.
+    fn callback_available(&self, name: &str);
+    /// A key pressed while the player has the focus: true if it was the page's.
+    fn key(&self, event: &KeyboardEvent) -> bool;
+    /// Whether a file is not to be loaded.
+    fn skips(&self, url: &Url) -> bool;
+    /// The movie connects there.
+    fn socket(&self, host: &str, port: u16);
+    /// The least time between two pointer moves the movie gets (ms).
+    fn move_interval(&self, held: bool) -> f64;
+    /// How much larger than the canvas the movie is drawn.
+    fn supersample(&self) -> f64;
+}
+
+thread_local! {
+    static PAGE: RefCell<Option<Rc<dyn Page>>> = const { RefCell::new(None) };
+    /// The latest pointer move the movie hasn't got yet, and whether a button is held.
+    static MOVE: RefCell<Option<(PlayerEvent, bool)>> = const { RefCell::new(None) };
+    /// When the movie last got one.
+    static MOVED: Cell<f64> = const { Cell::new(0.0) };
+    static SUPERSAMPLE: Cell<f64> = const { Cell::new(1.0) };
+}
+
+pub(crate) fn page() -> Option<Rc<dyn Page>> {
+    PAGE.with(|page| page.borrow().clone())
+}
+
+pub(crate) fn log_layer() -> Option<LogLayer> {
+    page()?.log()
+}
+
+pub(crate) async fn renderer(preferred: &Option<String>) -> Option<Renderer> {
+    let webgpu = match preferred.as_deref() {
+        None | Some("wgpu-webgl") => false,
+        Some("webgpu") => true,
+        Some(_) => return None,
+    };
+    let made = page()?.renderer(webgpu).await;
+    made.inspect_err(|e| tracing::error!("The page's renderer: {e}")).ok()
+}
+
+/// Keeps a pointer move for `flush_move` or `flush_due_move`: each one runs the movie's mouse
+/// handling through every clip, and a fast mouse reports hundreds a second.
+pub(crate) fn hold_move(event: PlayerEvent, held: bool) {
+    MOVE.with(|m| *m.borrow_mut() = Some((event, held)));
+}
+
+pub(crate) fn flush_move(core: &mut Player) {
+    if let Some((event, _)) = MOVE.with(|m| m.borrow_mut().take()) {
+        core.handle_event(event);
+    }
+}
+
+/// The move held back, once its interval has passed (`now`: the animation frame's time).
+pub(crate) fn flush_due_move(core: &mut Player, now: f64) {
+    let Some(held) = MOVE.with(|m| m.borrow().as_ref().map(|(_, held)| *held)) else { return };
+    // An animation frame may come a little early.
+    let due = page().is_none_or(|page| now - MOVED.get() >= page.move_interval(held) - 1.0);
+    if due {
+        MOVED.set(now);
+        flush_move(core);
+    }
+}
+
+/// How much larger than the canvas the movie is drawn now.
+pub(crate) fn supersample() -> f64 {
+    SUPERSAMPLE.get()
+}
+
+/// Takes over the page's `supersample`; true if it changed.
+pub(crate) fn supersample_changed() -> bool {
+    let wanted = page().map_or(1.0, |page| page.supersample());
+    SUPERSAMPLE.replace(wanted) != wanted
+}
+
+pub(crate) fn supersampled(width: u32, height: u32, scale_factor: f64) -> (u32, u32, f64) {
+    let by = supersample();
+    let up = |n: u32| (f64::from(n) * by).round() as u32;
+    (up(width), up(height), scale_factor * by)
+}
+
+/// Times an animation frame's work, for `Page::busy`.
+pub(crate) struct Busy(f64);
+
+impl Busy {
+    pub fn start() -> Self {
+        Self(milliseconds())
+    }
+}
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        if let Some(page) = page() {
+            page.busy(milliseconds() - self.0);
+        }
+    }
+}
+
+fn milliseconds() -> f64 {
+    web_sys::window().and_then(|w| w.performance()).map_or(0.0, |p| p.now())
+}
 
 fn document() -> Option<Document> {
     web_sys::window()?.document()
@@ -40,10 +163,24 @@ fn player_element() -> Option<HtmlElement> {
 }
 
 /// Shows `text` in the page's `#message`.
-fn show(text: &str) {
+pub fn show(text: &str) {
     if let Some(message) = document().and_then(|d| d.get_element_by_id("message")) {
         message.set_text_content(Some(text));
     }
+}
+
+pub fn is_fullscreen() -> bool {
+    document().is_some_and(|d| d.fullscreen_element().is_some())
+}
+
+/// The whole page, so that what it shows over the game stays.
+pub fn set_fullscreen(full: bool) -> Result<(), JsValue> {
+    let Some(document) = document().filter(|_| full != is_fullscreen()) else { return Ok(()) };
+    match document.document_element() {
+        Some(page) if full => page.request_fullscreen()?,
+        _ => document.exit_fullscreen(),
+    }
+    Ok(())
 }
 
 /// Stands in for upstream's JavaScript player object, with the methods the backends call.
@@ -53,7 +190,11 @@ fn show(text: &str) {
 pub struct JavascriptPlayer;
 
 impl JavascriptPlayer {
-    pub fn on_callback_available(&self, _name: &str) {}
+    pub fn on_callback_available(&self, name: &str) {
+        if let Some(page) = page() {
+            page.callback_available(name);
+        }
+    }
 
     pub fn get_object_id(&self) -> Option<String> {
         Some("glacier".to_owned())
@@ -80,18 +221,11 @@ impl JavascriptPlayer {
     }
 
     pub fn is_fullscreen(&self) -> bool {
-        document().is_some_and(|d| d.fullscreen_element().is_some())
+        is_fullscreen()
     }
 
     pub fn set_fullscreen(&self, full: bool) -> Result<(), JsValue> {
-        if full != self.is_fullscreen() {
-            match (full, document(), player_element()) {
-                (true, _, Some(player)) => player.request_fullscreen()?,
-                (false, Some(document), _) => document.exit_fullscreen(),
-                _ => {}
-            }
-        }
-        Ok(())
+        set_fullscreen(full)
     }
 
     pub fn set_metadata(&self, _metadata: JsValue) {}
@@ -119,29 +253,31 @@ impl JavascriptPlayer {
 
 /// `ExternalInterface.call`: answers what the client asks of its page, without running any
 /// script the movie names (upstream evaluates it).
-pub fn call_external_interface(name: &str, args: Box<[JsValue]>) -> Result<JsValue, JsValue> {
-    let code = if name == "eval" {
-        args.first().and_then(|code| code.as_string()).unwrap_or_default()
-    } else {
-        name.to_owned()
+pub(crate) fn call(context: &mut UpdateContext<'_>, name: &str, args: &[Value]) -> Value {
+    if let Some(answer) = page().and_then(|page| page.call(context, name, args)) {
+        return answer;
+    }
+    let code = match (name, args.first()) {
+        ("eval", Some(Value::String(code))) => code,
+        _ => name,
     };
-    Ok(match code.strip_suffix(".toString").unwrap_or(&code) {
+    match code.strip_suffix(".toString").unwrap_or(code) {
         "window.location.href" | "document.location.href" | "top.location.href" => player_element()
             .and_then(|p| p.get_attribute("data-page"))
-            .map_or(JsValue::UNDEFINED, JsValue::from),
-        code if code.ends_with("location.search.substring") => JsValue::from(""),
-        "isRuffle" => JsValue::TRUE,
+            .map_or(Value::Undefined, Value::String),
+        code if code.ends_with("location.search.substring") => Value::String(String::new()),
+        "isRuffle" => Value::Bool(true),
         // The server's own page would run its captcha here. This one can't, and has no token.
         "triggerCaptcha" | "grecaptchaSubmit" => {
             show("This server wants a sign-in check, which the web version of Glacier can't do yet.\nUse the desktop version or the server's own page. (Click to close)");
-            JsValue::UNDEFINED
+            Value::Undefined
         }
-        "getCaptchaToken" => JsValue::NULL,
+        "getCaptchaToken" => Value::Null,
         _ => {
             tracing::debug!("ExternalInterface.call({name})");
-            JsValue::UNDEFINED
+            Value::Undefined
         }
-    })
+    }
 }
 
 /// Splits `interleaved` stereo samples into the two channels of `buffer`.
@@ -154,7 +290,7 @@ pub fn copy_to_audio_buffer_interleaved(buffer: &AudioBuffer, interleaved: &[f32
     }
 }
 
-async fn download(url: &str) -> Result<Vec<u8>, JsValue> {
+pub async fn download(url: &str) -> Result<Vec<u8>, JsValue> {
     let window = web_sys::window().ok_or("no window")?;
     let response: Response = JsFuture::from(window.fetch_with_str(url)).await?.dyn_into()?;
     if !response.ok() {
@@ -222,7 +358,8 @@ pub fn load_device_font(query: &FontQuery, register: &mut dyn FnMut(FontDefiniti
 }
 
 /// Plays what the page describes.
-pub async fn start() {
+pub async fn start(page: Rc<dyn Page>) {
+    PAGE.with(|p| *p.borrow_mut() = Some(page));
     if let Err(error) = run().await {
         show(&format!("The player didn't start: {error}"));
     }
@@ -260,7 +397,6 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(renderer) = option("renderer") {
         config.set_preferred_renderer(Some(renderer.to_owned()));
     }
-    let smooth = option("fps") != Some("24");
 
     for url in data("fonts").unwrap_or_default().split_whitespace() {
         match download(url).await {
@@ -284,21 +420,12 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    #[cfg(any(feature = "webgpu", feature = "wgpu-webgl"))]
-    ruffle_render_wgpu::LAZY_PIPELINES.store(true, std::sync::atomic::Ordering::Relaxed);
-
     let ruffle = RuffleHandle::new_internal(element.clone(), JavascriptPlayer, config).await?;
     ruffle.with_core_mut(|core| {
-        let all = ruffle_core::inexact::ALL.iter().fold(0, |mask, o| mask | o.bit);
-        core.set_inexact(all);
-        core.set_sharp_text(true);
         // As on the desktop: the client's own border color around the stage, and its loader's
         // blue behind it, not a white flash.
         core.set_letterbox_color(Color::from_rgb(0x22A4F3, 255));
         core.set_background_color(Some(Color::from_rgb(0x00529B, 255)));
-        core.set_gc_pacing(GC_PACING.0, GC_PACING.1);
-        core.set_smooth_motion(smooth);
-        core.set_still_dancers(false);
         tracing::warn!("Renderer: {}", core.renderer().debug_info());
         core.fetch_root_movie(movie, flashvars, Box::new(|_| {}));
         core.set_is_playing(true);
@@ -342,6 +469,17 @@ fn set_up_page(
         .add_event_listener_with_callback("contextmenu", no_menu.as_ref().unchecked_ref())
         .into_js_result()?;
     no_menu.forget();
+
+    let key = Closure::<dyn FnMut(KeyboardEvent)>::new(move |event: KeyboardEvent| {
+        if ruffle.has_focus() && page().is_some_and(|page| page.key(&event)) {
+            event.prevent_default();
+            event.stop_immediate_propagation();
+        }
+    });
+    window
+        .add_event_listener_with_callback_and_bool("keydown", key.as_ref().unchecked_ref(), true)
+        .into_js_result()?;
+    key.forget();
 
     let document = window.document().ok_or("no document")?;
     let visibility = Closure::<dyn FnMut()>::new(move || {

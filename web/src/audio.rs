@@ -1,3 +1,4 @@
+use crate::log_adapter::LogSubscriber;
 use ruffle_core::backend::audio::{
     AudioBackend, AudioMixer, AudioMixerProxy, DecodeError, RegisterError, SoundHandle,
     SoundInstanceHandle, SoundStreamInfo, SoundTransform, swf,
@@ -8,9 +9,6 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
-use tracing_subscriber::Registry;
-use tracing_subscriber::layer::Layered;
-use tracing_wasm::WASMLayer;
 use wasm_bindgen::prelude::*;
 use web_sys::{AudioContext, AudioContextOptions, AudioScheduledSourceNode};
 
@@ -24,7 +22,7 @@ pub struct WebAudioBackend {
     time: Rc<Cell<f64>>,
     /// For how many seconds were we able to continuously fill the next buffer "at a sufficiently early time".
     probation_elapsed: Rc<Cell<f32>>,
-    log_subscriber: Arc<Layered<WASMLayer, Registry>>,
+    log_subscriber: Arc<LogSubscriber>,
 }
 
 impl WebAudioBackend {
@@ -47,7 +45,7 @@ impl WebAudioBackend {
     /// is increased immediately. Must be in 0..1, and greater than `2 * NORMAL_PROGRESS_RANGE_MIN`.
     const NORMAL_PROGRESS_RANGE_MAX: f64 = 0.75;
 
-    pub fn new(log_subscriber: Arc<Layered<WASMLayer, Registry>>) -> Result<Self, JsError> {
+    pub fn new(log_subscriber: Arc<LogSubscriber>) -> Result<Self, JsError> {
         // Pin the AudioContext to 44.1 kHz. SWF audio sources top out at 44.1 kHz, so
         // there's no fidelity to gain from running our pipeline at the device rate, and
         // running at the device rate caused stutter at startup on high-rate devices
@@ -122,7 +120,7 @@ struct Buffer {
     on_ended_handler: Closure<dyn FnMut()>,
     time: Rc<Cell<f64>>,
     probation_elapsed: Rc<Cell<f32>>,
-    log_subscriber: Arc<Layered<WASMLayer, Registry>>,
+    log_subscriber: Arc<LogSubscriber>,
 }
 
 impl Buffer {

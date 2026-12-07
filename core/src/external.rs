@@ -401,6 +401,14 @@ impl<'gc> ExternalInterface<'gc> {
         }
     }
 
+    /// For a provider's `call_method`: whether the call comes from AVM2 code of the movie with
+    /// these (uncompressed) bytes, and no other movie's code (which could call into it) is
+    /// further up the stack.
+    pub fn called_only_by(context: &UpdateContext<'gc>, movie: &[u8]) -> bool {
+        let playerglobals = context.avm2.playerglobals_domain();
+        context.avm2.call_stack().borrow().only_from(movie, playerglobals)
+    }
+
     pub fn available(&self) -> bool {
         self.provider.is_some()
     }

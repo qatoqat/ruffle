@@ -1,6 +1,9 @@
 use js_sys::Function;
 use ruffle_core::backend::log::LogBackend;
 use std::{cell::RefCell, rc::Rc};
+use tracing_subscriber::Registry;
+use tracing_subscriber::layer::Layered;
+use tracing_wasm::WASMLayer;
 use wasm_bindgen::{JsCast, JsValue};
 
 pub struct WebLogBackend {
@@ -25,3 +28,10 @@ impl LogBackend for WebLogBackend {
         tracing::info!(target: "avm_warning", "{}", message);
     }
 }
+
+/// What an instance's log lines go to: the browser's console.
+#[cfg(not(feature = "glacier"))]
+pub type LogSubscriber = Layered<WASMLayer, Registry>;
+/// And the page's own log (`glacier::Page::log`).
+#[cfg(feature = "glacier")]
+pub type LogSubscriber = Layered<WASMLayer, Layered<Option<crate::glacier::LogLayer>, Registry>>;
