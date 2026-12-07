@@ -9,7 +9,7 @@ use std::ops::Deref;
 ///
 /// Using this type directly is dangerous, as it can be used to violate
 /// the interning invariants.
-// repr(C): `ptr` and `extra` are the first 16 bytes, reused as inline Latin-1 storage.
+// repr(C): `ptr` and `extra` are the first `INLINE_CAP` bytes, reused as inline Latin-1 storage.
 #[repr(C)]
 pub struct AvmStringRepr<'gc> {
     ptr: *mut (),
@@ -30,7 +30,16 @@ pub struct AvmStringRepr<'gc> {
     inline: bool,
 }
 
-pub(super) const INLINE_CAP: usize = 16;
+/// The bytes of `ptr` and `extra`: 16 on 64-bit targets, 12 on 32-bit ones.
+pub(super) const INLINE_CAP: usize = size_of::<*mut ()>() + size_of::<Extra<'static>>();
+
+// The inline bytes end where `meta` starts, with no padding (which a move may not copy) among them.
+const _: () = {
+    assert!(std::mem::offset_of!(AvmStringRepr<'static>, ptr) == 0);
+    assert!(std::mem::offset_of!(AvmStringRepr<'static>, extra) == size_of::<*mut ()>());
+    assert!(std::mem::offset_of!(AvmStringRepr<'static>, meta) == INLINE_CAP);
+    assert!(size_of::<Extra<'static>>() == size_of::<Owned>());
+};
 
 union Extra<'gc> {
     owned: ManuallyDrop<Owned>,
@@ -95,7 +104,7 @@ impl<'gc> AvmStringRepr<'gc> {
                 inline: true,
                 extra: UnsafeCell::new(Extra { owned: ManuallyDrop::new(Owned { capacity: 0, chars_used: Cell::new(0) }) }),
             };
-            // SAFETY: repr(C) puts 16 bytes of `ptr` + `extra` at offset 0.
+            // SAFETY: repr(C) puts the `INLINE_CAP` bytes of `ptr` + `extra` at offset 0.
             unsafe {
                 let dst = &mut this as *mut Self as *mut u8;
                 std::ptr::copy_nonoverlapping(bytes.as_ptr(), dst, bytes.len());
@@ -332,4 +341,44 @@ impl Default for AvmStringRepr<'_> {
 
 wstr_impl_traits!(impl['gc] for AvmStringRepr<'gc>);
 
-const _: () = assert!(std::mem::size_of::<AvmStringRepr<'static>>() == 24);
+const _: () = assert!(size_of::<AvmStringRepr<'static>>() == INLINE_CAP + 8);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gc_arena::arena::rootless_mutate;
+
+    /// Strings around `INLINE_CAP` (which differs between 32 and 64-bit targets) keep their
+    /// chars when moved, cut and appended to, next to others of the same size.
+    #[test]
+    fn inline_and_owned_strings_keep_their_chars() {
+        let text: Vec<u8> = (0..4 * INLINE_CAP as u8).map(|i| b'!' + i).collect();
+        rootless_mutate(|mc| {
+            let make = |len: usize| {
+                let repr = AvmStringRepr::from_raw(WString::from_buf(text[..len].to_vec()), false);
+                assert_eq!(repr.inline, len <= INLINE_CAP);
+                Gc::new(mc, repr)
+            };
+            let expect = |s: &WStr, bytes: &[u8]| assert_eq!(s, WStr::from_units(bytes));
+            let all: Vec<_> = (0..=2 * INLINE_CAP).map(|len| (len, make(len))).collect();
+            for &(len, s) in &all {
+                for start in 0..=len {
+                    let cut = Gc::new(mc, AvmStringRepr::new_dependent(s, start, len));
+                    expect(cut.as_wstr(), &text[start..len]);
+                }
+                let mut buf = WString::with_capacity(3 * INLINE_CAP, false);
+                buf.push_str(s.as_wstr());
+                let owner = Gc::new(mc, AvmStringRepr::from_raw(buf, false));
+                let more = AvmStringRepr::try_append_inline(mc, owner, WStr::from_units(&text[len..len + 1]));
+                assert_eq!(more.is_some(), len > INLINE_CAP);
+                if let Some(more) = more {
+                    expect(more.as_wstr(), &text[..len + 1]);
+                }
+                expect(owner.as_wstr(), &text[..len]);
+            }
+            for &(len, s) in &all {
+                expect(s.as_wstr(), &text[..len]);
+            }
+        });
+    }
+}

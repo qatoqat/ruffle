@@ -739,13 +739,18 @@ struct SharedHead<'gc> {
 }
 
 const VALUES_OFFSET: usize = std::mem::size_of::<SharedHead<'static>>();
+/// Of the block: on 32-bit targets the values (8, for their `f64`s) need more than the header (4).
+const SHARED_ALIGN: usize = {
+    let (head, value) = (std::mem::align_of::<SharedHead<'static>>(), std::mem::align_of::<Value<'static>>());
+    if head > value { head } else { value }
+};
 const _: () = assert!(VALUES_OFFSET.is_multiple_of(std::mem::align_of::<Value<'static>>()));
 const _: () = assert!(std::mem::align_of::<SharedHead<'static>>() >= 2);
 const _: () = assert!(std::mem::align_of::<DynamicMap<DynamicKey<'static>, Value<'static>>>() >= 2);
 
 fn shared_layout(len: usize) -> Layout {
     let size = VALUES_OFFSET + len * std::mem::size_of::<Value<'static>>();
-    Layout::from_size_align(size, std::mem::align_of::<SharedHead<'static>>())
+    Layout::from_size_align(size, SHARED_ALIGN)
         .expect("dynamic values too large")
 }
 
@@ -1266,6 +1271,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_pointer_width = "64")]
     fn test_size() {
         use crate::avm2::Value;
         assert_eq!(

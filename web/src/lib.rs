@@ -4,6 +4,8 @@
 mod audio;
 mod builder;
 mod external_interface;
+#[cfg(feature = "glacier")]
+mod glacier;
 mod input;
 mod log_adapter;
 mod navigator;
@@ -147,6 +149,10 @@ struct RuffleInstance {
     pressed_buttons: Vec<GamepadButton>,
 }
 
+#[cfg(feature = "glacier")]
+use glacier::JavascriptPlayer;
+
+#[cfg(not(feature = "glacier"))]
 #[wasm_bindgen(raw_module = "./internal/player/inner.js")]
 unsafe extern "C" {
     #[derive(Clone)]
@@ -1386,6 +1392,9 @@ fn global_init() {
     register_uncaught_wasm_error_handler();
 
     tracing::info!("Ruffle WASM module has been initialized");
+
+    #[cfg(feature = "glacier")]
+    wasm_bindgen_futures::spawn_local(glacier::start());
 }
 
 /// Shows the error returned by `make_error` on every Ruffle instance.

@@ -128,7 +128,8 @@ impl Drop for Registers<'_> {
     }
 }
 
-#[cfg(test)]
+// Every test runs on a thread of its own.
+#[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
     use super::*;
 

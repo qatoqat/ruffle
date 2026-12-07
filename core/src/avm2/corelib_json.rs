@@ -96,7 +96,7 @@ pub fn construct<'gc>(
         swf_version: activation.context.root_swf.version(),
         depth: 0,
     };
-    let started = verify().then(std::time::Instant::now);
+    let started = verify().then(web_time::Instant::now);
     let Some(value) = parser.document(activation) else {
         if verify() {
             tracing::warn!("corelib_json: {} units left to the script decoder", text.len());
@@ -112,7 +112,7 @@ pub fn construct<'gc>(
     if let Some(started) = started {
         // Check against the script decoder (`GLACIER_JSON_VERIFY`, diagnostics only).
         let native_time = started.elapsed();
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         let check = allocate(activation)?;
         class.call_init(check.into(), args, activation)?;
         let script_time = started.elapsed();
