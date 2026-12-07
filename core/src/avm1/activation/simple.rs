@@ -632,7 +632,7 @@ mod tests {
             state ^= state << 17;
             (state >> 33) as usize % n
         };
-        let mut actions = move |below: &mut dyn FnMut(usize) -> usize| {
+        let actions = |below: &mut dyn FnMut(usize) -> usize| {
             let mut code = vec![];
             for _ in 0..below(16) {
                 match below(8) {
