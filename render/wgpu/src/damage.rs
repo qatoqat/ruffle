@@ -234,6 +234,13 @@ pub fn list_rect(list: &CommandList) -> Option<Rect> {
     list_bounds(list, &mut hasher())
 }
 
+/// A hash of what decides the pixels the commands draw.
+pub fn list_hash(list: &CommandList) -> u64 {
+    let mut h = hasher();
+    list_bounds(list, &mut h);
+    h.finish()
+}
+
 fn list_bounds(list: &CommandList, h: &mut impl Hasher) -> Option<Rect> {
     h.write_usize(list.commands.len());
     let mut bounds = Some(EMPTY);

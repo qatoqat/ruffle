@@ -664,6 +664,7 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
             return;
         }
         self.skipped_frames = 0;
+        self.texture_pool.kept_layers.next_frame();
         let Some(frame_output) = self.target.get_next_texture() else {
             // The damage above was not drawn.
             self.damage.invalidate();
@@ -858,7 +859,8 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
                 &mut self.texture_pool,
             );
         }
-        // Checking partial redraw: the same frame drawn whole, to compare.
+        // Checking partial redraw: the same frame drawn whole (with no kept layers), to
+        // compare.
         let verify = verify.map(|(commands, resolved, rects)| {
             let full = self.surface.draw_commands(
                 RenderTargetMode::FreshWithColor(clear_color),
@@ -871,7 +873,7 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
                     &mut self.active_frame.command_encoder
                 }),
                 LayerRef::None,
-                &mut self.texture_pool,
+                &mut TexturePool::new(),
             );
             full.ensure_cleared(&mut self.active_frame.command_encoder);
             let buffers = [full.color_texture(), &resolved].map(|texture| {

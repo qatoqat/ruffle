@@ -1,5 +1,6 @@
 use crate::descriptors::Descriptors;
 use crate::globals::Globals;
+use crate::surface::kept::KeptLayers;
 use fnv::FnvHashMap;
 use std::fmt::{Debug, Formatter};
 use std::ops::Deref;
@@ -12,6 +13,7 @@ type Constructor<Type, Description> = Box<dyn Fn(&Descriptors, &Description) -> 
 pub struct TexturePool {
     pools: FnvHashMap<TextureKey, BufferPool<(wgpu::Texture, wgpu::TextureView), AlwaysCompatible>>,
     globals_cache: FnvHashMap<GlobalsKey, Arc<Globals>>,
+    pub kept_layers: KeptLayers,
 }
 
 impl TexturePool {

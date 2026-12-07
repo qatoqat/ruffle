@@ -72,7 +72,7 @@ impl Area {
 
 /// Whether the commands draw the same elsewhere: not in perspective, which depends on the middle
 /// of the target, and without blends, which may draw into a layer further out.
-fn movable(list: &CommandList) -> bool {
+pub fn movable(list: &CommandList) -> bool {
     let flat = |t: &Transform| t.tz == 0.0 && t.perspective_projection.is_none();
     list.commands.iter().all(|command| match command {
         Command::RenderBitmap { transform, .. } | Command::RenderShape { transform, .. } => {

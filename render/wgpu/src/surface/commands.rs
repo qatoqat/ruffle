@@ -7,6 +7,7 @@ use crate::surface::Surface;
 use crate::surface::area::Area;
 use crate::surface::buffers::{ChunkBufferBuilder, ChunkBuffers, DrawOffsets, DrawVertices};
 use crate::surface::chunk::{Chunk, ChunkBlendMode, DrawCommand};
+use crate::surface::kept::{Key, Layer};
 use crate::surface::mask::{MaskMode, MaskState};
 use crate::surface::target::{CommandTarget, PoolOrArcTexture};
 use crate::{Descriptors, PosUvVertex, as_texture};
@@ -256,18 +257,28 @@ impl CommandHandler for WgpuCommandHandler<'_, '_> {
             wgpu::TextureFormat::Rgba8Unorm,
             self.max_samples,
         );
-        let clear_color = blend_type.default_color();
-        let target = surface.draw_commands(
-            RenderTargetMode::FreshWithColor(clear_color),
-            self.descriptors,
-            commands,
-            self.staging_belt,
-            self.chunk_buffers,
-            self.draw_encoder,
-            target_layer,
-            self.texture_pool,
-        );
-        target.ensure_cleared(self.draw_encoder);
+        let key = Key::new(&commands, area, surface.sample_count());
+        let layer = match key.and_then(|key| self.texture_pool.kept_layers.get(key)) {
+            Some(layer) => layer,
+            None => {
+                let target = surface.draw_commands(
+                    RenderTargetMode::FreshWithColor(blend_type.default_color()),
+                    self.descriptors,
+                    commands,
+                    self.staging_belt,
+                    self.chunk_buffers,
+                    self.draw_encoder,
+                    target_layer,
+                    self.texture_pool,
+                );
+                target.ensure_cleared(self.draw_encoder);
+                let layer = Layer::new(self.descriptors, target.take_color_texture());
+                match key {
+                    Some(key) => self.texture_pool.kept_layers.put(key, layer),
+                    None => layer,
+                }
+            }
+        };
 
         // We currently do not support shader blends in masks. In order not to
         // break other parts of the scene, we just fall back to a normal blend.
@@ -289,33 +300,13 @@ impl CommandHandler for WgpuCommandHandler<'_, '_> {
                     color_transform: Default::default(),
                     perspective_projection: None,
                 };
-                let texture = target.take_color_texture();
-                let bind_group =
-                    self.descriptors
-                        .device
-                        .create_bind_group(&wgpu::BindGroupDescriptor {
-                            layout: &self.descriptors.bind_layouts.bitmap,
-                            entries: &[
-                                wgpu::BindGroupEntry {
-                                    binding: 0,
-                                    resource: wgpu::BindingResource::TextureView(texture.view()),
-                                },
-                                wgpu::BindGroupEntry {
-                                    binding: 1,
-                                    resource: wgpu::BindingResource::Sampler(
-                                        self.descriptors.bitmap_samplers.get_sampler(false, false),
-                                    ),
-                                },
-                            ],
-                            label: None,
-                        });
                 self.add_to_current(
                     &transform,
                     &mut None,
                     DrawVertices::PosUvQuad,
                     |draw_offsets| DrawCommand::RenderTexture {
-                        _texture: Some(texture),
-                        binds: bind_group,
+                        _texture: Some(layer.texture),
+                        binds: layer.binds,
                         draw_offsets,
                         blend_mode,
                         render_stage3d: false,
@@ -339,7 +330,7 @@ impl CommandHandler for WgpuCommandHandler<'_, '_> {
                     _ => unreachable!(),
                 };
                 self.result.push(Chunk::Blend {
-                    texture: target.take_color_texture(),
+                    texture: layer.texture,
                     area,
                     blend_mode: chunk_blend_mode,
                     needs_stencil: self.mask_state.count > 0,

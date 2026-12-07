@@ -2,6 +2,7 @@ mod area;
 pub mod buffers;
 mod chunk;
 mod commands;
+pub mod kept;
 pub mod mask;
 pub mod target;
 
