@@ -5,9 +5,14 @@ use ruffle_core::external::{
     ExternalInterfaceProvider, FsCommandProvider, Value as ExternalValue, Value,
 };
 use std::collections::BTreeMap;
+#[cfg(not(feature = "glacier"))]
 use wasm_bindgen::prelude::wasm_bindgen;
 use wasm_bindgen::{JsCast, JsValue};
 
+#[cfg(feature = "glacier")]
+use crate::glacier::call_external_interface;
+
+#[cfg(not(feature = "glacier"))]
 #[wasm_bindgen(raw_module = "./ruffle-imports.js")]
 extern "C" {
     #[wasm_bindgen(catch, js_name = "callExternalInterface")]

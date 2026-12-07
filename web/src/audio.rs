@@ -271,6 +271,10 @@ impl Drop for Buffer {
     }
 }
 
+#[cfg(feature = "glacier")]
+use crate::glacier::copy_to_audio_buffer_interleaved;
+
+#[cfg(not(feature = "glacier"))]
 #[wasm_bindgen(raw_module = "./ruffle-imports.js")]
 unsafe extern "C" {
     // Imported JS method to copy interleaved audio data into an `AudioBuffer`.
