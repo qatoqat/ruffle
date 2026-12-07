@@ -139,12 +139,13 @@ fn signature_into(commands: &CommandList, out: &mut Vec<Entry>) {
     out.extend(entries);
 }
 
-/// Which entries of `prev` and `cur` are the same command in the same order: keys found once in
-/// each, as many as keep their order (the longest increasing run, as in patience diff).
 /// What `diff` works in, kept between frames so each frame doesn't allocate it again.
 #[derive(Default)]
 pub struct Scratch {
-    seen: std::collections::HashMap<u64, (u32, usize, u32, usize), FixedState>,
+    /// Per key, the first entry of `prev` with it that no entry of `cur` took.
+    seen: std::collections::HashMap<u64, usize, FixedState>,
+    /// Per entry of `prev`, the next one with the same key.
+    next: Vec<usize>,
     pairs: Vec<(usize, usize)>,
     tails: Vec<usize>,
     back: Vec<usize>,
@@ -154,29 +155,26 @@ pub struct Scratch {
 }
 
 /// Marks in `s.in_prev` and `s.in_cur` the entries of `prev` and `cur` that are the same command
-/// in the same order: keys found once in each, as many as keep their order (the longest
-/// increasing run, as in patience diff).
+/// in the same order: the first entry with a key goes with the first in the other frame, the
+/// second with the second and so on (a mask's shape is drawn again for each group it masks), as
+/// many as keep their order (the longest increasing run, as in patience diff).
 fn matched(prev: &[Entry], cur: &[Entry], s: &mut Scratch) {
-    // Per key: (count in prev, index in prev, count in cur, index in cur).
-    let seen = &mut s.seen;
+    let (seen, next) = (&mut s.seen, &mut s.next);
     seen.clear();
-    seen.reserve(cur.len());
-    for (i, e) in prev.iter().enumerate() {
-        let s = seen.entry(e.key).or_default();
-        s.0 += 1;
-        s.1 = i;
+    seen.reserve(prev.len());
+    next.clear();
+    next.resize(prev.len(), usize::MAX);
+    for (i, e) in prev.iter().enumerate().rev() {
+        if let Some(later) = seen.insert(e.key, i) {
+            next[i] = later;
+        }
     }
-    for (i, e) in cur.iter().enumerate() {
-        let s = seen.entry(e.key).or_default();
-        s.2 += 1;
-        s.3 = i;
-    }
-    // Prev indices of keys unique in both, in cur's order.
     let pairs = &mut s.pairs;
     pairs.clear();
     pairs.extend(cur.iter().enumerate().filter_map(|(i, e)| {
-        let s = seen[&e.key];
-        (s.0 == 1 && s.2 == 1).then_some((i, s.1))
+        let first = seen.get_mut(&e.key).filter(|first| **first != usize::MAX)?;
+        let p = std::mem::replace(first, next[*first]);
+        Some((i, p))
     }));
     // Longest increasing subsequence of the prev indices.
     let (tails, back) = (&mut s.tails, &mut s.back);
@@ -795,6 +793,19 @@ mod tests {
             e(2, Some([26.0, 10.0, 28.0, 12.0])),
         ];
         assert_eq!(diff(&[], &c, 100, 100), Damage::Rects(vec![[8, 8, 24, 8]]));
+    }
+
+    #[test]
+    fn repeated_entries_match_in_order() {
+        // A large mask drawn for two groups, with a small change in one of them.
+        let mask = e(1, Some([0.0, 0.0, 90.0, 90.0]));
+        let drop = |key, x| e(key, Some([x, 10.0, x + 2.0, 12.0]));
+        let p = [mask, drop(2, 10.0), mask, drop(3, 50.0)];
+        let c = [mask, drop(2, 10.0), mask, drop(4, 50.0)];
+        assert_eq!(diff(&p, &c, 100, 100), Damage::Rects(vec![[48, 8, 8, 8]]));
+        // One copy gone: where it was is redrawn.
+        let s = e(5, Some([16.0, 16.0, 20.0, 20.0]));
+        assert!(matches!(diff(&[s, s, mask], &[s, mask], 100, 100), Damage::Rects(_)));
     }
 
     #[test]
