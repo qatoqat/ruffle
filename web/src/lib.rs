@@ -1342,6 +1342,8 @@ impl RuffleInstance {
                 // A pointer move held back goes before whatever comes next.
                 #[cfg(feature = "glacier")]
                 glacier::flush_move(&mut core);
+                #[cfg(feature = "glacier")]
+                let _input = glacier::Input::start();
                 f(&mut core)
             })
             .map_err(|_| RuffleInstanceError::TryLockError);

@@ -73,6 +73,27 @@ thread_local! {
     /// When the movie last got one.
     static MOVED: Cell<f64> = const { Cell::new(0.0) };
     static SUPERSAMPLE: Cell<f64> = const { Cell::new(1.0) };
+    static INPUT: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether the player is handling the user's input now (not a frame, timer or loaded file).
+pub fn in_input() -> bool {
+    INPUT.get()
+}
+
+/// Input is being handled for as long as this lives.
+pub(crate) struct Input(bool);
+
+impl Input {
+    pub fn start() -> Self {
+        Self(INPUT.replace(true))
+    }
+}
+
+impl Drop for Input {
+    fn drop(&mut self) {
+        INPUT.set(self.0);
+    }
 }
 
 pub(crate) fn page() -> Option<Rc<dyn Page>> {
@@ -101,6 +122,7 @@ pub(crate) fn hold_move(event: PlayerEvent, held: bool) {
 
 pub(crate) fn flush_move(core: &mut Player) {
     if let Some((event, _)) = MOVE.with(|m| m.borrow_mut().take()) {
+        let _input = Input::start();
         core.handle_event(event);
     }
 }
