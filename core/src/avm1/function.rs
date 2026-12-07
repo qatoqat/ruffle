@@ -28,6 +28,15 @@ pub type NativeFunction = for<'gc> fn(
     &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>>;
 
+/// A function defined in Ruffle's code that also takes a primitive string as `this`, so that
+/// calling it on one needs no `String` object (see `Activation::call_string_method`). Any other
+/// `this` is an object, as for a [`NativeFunction`].
+pub type StringMethod = for<'gc> fn(
+    &mut Activation<'_, 'gc>,
+    Value<'gc>,
+    &[Value<'gc>],
+) -> Result<Value<'gc>, Error<'gc>>;
+
 /// Represents a function defined in Ruffle's code, compatible with ASnative.
 pub type TableNativeFunction = for<'gc> fn(
     &mut Activation<'_, 'gc>,
@@ -413,6 +422,8 @@ enum Executable<'gc> {
     /// A function provided by the Ruffle runtime and implemented in Rust.
     Native(#[collect(require_static)] NativeFunction),
 
+    StringMethod(#[collect(require_static)] StringMethod),
+
     TableNative {
         #[collect(require_static)]
         native: TableNativeFunction,
@@ -444,6 +455,23 @@ fn run_native<'gc>(
     let this = this.coerce_to_object_or_bare(activation)?;
     activation.context.avm1.native_depth = depth + 1;
     let result = native(activation, this);
+    activation.context.avm1.native_depth = depth;
+    result
+}
+
+/// Like `run_native`, with a primitive string as `this`.
+pub(super) fn run_string_method<'gc>(
+    activation: &mut Activation<'_, 'gc>,
+    method: StringMethod,
+    this: AvmString<'gc>,
+    args: &[Value<'gc>],
+) -> Result<Value<'gc>, Error<'gc>> {
+    let depth = activation.context.avm1.native_depth;
+    if depth >= MAX_NATIVE_DEPTH {
+        return Err(Error::SpecialRecursionLimit);
+    }
+    activation.context.avm1.native_depth = depth + 1;
+    let result = method(activation, this.into(), args);
     activation.context.avm1.native_depth = depth;
     result
 }
@@ -579,6 +607,21 @@ impl<'gc> FunctionObject<'gc> {
         }
     }
 
+    pub fn string_method(method: StringMethod) -> Self {
+        Self {
+            function: Executable::StringMethod(method),
+            constructor: None,
+        }
+    }
+
+    /// The method to call without boxing a primitive string, if this is one.
+    pub fn as_string_method(self) -> Option<StringMethod> {
+        match self.function {
+            Executable::StringMethod(method) => Some(method),
+            _ => None,
+        }
+    }
+
     /// A function with a native executable, compatible with ASnative.
     pub fn table_native(native: TableNativeFunction, index: u16) -> Self {
         Self {
@@ -622,6 +665,9 @@ impl<'gc> FunctionObject<'gc> {
         match self.function {
             // TODO: Change NativeFunction to accept `this: Value`.
             Executable::Native(nf) => run_native(activation, this, |act, this| nf(act, this, args)),
+            Executable::StringMethod(method) => {
+                run_native(activation, this, |act, this| method(act, this.into(), args))
+            }
             // TODO: Change TableNativeFunction to accept `this: Value`.
             Executable::TableNative { native, index } => {
                 run_native(activation, this, |act, this| native(act, this, args, index))
@@ -654,6 +700,9 @@ impl<'gc> FunctionObject<'gc> {
         match constr {
             // TODO: Change NativeFunction to accept `this: Value`.
             Executable::Native(nf) => run_native(activation, this, |act, this| nf(act, this, args)),
+            Executable::StringMethod(method) => {
+                run_native(activation, this, |act, this| method(act, this.into(), args))
+            }
             // TODO: Change TableNativeFunction to accept `this: Value`.
             Executable::TableNative { native, index } => {
                 run_native(activation, this, |act, this| native(act, this, args, index))

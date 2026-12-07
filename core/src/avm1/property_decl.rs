@@ -3,7 +3,7 @@
 use gc_arena::Mutation;
 use ruffle_macros::istr;
 
-use crate::avm1::function::{FunctionObject, NativeFunction, TableNativeFunction};
+use crate::avm1::function::{FunctionObject, NativeFunction, StringMethod, TableNativeFunction};
 use crate::avm1::property::Attribute;
 use crate::avm1::{Activation, Object, Value};
 use crate::string::{HasStringContext, StringContext, WStr};
@@ -263,6 +263,8 @@ pub enum DeclKind<'gc> {
     /// Declares a function with the given Rust implementation.
     TableMethod(DeclFunctionKind, TableNativeFunction, u16),
     Method(DeclFunctionKind, NativeFunction),
+    /// Declares a `Native` function that also takes a primitive string as `this`.
+    StringMethod(StringMethod),
     /// Declares a static string value.
     String(&'static [u8]),
     /// Declares a static value.
@@ -342,6 +344,9 @@ impl<'gc> Declaration<'gc> {
             DeclKind::Method(kind, f) => {
                 let f = FunctionObject::native(f);
                 kind.make_function(context, f, fn_proto, obj_proto)
+            }
+            DeclKind::StringMethod(f) => {
+                FunctionObject::string_method(f).build(context, fn_proto, None).into()
             }
             DeclKind::TableMethod(kind, f, index) => {
                 let f = FunctionObject::table_native(f, index);
@@ -504,6 +509,9 @@ macro_rules! __declare_properties {
             __declare_properties!(@fn_kind $($fn_kind)?),
             $method,
         )
+    };
+    (@kind [default] string_method($method:expr)) => {
+        $crate::avm1::property_decl::DeclKind::StringMethod($method)
     };
     (@kind [fn $($path:ident)::+] method( $(@$fn_kind:ident)? $method:ident)) => {
         $crate::avm1::property_decl::DeclKind::TableMethod(

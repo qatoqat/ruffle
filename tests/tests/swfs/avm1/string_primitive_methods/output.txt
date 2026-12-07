@@ -1,0 +1,57 @@
+valueOf: Alpha,Beta
+valueOf(): Alpha,Beta
+toString: Alpha,Beta
+toString(): Alpha,Beta
+toUpperCase: ALPHA,BETA
+toUpperCase(): ALPHA,BETA
+toLowerCase: alpha,beta
+toLowerCase(): alpha,beta
+charAt: l
+charAt(): A
+charCodeAt: 108
+charCodeAt(): 65
+concat: Alpha,Beta13
+concat(): Alpha,Beta
+indexOf: -1
+indexOf(): undefined
+lastIndexOf: -1
+lastIndexOf(): undefined
+slice: lp
+slice(): undefined
+substring: lp
+substring(): undefined
+split: Alpha,Beta
+split(): Alpha,Beta
+substr: lph
+substr(): undefined
+typeof: string string string 2
+wrong case: undefined undefined
+missing: undefined undefined 5 6 true
+own names: undefined 1 10
+user: object true Alpha,Beta 10 1 object true Alpha,Beta 10 2 undefined
+alias: ph
+inherited: a
+stolen: undefined-undefined-undefined-undefined-undefined-undefined-undefined-undefined-undefined-undefined
+getter object
+virtual: h
+resolve nothing object
+resolve: resolved 1 Alpha,Beta
+toString replaced: replaced A Beta
+charAt replaced: mine 0
+object: y xyz
+call: y 2 b [ [
+toString.call: xyz undefined undefined undefined
+bare: _ z
+toString of this
+member: !
+converted
+no arguments: undefined undefined undefined t
+argument: l undefined
+name converted
+name: p
+prototype replaced: other prototype undefined
+prototype back: A
+new String Alpha,Beta
+class replaced: own
+no class: undefined
+class back: A

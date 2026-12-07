@@ -1,6 +1,6 @@
 use crate::avm1::callable_value::CallableValue;
 use crate::avm1::error::Error;
-use crate::avm1::function::{Avm1Function, ExecutionReason, FunctionObject};
+use crate::avm1::function::{Avm1Function, ExecutionReason, FunctionObject, run_string_method};
 use crate::avm1::property::{Attribute, PropertyId};
 use crate::avm1::runtime::{Avm1ConstantPool, skip_actions};
 use crate::avm1::scope::{InlineScope, Scope, ScopeClass, ScopeRef};
@@ -940,6 +940,13 @@ impl<'a, 'gc> Activation<'a, 'gc> {
             return Ok(FrameControl::Continue);
         }
 
+        if let (Value::String(string), Value::String(name)) = (object_val, method_name)
+            && let Some(result) = self.call_string_method(string, name, &args)
+        {
+            self.stack_push(result?);
+            return self.continue_if_base_clip_exists();
+        }
+
         let object = object_val.coerce_to_object_or_bare(self)?;
 
         let method_name = if method_name == Value::Undefined {
@@ -958,6 +965,38 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         self.stack_push(result);
 
         self.continue_if_base_clip_exists()
+    }
+
+    /// Call a built-in method of a primitive string without boxing it. `None`, having run
+    /// nothing, if `name` isn't one: then the method (if any) needs the box as `this`, or is not
+    /// found without running a script.
+    #[inline(never)]
+    fn call_string_method(
+        &mut self,
+        string: AvmString<'gc>,
+        name: AvmString<'gc>,
+        args: &[Value<'gc>],
+    ) -> Option<Result<Value<'gc>, Error<'gc>>> {
+        if !self.boxes_strings_natively() {
+            return None;
+        }
+        let proto = match self.prototypes().string_constructor.prototype(self) {
+            Some(Value::Object(proto)) => proto,
+            _ => return None,
+        };
+        let Some(Value::Object(method)) = proto.get_own_stored_data(name, self) else {
+            return None;
+        };
+        let method = method.as_function()?.as_string_method()?;
+        // The box's own properties come before its prototype's.
+        const OWN: [&[u8]; 4] = [b"length", b"constructor", b"__constructor__", b"__proto__"];
+        if OWN
+            .into_iter()
+            .any(|own| name.eq_ignore_case(WStr::from_units(own)))
+        {
+            return None;
+        }
+        Some(run_string_method(self, method, string, args))
     }
 
     fn action_cast_op(&mut self) -> Result<FrameControl<'gc>, Error<'gc>> {

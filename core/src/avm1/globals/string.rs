@@ -11,19 +11,19 @@ use crate::avm1::{ArrayBuilder, NativeObject, Object, Value};
 use crate::string::{AvmString, WString, utils as string_utils};
 
 const PROTO_DECLS: StaticDeclarations = declare_static_properties! {
-    "valueOf" => method(to_string_value_of; DONT_ENUM | DONT_DELETE);
-    "toString" => method(to_string_value_of; DONT_ENUM | DONT_DELETE);
-    "toUpperCase" => method(to_upper_case; DONT_ENUM | DONT_DELETE);
-    "toLowerCase" => method(to_lower_case; DONT_ENUM | DONT_DELETE);
-    "charAt" => method(char_at; DONT_ENUM | DONT_DELETE);
-    "charCodeAt" => method(char_code_at; DONT_ENUM | DONT_DELETE);
-    "concat" => method(concat; DONT_ENUM | DONT_DELETE);
-    "indexOf" => method(index_of; DONT_ENUM | DONT_DELETE);
-    "lastIndexOf" => method(last_index_of; DONT_ENUM | DONT_DELETE);
-    "slice" => method(slice; DONT_ENUM | DONT_DELETE);
-    "substring" => method(substring; DONT_ENUM | DONT_DELETE);
-    "split" => method(split; DONT_ENUM | DONT_DELETE);
-    "substr" => method(substr; DONT_ENUM | DONT_DELETE);
+    "valueOf" => string_method(to_string_value_of; DONT_ENUM | DONT_DELETE);
+    "toString" => string_method(to_string_value_of; DONT_ENUM | DONT_DELETE);
+    "toUpperCase" => string_method(to_upper_case; DONT_ENUM | DONT_DELETE);
+    "toLowerCase" => string_method(to_lower_case; DONT_ENUM | DONT_DELETE);
+    "charAt" => string_method(char_at; DONT_ENUM | DONT_DELETE);
+    "charCodeAt" => string_method(char_code_at; DONT_ENUM | DONT_DELETE);
+    "concat" => string_method(concat; DONT_ENUM | DONT_DELETE);
+    "indexOf" => string_method(index_of; DONT_ENUM | DONT_DELETE);
+    "lastIndexOf" => string_method(last_index_of; DONT_ENUM | DONT_DELETE);
+    "slice" => string_method(slice; DONT_ENUM | DONT_DELETE);
+    "substring" => string_method(substring; DONT_ENUM | DONT_DELETE);
+    "split" => string_method(split; DONT_ENUM | DONT_DELETE);
+    "substr" => string_method(substr; DONT_ENUM | DONT_DELETE);
 };
 
 const OBJECT_DECLS: StaticDeclarations = declare_static_properties! {
@@ -88,11 +88,10 @@ fn function<'gc>(
 
 fn char_at<'gc>(
     activation: &mut Activation<'_, 'gc>,
-    this: Object<'gc>,
+    this: Value<'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let this_val = Value::from(this);
-    let string = this_val.coerce_to_string(activation)?;
+    let string = this.coerce_to_string(activation)?;
     let i = args.get_i32(activation, 0)?;
 
     let ret = usize::try_from(i)
@@ -107,11 +106,10 @@ fn char_at<'gc>(
 
 fn char_code_at<'gc>(
     activation: &mut Activation<'_, 'gc>,
-    this: Object<'gc>,
+    this: Value<'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let this_val = Value::from(this);
-    let this = this_val.coerce_to_string(activation)?;
+    let this = this.coerce_to_string(activation)?;
     let i = args.get_i32(activation, 0)?;
     let is_swf5 = activation.swf_version() == 5;
     let ret = if i >= 0 {
@@ -126,10 +124,10 @@ fn char_code_at<'gc>(
 
 fn concat<'gc>(
     activation: &mut Activation<'_, 'gc>,
-    this: Object<'gc>,
+    this: Value<'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let mut ret: WString = Value::from(this)
+    let mut ret: WString = this
         .coerce_to_string(activation)?
         .as_wstr()
         .into();
@@ -159,10 +157,10 @@ fn from_char_code<'gc>(
 
 fn index_of<'gc>(
     activation: &mut Activation<'_, 'gc>,
-    this: Object<'gc>,
+    this: Value<'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let this = Value::from(this).coerce_to_string(activation)?;
+    let this = this.coerce_to_string(activation)?;
     let Some(pattern) = args.get(0) else {
         return Ok(Value::Undefined);
     };
@@ -183,10 +181,10 @@ fn index_of<'gc>(
 
 fn last_index_of<'gc>(
     activation: &mut Activation<'_, 'gc>,
-    this: Object<'gc>,
+    this: Value<'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let this = Value::from(this).coerce_to_string(activation)?;
+    let this = this.coerce_to_string(activation)?;
     let Some(pattern) = args.get(0) else {
         return Ok(Value::Undefined);
     };
@@ -210,7 +208,7 @@ fn last_index_of<'gc>(
 
 fn slice<'gc>(
     activation: &mut Activation<'_, 'gc>,
-    this: Object<'gc>,
+    this: Value<'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
     if args.is_empty() {
@@ -218,8 +216,7 @@ fn slice<'gc>(
         return Ok(Value::Undefined);
     }
 
-    let this_val = Value::from(this);
-    let this = this_val.coerce_to_string(activation)?;
+    let this = this.coerce_to_string(activation)?;
     let start_index = string_wrapping_index(args.get_i32(activation, 0)?, this.len());
     let end_index = match args.get(1) {
         None | Some(Value::Undefined) => this.len(),
@@ -235,10 +232,10 @@ fn slice<'gc>(
 
 fn split<'gc>(
     activation: &mut Activation<'_, 'gc>,
-    this: Object<'gc>,
+    this: Value<'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let this = Value::from(this).coerce_to_string(activation)?;
+    let this = this.coerce_to_string(activation)?;
     let limit = match args.get_value(1) {
         Value::Undefined => usize::MAX,
         limit => limit.coerce_to_i32(activation)?.max(0) as usize,
@@ -278,15 +275,14 @@ fn split<'gc>(
 
 fn substr<'gc>(
     activation: &mut Activation<'_, 'gc>,
-    this: Object<'gc>,
+    this: Value<'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
     if args.is_empty() {
         return Ok(Value::Undefined);
     }
 
-    let this_val = Value::from(this);
-    let this = this_val.coerce_to_string(activation)?;
+    let this = this.coerce_to_string(activation)?;
     let start_index = string_wrapping_index(args.get_i32(activation, 0)?, this.len());
 
     let len = match args.get(1) {
@@ -305,15 +301,14 @@ fn substr<'gc>(
 
 fn substring<'gc>(
     activation: &mut Activation<'_, 'gc>,
-    this: Object<'gc>,
+    this: Value<'gc>,
     args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
     let [start, ..] = args else {
         return Ok(Value::Undefined);
     };
 
-    let this_val = Value::from(this);
-    let this = this_val.coerce_to_string(activation)?;
+    let this = this.coerce_to_string(activation)?;
     let mut start_index = string_index(start.coerce_to_i32(activation)?, this.len());
 
     let mut end_index = match args.get(1) {
@@ -331,11 +326,10 @@ fn substring<'gc>(
 
 fn to_lower_case<'gc>(
     activation: &mut Activation<'_, 'gc>,
-    this: Object<'gc>,
+    this: Value<'gc>,
     _args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let this_val = Value::from(this);
-    let this = this_val.coerce_to_string(activation)?;
+    let this = this.coerce_to_string(activation)?;
     Ok(AvmString::new(
         activation.gc(),
         this.iter()
@@ -348,11 +342,15 @@ fn to_lower_case<'gc>(
 /// `String.toString` / `String.valueOf` impl
 pub fn to_string_value_of<'gc>(
     _activation: &mut Activation<'_, 'gc>,
-    this: Object<'gc>,
+    this: Value<'gc>,
     _args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    if let NativeObject::String(string) = this.native() {
-        return Ok(string.into());
+    match this {
+        Value::String(_) => return Ok(this),
+        Value::Object(this) if let NativeObject::String(string) = this.native() => {
+            return Ok(string.into());
+        }
+        _ => {}
     }
 
     //TODO: This normally falls back to `[object Object]` or `[type Function]`,
@@ -363,11 +361,10 @@ pub fn to_string_value_of<'gc>(
 
 fn to_upper_case<'gc>(
     activation: &mut Activation<'_, 'gc>,
-    this: Object<'gc>,
+    this: Value<'gc>,
     _args: &[Value<'gc>],
 ) -> Result<Value<'gc>, Error<'gc>> {
-    let this_val = Value::from(this);
-    let this = this_val.coerce_to_string(activation)?;
+    let this = this.coerce_to_string(activation)?;
     Ok(AvmString::new(
         activation.gc(),
         this.iter()
