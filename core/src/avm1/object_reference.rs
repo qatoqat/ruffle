@@ -1,6 +1,6 @@
 use super::{Activation, Object, object::ObjectWeak};
 use crate::{
-    display_object::{DisplayObject, TDisplayObject, TDisplayObjectContainer},
+    display_object::{DisplayObject, MovieClip, TDisplayObject, TDisplayObjectContainer},
     string::{AvmString, WStr, WString},
 };
 use gc_arena::lock::Lock;
@@ -67,30 +67,7 @@ impl<'gc> MovieClipReference<'gc> {
         // We can't use as_display_object here as we explicitly don't want to convert `SuperObjects`
         let display_object = object.as_display_object_no_super()?;
         let (path, cached) = if let DisplayObject::MovieClip(mc) = display_object {
-            let cached = display_object.object1()?;
-            let path = mc.path();
-            // A clip pushed or stored many times shares one reference while its path and object
-            // stay the same.
-            if let Some(reference) = mc.avm1_reference()
-                && reference
-                    .0
-                    .cached_object
-                    .get()
-                    .and_then(|c| c.upgrade(activation.gc()))
-                    .is_some_and(|o| Object::ptr_eq(o, cached))
-                && reference.0.path.full_path.as_wstr() == path.as_wstr()
-            {
-                return Some(reference);
-            }
-            let reference = Self(Gc::new(
-                activation.gc(),
-                MovieClipReferenceData {
-                    path: MovieClipPath::new_from_path(activation.gc(), path),
-                    cached_object: Some(cached.as_weak()).into(),
-                },
-            ));
-            mc.set_avm1_reference(activation.gc(), reference);
-            return Some(reference);
+            return Self::from_movie_clip(activation.gc(), mc);
         } else if activation.swf_version() <= 5 {
             let display_object = Self::process_swf5_references(activation, display_object)?;
 
@@ -104,6 +81,34 @@ impl<'gc> MovieClipReference<'gc> {
             cached_object: Some(cached.as_weak()).into(),
         };
         Some(Self(Gc::new(activation.gc(), mc_ref)))
+    }
+
+    /// The reference to a movie clip. `None` if it has no object.
+    pub fn from_movie_clip(gc: &Mutation<'gc>, clip: MovieClip<'gc>) -> Option<Self> {
+        let cached = clip.object1()?;
+        let path = clip.path();
+        // A clip pushed or stored many times shares one reference while its path and object
+        // stay the same.
+        if let Some(reference) = clip.avm1_reference()
+            && reference
+                .0
+                .cached_object
+                .get()
+                .and_then(|c| c.upgrade(gc))
+                .is_some_and(|o| Object::ptr_eq(o, cached))
+            && reference.0.path.full_path.as_wstr() == path.as_wstr()
+        {
+            return Some(reference);
+        }
+        let reference = Self(Gc::new(
+            gc,
+            MovieClipReferenceData {
+                path: MovieClipPath::new_from_path(gc, path),
+                cached_object: Some(cached.as_weak()).into(),
+            },
+        ));
+        clip.set_avm1_reference(gc, reference);
+        Some(reference)
     }
 
     pub fn from_path(gc: &'gc Mutation<'gc>, path: &WStr) -> Self {

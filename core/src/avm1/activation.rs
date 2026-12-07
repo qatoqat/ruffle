@@ -27,10 +27,16 @@ use std::cmp::min;
 use std::fmt;
 use swf::avm1::read::Reader;
 use swf::avm1::types::*;
+use swf::extensions::ReadSwfExt;
 use url::form_urlencoded;
 use web_time::Instant;
 
 use super::object_reference::MovieClipReference;
+
+mod simple;
+
+/// The clock is read once in this many actions, for the script time limit.
+const ACTIONS_PER_TIMEOUT_CHECK: u32 = 2000;
 
 /// How the first element of a target path may resolve (`Activation::resolve_target_path`).
 #[derive(Clone, Copy)]
@@ -521,11 +527,15 @@ impl<'a, 'gc> Activation<'a, 'gc> {
     // callers and is not inlined any more, nor are the handlers (10% more instructions).
     #[inline(never)]
     pub fn run_actions(&mut self, code: SwfSlice) -> Result<ReturnType<'gc>, Error<'gc>> {
-        let mut read = Reader::new(&code.entire_data()[code.start..]);
+        let data = code.entire_data();
+        let mut read = Reader::new(&data[code.start..]);
         // Where the code ends, found once rather than for every action.
         let end = code.as_ref().as_ptr_range().end as usize;
+        let until_end = &data[..code.end];
 
         loop {
+            let pos = self.run_simple_actions(until_end, read.pos(data));
+            read = Reader::new(&data[pos..]);
             let result = self.do_action(&code, &mut read, end);
             match result {
                 Ok(FrameControl::Return(return_type)) => break Ok(return_type),
@@ -544,7 +554,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         end: usize,
     ) -> Result<FrameControl<'gc>, Error<'gc>> {
         *self.context.actions_since_timeout_check += 1;
-        if *self.context.actions_since_timeout_check >= 2000 {
+        if *self.context.actions_since_timeout_check >= ACTIONS_PER_TIMEOUT_CHECK {
             *self.context.actions_since_timeout_check = 0;
             if self.context.update_start.elapsed() >= self.context.max_execution_duration {
                 return Err(Error::ExecutionTimeout);

@@ -482,6 +482,12 @@ impl<'gc> Avm1<'gc> {
         self.stack.len()
     }
 
+    /// The operand stack itself, for the interpreter's fast path.
+    #[inline]
+    pub(super) fn stack_mut(&mut self) -> &mut Vec<Value<'gc>> {
+        &mut self.stack
+    }
+
     pub fn truncate_stack(&mut self, len: usize) {
         self.stack.truncate(len);
     }
