@@ -663,6 +663,10 @@ impl RuffleInstanceBuilder {
     }
 
     pub fn create_storage_backend(&self) -> Box<dyn StorageBackend> {
+        #[cfg(feature = "glacier")]
+        if crate::glacier::page().is_some_and(|page| !page.keeps_saves()) {
+            return Box::new(MemoryStorageBackend::new());
+        }
         match web_sys::window().expect("window()").local_storage() {
             Ok(Some(s)) => Box::new(storage::LocalStorageBackend::new(s)),
             err => {

@@ -1,20 +1,8 @@
 //! The `glacier` feature: the page around the player, in Rust (upstream's is TypeScript,
 //! `web/packages/core`). A crate of its own brings what is particular to it (`Page`) and calls
-//! `start`, which plays what the page's `#player` element describes:
-//!
-//! ```html
-//! <div id="player" data-movie="http://host/client.swf" data-page="http://host/play/"
-//!      data-media="http://host/media/" data-sockets="host:6112=ws://host:8080 ..."
-//!      data-fonts="http://host/FontLibrary.swf ..." data-warm="http://host/servers.xml ...">
-//!   <param name="a flashvar" value="its value">
-//! </div>
-//! ```
-//!
-//! `data-page` is the page the movie believes it is on (relative URLs resolve against it),
-//! `data-media` where requests to `media*.clubpenguin.com` go, `data-fonts` font libraries for
-//! device text and `data-warm` files asked for before the movie starts. In the page's address,
-//! `renderer=webgpu` (or another of `RuffleInstanceBuilder::create_renderer`'s names) picks a
-//! renderer.
+//! `set_up` once, then `play` for each movie, which takes the place of the one before in the page's
+//! `#player` element. In the page's address, `renderer=webgpu` (or another of
+//! `RuffleInstanceBuilder::create_renderer`'s names) picks a renderer.
 
 use crate::builder::RuffleInstanceBuilder;
 use crate::{RUFFLE_GLOBAL_PANIC, RuffleHandle};
@@ -24,7 +12,7 @@ use ruffle_core::backend::ui::FontDefinition;
 use ruffle_core::context::UpdateContext;
 use ruffle_core::external::Value;
 use ruffle_core::font::{FontFileData, FontQuery};
-use ruffle_core::tag_utils::{SwfBytes, SwfSlice};
+use ruffle_core::tag_utils::{SwfBytes, SwfMovieData, SwfSlice};
 use ruffle_core::{Color, Player, PlayerEvent, swf};
 use ruffle_render::backend::RenderBackend;
 use ruffle_web_common::JsResult;
@@ -37,6 +25,24 @@ use wasm_bindgen_futures::JsFuture;
 use web_sys::{AudioBuffer, Document, Element, HtmlCanvasElement, HtmlElement, KeyboardEvent, PointerEvent, Response};
 
 pub type LogLayer = Box<dyn Layer<Registry> + Send + Sync>;
+
+/// What to play.
+#[derive(Default)]
+pub struct Movie {
+    /// Where `data` came from.
+    pub url: String,
+    pub data: Vec<u8>,
+    pub flashvars: Vec<(String, String)>,
+    /// The page the movie believes it is on; relative URLs resolve against it.
+    pub page: Option<Url>,
+    /// Where requests to `media*.clubpenguin.com` go.
+    pub media_root: Option<Url>,
+    /// `host:port` a movie connects to, and the WebSocket to use.
+    pub sockets: Vec<(String, String)>,
+    /// Font libraries (SWFs) for device text.
+    pub fonts: Vec<Vec<u8>>,
+}
+
 pub type Renderer = (Box<dyn RenderBackend>, HtmlCanvasElement);
 
 /// What the page's own crate decides. Called with the player locked where it takes part in a
@@ -60,6 +66,10 @@ pub trait Page {
     fn skips(&self, url: &Url) -> bool;
     /// The movie connects there.
     fn socket(&self, host: &str, port: u16);
+    /// The movie opens a URL, in a window of that name.
+    fn navigate(&self, url: Url, target: &str);
+    /// Whether what movies save is kept in the browser's storage, or only until the page closes.
+    fn keeps_saves(&self) -> bool;
     /// The least time between two pointer moves the movie gets (ms).
     fn move_interval(&self, held: bool) -> f64;
     /// How much larger than the canvas the movie is drawn.
@@ -68,6 +78,9 @@ pub trait Page {
 
 thread_local! {
     static PAGE: RefCell<Option<Rc<dyn Page>>> = const { RefCell::new(None) };
+    static PLAYING: Cell<Option<RuffleHandle>> = const { Cell::new(None) };
+    /// The page the movie believes it is on.
+    static MOVIE_PAGE: RefCell<Option<Url>> = const { RefCell::new(None) };
     /// The latest pointer move the movie hasn't got yet, and whether a button is held.
     static MOVE: RefCell<Option<(PlayerEvent, bool)>> = const { RefCell::new(None) };
     /// When the movie last got one.
@@ -184,6 +197,17 @@ fn player_element() -> Option<HtmlElement> {
     document()?.get_element_by_id("player")?.dyn_into().ok()
 }
 
+/// Opens a website in a new tab that can't reach this page.
+pub fn open_tab(url: &Url) {
+    if !matches!(url.scheme(), "http" | "https") {
+        return tracing::warn!("Not opened: {url}");
+    }
+    let opened = web_sys::window().map(|w| w.open_with_url_and_target_and_features(url.as_str(), "_blank", "noopener"));
+    if let Some(Err(e)) = opened {
+        tracing::warn!("Couldn't open {url}: {e:?}");
+    }
+}
+
 /// Shows `text` in the page's `#message`.
 pub fn show(text: &str) {
     if let Some(message) = document().and_then(|d| d.get_element_by_id("message")) {
@@ -284,9 +308,8 @@ pub(crate) fn call(context: &mut UpdateContext<'_>, name: &str, args: &[Value]) 
         _ => name,
     };
     match code.strip_suffix(".toString").unwrap_or(code) {
-        "window.location.href" | "document.location.href" | "top.location.href" => player_element()
-            .and_then(|p| p.get_attribute("data-page"))
-            .map_or(Value::Undefined, Value::String),
+        "window.location.href" | "document.location.href" | "top.location.href" => MOVIE_PAGE
+            .with(|page| page.borrow().as_ref().map_or(Value::Undefined, |page| Value::String(page.to_string()))),
         code if code.ends_with("location.search.substring") => Value::String(String::new()),
         "isRuffle" => Value::Bool(true),
         // The server's own page would run its captcha here. This one can't, and has no token.
@@ -379,19 +402,20 @@ pub fn load_device_font(query: &FontQuery, register: &mut dyn FnMut(FontDefiniti
     });
 }
 
-/// Plays what the page describes.
-pub async fn start(page: Rc<dyn Page>) {
+/// Takes over the page; call once, before `play`.
+pub fn set_up(page: Rc<dyn Page>) -> Result<(), Box<dyn std::error::Error>> {
     PAGE.with(|p| *p.borrow_mut() = Some(page));
-    if let Err(error) = run().await {
-        show(&format!("The player didn't start: {error}"));
-    }
-}
-
-async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let window = web_sys::window().ok_or("no window")?;
     let element = player_element().ok_or("no #player element")?;
-    let data = |name: &str| element.get_attribute(&format!("data-{name}"));
-    let movie = data("movie").ok_or("no data-movie")?;
+    set_up_page(&window, &element)
+}
+
+/// Plays `movie` in place of the one playing, which stays up until then; `ready` runs in between.
+pub async fn play(movie: Movie, ready: impl FnOnce()) -> Result<(), Box<dyn std::error::Error>> {
+    let window = web_sys::window().ok_or("no window")?;
+    let element = player_element().ok_or("no #player element")?;
+    let mut data = SwfMovieData::from_data(&movie.data, movie.url, None, None)?;
+    data.append_parameters(movie.flashvars);
 
     let mut config = RuffleInstanceBuilder::new();
     config.set_allow_script_access(true);
@@ -399,75 +423,54 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     config.set_upgrade_to_https(false);
     config.set_letterbox("on");
     config.set_log_level("warn");
-    if let Some(page) = data("page") {
-        config.set_base_url(Some(page));
-    }
-    if let Some(media) = data("media") {
+    config.set_base_url(movie.page.as_ref().map(Url::to_string));
+    if let Some(media) = movie.media_root {
         let hosts = RegExp::new(r"^https?://media\d*\.clubpenguin\.com/", "i");
-        config.add_url_rewrite_rules(hosts, media);
+        config.add_url_rewrite_rules(hosts, media.into());
     }
-    for socket in data("sockets").unwrap_or_default().split_whitespace() {
-        let (address, proxy) = socket.split_once('=').ok_or("data-sockets: no =")?;
-        let (host, port) = address.rsplit_once(':').ok_or("data-sockets: no port")?;
-        config.add_socket_proxy(host.to_owned(), port.parse()?, proxy.to_owned());
+    for (address, proxy) in movie.sockets {
+        let (host, port) = address.rsplit_once(':').ok_or("a socket address without a port")?;
+        config.add_socket_proxy(host.to_owned(), port.parse()?, proxy);
     }
     let search = window.location().search().into_js_result()?;
-    let option = |name: &str| {
-        let options = search.trim_start_matches('?').split('&');
-        options.filter_map(|o| o.split_once('=')).find(|(n, _)| *n == name).map(|(_, value)| value)
-    };
-    if let Some(renderer) = option("renderer") {
+    let mut options = search.trim_start_matches('?').split('&').filter_map(|o| o.split_once('='));
+    if let Some((_, renderer)) = options.find(|(name, _)| *name == "renderer") {
         config.set_preferred_renderer(Some(renderer.to_owned()));
     }
 
-    for url in data("fonts").unwrap_or_default().split_whitespace() {
-        match download(url).await {
-            Ok(library) => FONTS.with(|fonts| fonts.borrow_mut().add(library)),
-            Err(e) => tracing::warn!("Font library {url}: {e:?}"),
-        }
-    }
-    // The client reads its login address from `servers.xml` once, early on: the connection has to
-    // be open by then, or it goes without.
-    for url in data("warm").unwrap_or_default().split_whitespace() {
-        if let Err(e) = download(url).await {
-            tracing::warn!("{url}: {e:?}");
-        }
-    }
-
-    let mut flashvars = Vec::new();
-    let params = std::iter::successors(element.first_element_child(), Element::next_element_sibling);
-    for param in params {
-        if let (Some(name), Some(value)) = (param.get_attribute("name"), param.get_attribute("value")) {
-            flashvars.push((name, value));
-        }
-    }
-
     let ruffle = RuffleHandle::new_internal(element.clone(), JavascriptPlayer, config).await?;
+    if let Some(before) = PLAYING.replace(Some(ruffle)) {
+        before.destroy();
+    }
+    MOVE.take();
+    MOVIE_PAGE.replace(movie.page);
+    FONTS.with(|fonts| {
+        let mut fonts = fonts.borrow_mut();
+        *fonts = FontLibraries::default();
+        movie.fonts.into_iter().for_each(|library| fonts.add(library));
+    });
+    ready();
     ruffle.with_core_mut(|core| {
         // As on the desktop: the client's own border color around the stage, and its loader's
         // blue behind it, not a white flash.
         core.set_letterbox_color(Color::from_rgb(0x22A4F3, 255));
         core.set_background_color(Some(Color::from_rgb(0x00529B, 255)));
         tracing::warn!("Renderer: {}", core.renderer().debug_info());
-        core.fetch_root_movie(movie, flashvars, Box::new(|_| {}));
-        core.set_is_playing(true);
+        core.mutate_with_update_context(|context| context.set_root_movie(data));
+        core.set_is_playing(!document_hidden());
     })?;
-    set_up_page(ruffle, &window, &element)?;
-    // Keys go to the game before the first click too.
+    // Keys go to the game before the first click too. (The new player only hears of a focus it gains.)
+    element.blur().into_js_result()?;
     element.focus().into_js_result()?;
     Ok(())
 }
 
 /// Sound from the first click or key (browsers keep a page silent until then), no browser
 /// menu over the game, and a pause while the tab is hidden (browsers stop drawing it).
-fn set_up_page(
-    ruffle: RuffleHandle,
-    window: &web_sys::Window,
-    element: &Element,
-) -> Result<(), Box<dyn std::error::Error>> {
+fn set_up_page(window: &web_sys::Window, element: &Element) -> Result<(), Box<dyn std::error::Error>> {
     let unmute = Closure::<dyn FnMut()>::new(move || {
         if !RUFFLE_GLOBAL_PANIC.is_completed()
-            && let Some(audio) = ruffle.audio_context()
+            && let Some(audio) = PLAYING.get().and_then(|ruffle| ruffle.audio_context())
         {
             let _ = audio.resume();
         }
@@ -493,7 +496,7 @@ fn set_up_page(
     no_menu.forget();
 
     let key = Closure::<dyn FnMut(KeyboardEvent)>::new(move |event: KeyboardEvent| {
-        if ruffle.has_focus() && page().is_some_and(|page| page.key(&event)) {
+        if PLAYING.get().is_some_and(|ruffle| ruffle.has_focus()) && page().is_some_and(|page| page.key(&event)) {
             event.prevent_default();
             event.stop_immediate_propagation();
         }
@@ -505,6 +508,7 @@ fn set_up_page(
 
     let document = window.document().ok_or("no document")?;
     let visibility = Closure::<dyn FnMut()>::new(move || {
+        let Some(ruffle) = PLAYING.get() else { return };
         if document_hidden() {
             ruffle.pause();
         } else {

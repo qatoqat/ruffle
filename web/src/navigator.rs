@@ -205,11 +205,15 @@ impl NavigatorBackend for WebNavigatorBackend {
             return;
         }
 
-        // glacier's page plays servers' movies: none of them runs script in it.
+        // glacier's page plays servers' movies: none of them runs script in it or takes it elsewhere.
         #[cfg(feature = "glacier")]
-        if url.scheme() == "javascript" {
-            tracing::warn!("SWF tried to run a script");
-            return;
+        if let Some(page) = crate::glacier::page() {
+            let mut url = url;
+            // What a movie would POST stays out of addresses, and isn't sent.
+            if let Some((NavigationMethod::Get, vars)) = vars_method {
+                url.query_pairs_mut().extend_pairs(vars);
+            }
+            return page.navigate(url, target);
         }
 
         // If `allowScriptAccess` is disabled, reject the `javascript:` scheme.
