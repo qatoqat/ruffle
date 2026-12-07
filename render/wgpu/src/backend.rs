@@ -786,6 +786,31 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
                     &mut self.texture_pool,
                     &[],
                 ),
+                crate::damage::Damage::Scattered(parts) => {
+                    let verifying = self.damage.verifying();
+                    let commands = crate::damage::scatter(
+                        commands_for_cull(commands, &mut verify, &resolved, &parts, verifying),
+                        self.damage.entries(),
+                        &parts,
+                        clear,
+                        resolved.width(),
+                        resolved.height(),
+                    );
+                    self.surface.draw_commands_persistent(
+                        RenderTargetMode::Persistent {
+                            msaa,
+                            resolved,
+                            clear: None,
+                        },
+                        &self.descriptors,
+                        commands,
+                        &mut self.active_frame.staging_belt,
+                        &mut self.chunk_buffers,
+                        scope,
+                        &mut self.texture_pool,
+                        &[],
+                    );
+                }
                 crate::damage::Damage::Rects(rects) => {
                     let verifying = self.damage.verifying();
                     let mut commands = crate::damage::cull(commands_for_cull(commands, &mut verify, &resolved, &rects, verifying), self.damage.entries(), &rects);

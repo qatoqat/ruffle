@@ -14,7 +14,7 @@ use ruffle_render::commands::{Command, CommandList, RenderBlendMode};
 use ruffle_render::matrix::Matrix;
 use ruffle_render::transform::Transform;
 use std::hash::{BuildHasher, Hash, Hasher};
-use swf::Twips;
+use swf::{Color, Twips};
 
 /// The signature's hasher: foldhash mixes 16 bytes per multiply (FNV, used before, one byte),
 /// and the hashing below packs its words so a transform is three of them. Fixed seed, so keys
@@ -59,6 +59,8 @@ pub enum Damage {
     None,
     /// Only these disjoint parts (x, y, width, height), in target pixels.
     Rects(Vec<[u32; 4]>),
+    /// Only these parts, which may overlap: many small ones far apart (rain), see `scatter`.
+    Scattered(Vec<[u32; 4]>),
     Full,
 }
 
@@ -152,6 +154,7 @@ pub struct Scratch {
     in_prev: Vec<bool>,
     in_cur: Vec<bool>,
     rects: Vec<[u32; 4]>,
+    parts: Vec<[u32; 4]>,
 }
 
 /// Marks in `s.in_prev` and `s.in_cur` the entries of `prev` and `cur` that are the same command
@@ -382,6 +385,10 @@ fn max_percent() -> u64 {
 /// Most rects a frame is redrawn in: each redraws every command meeting it.
 const MAX_RECTS: usize = 6;
 
+/// What a scattered redraw costs besides its parts, in percent of a whole redraw: what is drawn is
+/// tested against the mask everywhere (1.5 ms against 6 ms in rainy rooms on an integrated GPU).
+const SCATTER_PERCENT: u64 = 25;
+
 fn area(r: &[u32; 4]) -> u64 {
     u64::from(r[2] - r[0]) * u64::from(r[3] - r[1])
 }
@@ -416,6 +423,7 @@ fn diff_in(s: &mut Scratch, prev: &[Entry], cur: &[Entry], width: u32, height: u
         in_prev,
         in_cur,
         rects,
+        parts,
         ..
     } = s;
     let changed = prev
@@ -427,19 +435,27 @@ fn diff_in(s: &mut Scratch, prev: &[Entry], cur: &[Entry], width: u32, height: u
     // Pixel rects (x min, y min, x max, y max), snapped and clamped.
     let clamp = |v: f32, max: u32| (v.max(0.0) as u32).min(max);
     rects.clear();
+    parts.clear();
     for e in changed {
         let Some(r) = e.bounds else {
             return Damage::Full;
         };
-        let b = [
-            clamp(r[0].floor(), width) / SNAP * SNAP,
-            clamp(r[1].floor(), height) / SNAP * SNAP,
-            (clamp(r[2].ceil(), width).div_ceil(SNAP) * SNAP).min(width),
-            (clamp(r[3].ceil(), height).div_ceil(SNAP) * SNAP).min(height),
+        let part = [
+            clamp(r[0].floor(), width),
+            clamp(r[1].floor(), height),
+            clamp(r[2].ceil(), width),
+            clamp(r[3].ceil(), height),
         ];
-        if b[2] <= b[0] || b[3] <= b[1] {
+        if part[2] <= part[0] || part[3] <= part[1] {
             continue;
         }
+        parts.push(part);
+        let b = [
+            part[0] / SNAP * SNAP,
+            part[1] / SNAP * SNAP,
+            (part[2].div_ceil(SNAP) * SNAP).min(width),
+            (part[3].div_ceil(SNAP) * SNAP).min(height),
+        ];
         // Into the rect it grows least, unless a new one is allowed and every one would grow.
         let best = rects
             .iter()
@@ -482,6 +498,18 @@ fn diff_in(s: &mut Scratch, prev: &[Entry], cur: &[Entry], width: u32, height: u
         }
     }
     let total: u64 = rects.iter().map(area).sum();
+    let percent = |area: u64| area * 100 / (u64::from(width) * u64::from(height)).max(1);
+    let (whole, scattered) = (percent(total), percent(parts.iter().map(area).sum()));
+    let cost = if whole > max_percent() { 100 } else { whole };
+    // A mask doesn't hold Stage3D and shader blends (bounds unknown).
+    if scattered + SCATTER_PERCENT < cost && cur.iter().all(|e| e.bounds.is_some()) {
+        return Damage::Scattered(
+            parts
+                .iter()
+                .map(|r| [r[0], r[1], r[2] - r[0], r[3] - r[1]])
+                .collect(),
+        );
+    }
     if total * 100 > u64::from(width) * u64::from(height) * max_percent() {
         return Damage::Full;
     }
@@ -508,12 +536,86 @@ pub fn cull(mut commands: CommandList, entries: &[Entry], rects: &[[u32; 4]]) ->
             b[0] < r[2] && b[2] > r[0] && b[1] < r[3] && b[3] > r[1]
         })
     };
+    retain(&mut commands, entries, meets);
+    commands
+}
+
+/// Keeps only the commands whose bounds `meets` accepts, and masks.
+fn retain(commands: &mut CommandList, entries: &[Entry], meets: impl Fn(Rect) -> bool) {
     let mut entries = entries.iter();
     commands.commands.retain(|_| {
         entries
             .next()
-            .is_none_or(|e| e.keep || e.bounds.is_none_or(meets))
+            .is_none_or(|e| e.keep || e.bounds.is_none_or(&meets))
     });
+}
+
+/// The parts of a scattered redraw on a grid of at most 128 x 128 cells, to find the commands
+/// that meet any of them.
+struct Cells {
+    size: f32,
+    rows: Vec<u128>,
+}
+
+impl Cells {
+    fn new(parts: &[[u32; 4]], width: u32, height: u32) -> Self {
+        let size = width.max(height).div_ceil(128).max(1);
+        let mut cells = Self {
+            size: size as f32,
+            rows: vec![0; height.div_ceil(size) as usize],
+        };
+        for &[x, y, w, h] in parts {
+            let r = [x, y, x + w, y + h].map(|v| v as f32);
+            if let Some((rows, bits)) = cells.span(r) {
+                cells.rows[rows].iter_mut().for_each(|row| *row |= bits);
+            }
+        }
+        cells
+    }
+
+    /// The rows and the columns (as bits) that `r` covers, if any.
+    fn span(&self, r: Rect) -> Option<(std::ops::Range<usize>, u128)> {
+        let [x0, y0, x1, y1] = r.map(|v| v / self.size);
+        let (left, right) = (x0.max(0.0) as u32, x1.ceil().clamp(0.0, 128.0) as u32);
+        let (top, bottom) = (y0.max(0.0) as usize, (y1.ceil().max(0.0) as usize).min(self.rows.len()));
+        (left < right && top < bottom)
+            .then(|| (top..bottom, (u128::MAX >> (128 - (right - left))) << left))
+    }
+
+    fn meet(&self, r: Rect) -> bool {
+        self.span(r)
+            .is_some_and(|(rows, bits)| self.rows[rows].iter().any(|row| row & bits != 0))
+    }
+}
+
+/// `commands` drawn only inside `parts` of a `width` x `height` target, over `clear`: those
+/// meeting any part, in a mask of them all.
+pub fn scatter(
+    mut commands: CommandList,
+    entries: &[Entry],
+    parts: &[[u32; 4]],
+    clear: Color,
+    width: u32,
+    height: u32,
+) -> CommandList {
+    let cells = Cells::new(parts, width, height);
+    let rect = |color, [x, y, w, h]: [u32; 4]| Command::DrawRect {
+        color,
+        matrix: Matrix {
+            tx: Twips::from_pixels_i32(x as i32),
+            ty: Twips::from_pixels_i32(y as i32),
+            ..Matrix::scale(w as f32, h as f32)
+        },
+    };
+    retain(&mut commands, entries, |b| cells.meet(b));
+    let before = [Command::PushMask]
+        .into_iter()
+        .chain(parts.iter().map(|&part| rect(clear, part)))
+        .chain([Command::ActivateMask, rect(clear, [0, 0, width, height])]);
+    commands.commands.splice(0..0, before);
+    commands
+        .commands
+        .extend([Command::DeactivateMask, Command::PopMask]);
     commands
 }
 
@@ -637,7 +739,7 @@ impl State {
         self.spare = self.prev.replace(cur).unwrap_or_default();
         match damage {
             Damage::Full => STATS[0].fetch_add(1, Relaxed),
-            Damage::Rects(ref rects) => {
+            Damage::Rects(ref rects) | Damage::Scattered(ref rects) => {
                 let area: u64 = rects
                     .iter()
                     .map(|r| u64::from(r[2]) * u64::from(r[3]))
@@ -851,6 +953,76 @@ mod tests {
         } else {
             panic!("expected rects");
         }
+    }
+
+    /// Small changes in every corner of a large target.
+    fn drops(keys: u64) -> Vec<Entry> {
+        (0..40u64)
+            .map(|i| {
+                let (x, y) = ((i * 370 % 990) as f32, (i * 530 % 990) as f32);
+                e(keys + i, Some([x, y, x + 4.0, y + 4.0]))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn many_small_changes_are_scattered() {
+        let Damage::Scattered(parts) = diff(&drops(0), &drops(100), 1000, 1000) else {
+            panic!("expected scattered parts")
+        };
+        assert_eq!(parts.len(), 80);
+        assert!(parts.contains(&[0, 0, 4, 4]));
+    }
+
+    #[test]
+    fn scattered_needs_known_bounds() {
+        // Unchanged, but a mask might not hold it (Stage3D, shader blends).
+        let with = |mut v: Vec<Entry>| {
+            v.push(e(999, None));
+            v
+        };
+        let damage = diff(&with(drops(0)), &with(drops(100)), 1000, 1000);
+        assert!(!matches!(damage, Damage::Scattered(_)));
+    }
+
+    #[test]
+    fn scattered_draws_only_what_meets_a_part() {
+        let rect = |x: i32, size: f32| Command::DrawRect {
+            color: Color::WHITE,
+            matrix: Matrix {
+                tx: Twips::from_pixels_i32(x),
+                ..Matrix::scale(size, size)
+            },
+        };
+        let mut list = CommandList::new();
+        list.commands = vec![
+            rect(0, 3000.0),
+            rect(1000, 20.0),
+            rect(2000, 20.0),
+            rect(5000, 20.0),
+        ];
+        let entries = signature(&list);
+        let parts = [[1010, 5, 4, 4], [3000, 1500, 4, 4]];
+        let out = scatter(list, &entries, &parts, Color::BLACK, 3840, 2024);
+        // The mask of two parts, the background, two commands, the mask's end.
+        assert_eq!(out.commands.len(), 4 + 1 + 2 + 2);
+        assert!(matches!(out.commands[0], Command::PushMask));
+        assert!(matches!(out.commands[3], Command::ActivateMask));
+        assert!(matches!(
+            out.commands[6],
+            Command::DrawRect { matrix, .. } if matrix.tx == Twips::from_pixels_i32(1000)
+        ));
+    }
+
+    #[test]
+    fn cells_cover_the_edges() {
+        let cells = Cells::new(&[[3836, 2020, 4, 4]], 3840, 2024);
+        assert!(cells.meet([3800.0, 2000.0, 9000.0, 9000.0]));
+        assert!(cells.meet([-50.0, -50.0, 9000.0, 9000.0]));
+        assert!(!cells.meet([0.0, 0.0, 3700.0, 2024.0]));
+        assert!(!cells.meet([3840.0, 0.0, 3900.0, 2024.0]));
+        assert!(!cells.meet(EMPTY));
+        assert!(Cells::new(&[[0, 0, 128, 1]], 128, 1).meet([127.0, 0.0, 128.0, 1.0]));
     }
 
     #[test]
