@@ -1271,6 +1271,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_pointer_width = "64")]
     fn test_size() {
         use crate::avm2::Value;
         assert_eq!(

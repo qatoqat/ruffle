@@ -452,6 +452,7 @@ impl<'a> std::ops::Deref for GlyphRef<'a> {
 #[cfg(test)]
 mod tests {
     #[test]
+    #[cfg(target_pointer_width = "64")]
     fn glyph_is_32_bytes() {
         assert_eq!(std::mem::size_of::<super::Glyph>(), 32);
     }
