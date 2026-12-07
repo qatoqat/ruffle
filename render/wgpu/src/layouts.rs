@@ -113,9 +113,7 @@ impl BindLayouts {
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
-                        min_binding_size: wgpu::BufferSize::new(
-                            std::mem::size_of::<GradientUniforms>() as u64,
-                        ),
+                        min_binding_size: wgpu::BufferSize::new(GradientUniforms::PAGE_SIZE),
                     },
                     count: None,
                 },

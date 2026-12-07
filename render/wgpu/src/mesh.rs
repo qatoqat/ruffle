@@ -1,20 +1,15 @@
 use crate::backend::WgpuRenderBackend;
+use crate::gradients::{GradientPage, PlacedGradient};
 use crate::target::RenderTarget;
-use crate::{Descriptors, GradientUniforms, PosColorVertex, PosUvVertex, as_texture};
+use crate::{PosColorVertex, PosUvVertex, as_texture};
 use std::any::Any;
 use std::ops::Range;
-use wgpu::util::DeviceExt;
-use fnv::FnvHashMap;
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 
 use crate::buffer_builder::BufferBuilder;
 use ruffle_render::backend::{ShapeHandle, ShapeHandleImpl};
 use ruffle_render::bitmap::BitmapSource;
-use ruffle_render::tessellator::{Bitmap, Draw as LyonDraw, DrawType as TessDrawType, Gradient};
-use swf::{CharacterId, GradientInterpolation, GradientRecord};
-
-/// How big to make gradient textures. Larger will keep more detail, but be slower and use more memory.
-const GRADIENT_SIZE: usize = 256;
+use ruffle_render::tessellator::{Bitmap, Draw as LyonDraw, DrawType as TessDrawType};
 
 #[derive(Debug)]
 pub struct Mesh {
@@ -35,7 +30,7 @@ pub fn as_mesh(handle: &ShapeHandle) -> &Mesh {
 
 #[derive(Debug)]
 pub struct PendingDraw {
-    pub draw_type: PendingDrawType,
+    pub draw_type: DrawType,
     pub vertices: Range<wgpu::BufferAddress>,
     pub num_indices: u32,
     pub num_mask_indices: u32,
@@ -46,24 +41,15 @@ impl PendingDraw {
     /// The size of one of this draw's vertices.
     pub fn vertex_stride(&self) -> u64 {
         match self.draw_type {
-            PendingDrawType::Color => size_of::<PosColorVertex>() as u64,
-            PendingDrawType::Gradient { .. } | PendingDrawType::Bitmap { .. } => {
-                size_of::<PosUvVertex>() as u64
-            }
+            DrawType::Color => size_of::<PosColorVertex>() as u64,
+            DrawType::Gradient { .. } | DrawType::Bitmap { .. } => size_of::<PosUvVertex>() as u64,
         }
     }
 
-    pub fn finish(
-        self,
-        descriptors: &Descriptors,
-        uniform_buffer: &wgpu::Buffer,
-        gradients: &[CommonGradient],
-    ) -> Draw {
+    pub fn finish(self) -> Draw {
         let base_vertex = (self.vertices.start / self.vertex_stride()) as i32;
         Draw {
-            draw_type: self
-                .draw_type
-                .finish(descriptors, uniform_buffer, gradients),
+            draw_type: self.draw_type,
             base_vertex,
             vertices: self.vertices,
             indices: self.index_offset..(self.index_offset + self.num_indices),
@@ -88,8 +74,7 @@ impl PendingDraw {
         backend: &mut WgpuRenderBackend<T>,
         source: &dyn BitmapSource,
         draw: LyonDraw,
-        shape_id: CharacterId,
-        draw_id: usize,
+        gradients: &[PlacedGradient],
         vertex_buffer: &mut BufferBuilder,
         index_buffer: &mut BufferBuilder,
         indices_so_far: &mut u32,
@@ -105,11 +90,12 @@ impl PendingDraw {
                     .add_strided(&vertices)
                     .expect("Mesh vertex buffer was too large!")
             }
-            TessDrawType::Gradient { matrix, .. } => {
+            TessDrawType::Gradient { matrix, gradient } => {
+                let place = gradients[*gradient].place;
                 let vertices: Vec<_> = draw
                     .vertices
                     .into_iter()
-                    .map(|v| PosUvVertex::from_tessellator(v, matrix))
+                    .map(|v| PosUvVertex::for_gradient(v, matrix, place))
                     .collect();
                 vertex_buffer
                     .add_strided(&vertices)
@@ -135,12 +121,14 @@ impl PendingDraw {
         let index_offset = *indices_so_far;
         *indices_so_far += index_count;
         let draw_type = match draw.draw_type {
-            TessDrawType::Color => PendingDrawType::color(),
+            TessDrawType::Color => DrawType::Color,
             TessDrawType::Gradient {
                 matrix: _,
                 gradient,
-            } => PendingDrawType::gradient(gradient, shape_id, draw_id),
-            TessDrawType::Bitmap(bitmap) => PendingDrawType::bitmap(bitmap, source, backend)?,
+            } => DrawType::Gradient {
+                page: gradients[gradient].page.clone(),
+            },
+            TessDrawType::Bitmap(bitmap) => DrawType::bitmap(bitmap, source, backend)?,
         };
         Some(PendingDraw {
             draw_type,
@@ -153,45 +141,14 @@ impl PendingDraw {
 }
 
 #[derive(Debug)]
-pub enum PendingDrawType {
+pub enum DrawType {
     Color,
-    Gradient {
-        gradient_index: usize,
-        bind_group_label: Option<String>,
-    },
-    Bitmap {
-        binds: BitmapBinds,
-    },
+    Gradient { page: Arc<GradientPage> },
+    Bitmap { binds: BitmapBinds },
 }
 
-/// Converts an RGBA color from sRGB space to linear color space.
-fn srgb_to_linear(color: f32) -> f32 {
-    if color <= 0.04045 {
-        color / 12.92
-    } else {
-        f32::powf((color + 0.055) / 1.055, 2.4)
-    }
-}
-
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t
-}
-
-impl PendingDrawType {
-    pub fn color() -> Self {
-        PendingDrawType::Color
-    }
-
-    pub fn gradient(gradient_index: usize, shape_id: CharacterId, draw_id: usize) -> Self {
-        let bind_group_label =
-            create_debug_label!("Shape {} (gradient) draw {} bindgroup", shape_id, draw_id);
-        PendingDrawType::Gradient {
-            gradient_index,
-            bind_group_label,
-        }
-    }
-
-    pub fn bitmap<T: RenderTarget>(
+impl DrawType {
+    fn bitmap<T: RenderTarget>(
         bitmap: Bitmap,
         source: &dyn BitmapSource,
         backend: &mut WgpuRenderBackend<T>,
@@ -207,185 +164,9 @@ impl PendingDrawType {
             &backend.descriptors.bitmap_samplers,
         );
 
-        Some(PendingDrawType::Bitmap {
+        Some(DrawType::Bitmap {
             binds: binds.clone(),
         })
-    }
-
-    pub fn finish(
-        self,
-        descriptors: &Descriptors,
-        uniform_buffer: &wgpu::Buffer,
-        gradients: &[CommonGradient],
-    ) -> DrawType {
-        match self {
-            PendingDrawType::Color => DrawType::Color,
-            PendingDrawType::Gradient {
-                gradient_index,
-                bind_group_label,
-            } => {
-                let common = &gradients[gradient_index];
-                let bind_group = descriptors
-                    .device
-                    .create_bind_group(&wgpu::BindGroupDescriptor {
-                        layout: &descriptors.bind_layouts.gradient,
-                        entries: &[
-                            wgpu::BindGroupEntry {
-                                binding: 0,
-                                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                                    buffer: uniform_buffer,
-                                    offset: common.buffer_offset,
-                                    size: wgpu::BufferSize::new(
-                                        std::mem::size_of::<GradientUniforms>() as u64,
-                                    ),
-                                }),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 1,
-                                resource: wgpu::BindingResource::TextureView(&common.texture_view),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 2,
-                                resource: wgpu::BindingResource::Sampler(
-                                    descriptors.bitmap_samplers.get_sampler(false, true),
-                                ),
-                            },
-                        ],
-                        label: bind_group_label.as_deref(),
-                    });
-                DrawType::Gradient { bind_group }
-            }
-            PendingDrawType::Bitmap { binds } => DrawType::Bitmap { binds },
-        }
-    }
-}
-
-#[derive(Debug)]
-pub enum DrawType {
-    Color,
-    Gradient { bind_group: wgpu::BindGroup },
-    Bitmap { binds: BitmapBinds },
-}
-
-/// Ramp textures shared by identical gradients (keyed by interpolation + stops).
-pub type GradientTextureCache = FnvHashMap<(bool, Vec<GradientRecord>), Weak<wgpu::TextureView>>;
-
-#[derive(Debug)]
-pub struct CommonGradient {
-    texture_view: Arc<wgpu::TextureView>,
-    buffer_offset: wgpu::BufferAddress,
-}
-
-impl CommonGradient {
-    pub fn new(
-        descriptors: &Descriptors,
-        gradient: Gradient,
-        uniform_buffers: &mut BufferBuilder,
-        cache: &mut GradientTextureCache,
-    ) -> Self {
-        let buffer_offset = uniform_buffers
-            .add(&[GradientUniforms::from(gradient.clone())])
-            .expect("Mesh uniform buffer was too large!")
-            .start;
-        let key = (
-            gradient.interpolation == GradientInterpolation::LinearRgb,
-            gradient.records,
-        );
-        if let Some(view) = cache.get(&key).and_then(Weak::upgrade) {
-            return Self {
-                texture_view: view,
-                buffer_offset,
-            };
-        }
-        let gradient = (key.0, &key.1);
-        let colors = if gradient.1.is_empty() {
-            [0; GRADIENT_SIZE * 4]
-        } else {
-            let mut colors = [0; GRADIENT_SIZE * 4];
-            let mut last = 0;
-            let mut next;
-
-            let convert = if gradient.0 {
-                |c| srgb_to_linear(c / 255.0) * 255.0
-            } else {
-                |c| c
-            };
-
-            for t in 0..GRADIENT_SIZE {
-                if last + 1 < gradient.1.len()
-                    && t > gradient.1[last + 1].ratio as usize
-                {
-                    last += 1;
-                }
-                next = (last + 1).min(gradient.1.len() - 1);
-
-                assert!(last == next || last + 1 == next);
-
-                let last_record = &gradient.1[last];
-                let next_record = &gradient.1[next];
-
-                let a = if t <= last_record.ratio as usize || last_record.ratio == next_record.ratio
-                {
-                    // We are before the first gradient record,
-                    // or this record's ratio is equal to the next one,
-                    // meaning we need to do a full stop of this color for 1 pixel.
-                    0.0
-                } else if t > next_record.ratio as usize {
-                    // We are after the last record
-                    1.0
-                } else {
-                    (t as f32 - last_record.ratio as f32)
-                        / (next_record.ratio as f32 - last_record.ratio as f32)
-                };
-
-                colors[t * 4] = lerp(
-                    convert(last_record.color.r as f32),
-                    convert(next_record.color.r as f32),
-                    a,
-                ) as u8;
-                colors[(t * 4) + 1] = lerp(
-                    convert(last_record.color.g as f32),
-                    convert(next_record.color.g as f32),
-                    a,
-                ) as u8;
-                colors[(t * 4) + 2] = lerp(
-                    convert(last_record.color.b as f32),
-                    convert(next_record.color.b as f32),
-                    a,
-                ) as u8;
-                colors[(t * 4) + 3] =
-                    lerp(last_record.color.a as f32, next_record.color.a as f32, a) as u8;
-            }
-
-            colors
-        };
-        let texture = descriptors.device.create_texture_with_data(
-            &descriptors.queue,
-            &wgpu::TextureDescriptor {
-                label: None,
-                size: wgpu::Extent3d {
-                    width: GRADIENT_SIZE as u32,
-                    height: 1,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8Unorm,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            },
-            wgpu::util::TextureDataOrder::LayerMajor,
-            &colors[..],
-        );
-        let view = Arc::new(texture.create_view(&Default::default()));
-        cache.retain(|_, v| v.strong_count() > 0);
-        cache.insert(key, Arc::downgrade(&view));
-
-        Self {
-            texture_view: view,
-            buffer_offset,
-        }
     }
 }
 

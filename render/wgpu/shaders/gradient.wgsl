@@ -5,6 +5,7 @@ struct VertexOutput {
     @location(0) uv: vec2<f32>,
     @location(1) mult_color: vec4<f32>,
     @location(2) add_color: vec4<f32>,
+    @location(3) @interpolate(flat) place: u32,
 };
 
 @group(1) @binding(0) var<uniform> transforms: array<common__Transforms, max_transforms>;
@@ -16,17 +17,19 @@ struct Gradient {
     repeat: i32,
 };
 
-@group(2) @binding(0) var<uniform> gradient: Gradient;
+// A page of gradients (see `gradients.rs`): their parameters, and a color ramp in each row.
+@group(2) @binding(0) var<uniform> gradients: array<Gradient, 64>;
 @group(2) @binding(1) var texture: texture_2d<f32>;
 @group(2) @binding(2) var texture_sampler: sampler;
 
 @vertex
 fn main_vertex(in: common__VertexInputUv, @builtin(instance_index) instanceIndex: u32) -> VertexOutput {
     let pos = common__globals.global_matrix * (transforms[instanceIndex].world_matrix * vec4<f32>(in.position.x, in.position.y, 0.0, 1.0));
-    return VertexOutput(pos, in.uv.xy / in.uv.z, transforms[instanceIndex].mult_color, transforms[instanceIndex].add_color);
+    // The third coordinate is the gradient's place in its page.
+    return VertexOutput(pos, in.uv.xy, transforms[instanceIndex].mult_color, transforms[instanceIndex].add_color, u32(in.uv.z));
 }
 
-fn find_t(uv: vec2<f32>) -> f32 {
+fn find_t(gradient: Gradient, uv: vec2<f32>) -> f32 {
     if (gradient.shape == 1) {
         // linear
         return uv.x;
@@ -45,8 +48,9 @@ fn find_t(uv: vec2<f32>) -> f32 {
 
 @fragment
 fn main_fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+    let gradient = gradients[in.place];
     // Calculate normalized `t` position in gradient, [0.0, 1.0] being the bounds of the ratios.
-    var t: f32 = find_t(in.uv);
+    var t: f32 = find_t(gradient, in.uv);
 
     if (gradient.repeat == 1) {
         // Pad
@@ -66,7 +70,7 @@ fn main_fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         t = fract(t);
     }
 
-    var color = textureSample(texture, texture_sampler, vec2<f32>(t, 0.0));
+    var color = textureSample(texture, texture_sampler, vec2<f32>(t, (f32(in.place) + 0.5) / 64.0));
     if (gradient.interpolation != 0) {
         color = common__linear_to_srgb(color);
     }

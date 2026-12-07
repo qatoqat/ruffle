@@ -456,10 +456,10 @@ impl CommandHandler for WgpuCommandHandler<'_, '_> {
                         DrawCommand::DrawColor { draw_offsets }
                     });
                 }
-                DrawType::Gradient { bind_group } => {
+                DrawType::Gradient { page } => {
                     self.add_to_current(&transform, &mut instance, vertices, |draw_offsets| {
                         DrawCommand::RenderGradient {
-                            bind_group: bind_group.clone(),
+                            bind_group: page.bind_group.clone(),
                             draw_offsets,
                         }
                     });

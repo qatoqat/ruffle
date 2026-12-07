@@ -2,7 +2,8 @@ use crate::buffer_builder::BufferBuilder;
 use crate::buffer_pool::{BufferPool, TexturePool};
 use crate::context3d::WgpuContext3D;
 use crate::filters::FilterSource;
-use crate::mesh::{CommonGradient, GradientTextureCache, Mesh, PendingDraw};
+use crate::gradients::Gradients;
+use crate::mesh::{Mesh, PendingDraw};
 use crate::pixel_bender::{ShaderMode, run_pixelbender_shader_impl};
 use crate::surface::buffers::ChunkBuffers;
 use crate::surface::{LayerRef, Surface};
@@ -91,9 +92,7 @@ pub struct WgpuRenderBackend<T: RenderTarget> {
     /// Shared vertex and index buffers for shape meshes (see `mesh_arena`).
     mesh_vertices: crate::mesh_arena::Arena,
     mesh_indices: crate::mesh_arena::Arena,
-    /// The uniform buffer of shapes without gradients.
-    empty_uniforms: wgpu::Buffer,
-    gradient_textures: GradientTextureCache,
+    gradients: Gradients,
     // This is currently unused - we just store it to report in
     // `get_viewport_dimensions`
     viewport_scale_factor: f64,
@@ -288,12 +287,6 @@ impl<T: RenderTarget> WgpuRenderBackend<T> {
         #[cfg(not(feature = "profile-with-tracy"))]
         let profiler = GpuProfiler::new(&descriptors.device, profiler_settings)?;
 
-        let empty_uniforms = descriptors.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Shape uniforms (none)"),
-            size: 16,
-            usage: wgpu::BufferUsages::UNIFORM,
-            mapped_at_creation: false,
-        });
         Ok(Self {
             descriptors,
             target,
@@ -308,8 +301,7 @@ impl<T: RenderTarget> WgpuRenderBackend<T> {
                 "Shape vertices",
             ),
             mesh_indices: crate::mesh_arena::Arena::new(wgpu::BufferUsages::INDEX, "Shape indices"),
-            empty_uniforms,
-            gradient_textures: Default::default(),
+            gradients: Gradients::new(),
             viewport_scale_factor: 1.0,
             texture_pool: TexturePool::new(),
             offscreen_texture_pool: TexturePool::new(),
@@ -327,40 +319,29 @@ impl<T: RenderTarget> WgpuRenderBackend<T> {
         bitmap_source: &dyn BitmapSource,
         scale: f32,
     ) -> Mesh {
-        let shape_id = shape.id;
         self.tessellator_idle_frames = 0;
         let lyon_mesh = self
             .shape_tessellator
             .get_or_insert_with(ShapeTessellator::new)
             .tessellate_shape_with_scale(shape, bitmap_source, scale);
-        self.upload_mesh(lyon_mesh, shape_id, bitmap_source)
+        self.upload_mesh(lyon_mesh, bitmap_source)
     }
 
     /// Puts a tessellated shape's draws on the GPU.
     fn upload_mesh(
         &mut self,
         lyon_mesh: ruffle_render::tessellator::Mesh,
-        shape_id: u16,
         bitmap_source: &dyn BitmapSource,
     ) -> Mesh {
         let mut draws = Vec::with_capacity(lyon_mesh.draws.len());
-        let mut uniform_buffer = BufferBuilder::new(
-            &self.descriptors.limits,
-            self.descriptors.limits.min_uniform_buffer_offset_alignment,
-        );
         let mut vertex_buffer = BufferBuilder::new(&self.descriptors.limits, 0);
         let mut index_buffer = BufferBuilder::new(&self.descriptors.limits, 0);
         let mut indices_so_far = 0;
-        let mut gradients = Vec::with_capacity(lyon_mesh.gradients.len());
-
-        for gradient in lyon_mesh.gradients {
-            gradients.push(CommonGradient::new(
-                &self.descriptors,
-                gradient,
-                &mut uniform_buffer,
-                &mut self.gradient_textures,
-            ));
-        }
+        let gradients: Vec<_> = lyon_mesh
+            .gradients
+            .into_iter()
+            .map(|gradient| self.gradients.place(&self.descriptors, gradient))
+            .collect();
 
         let mut bounds: Option<[f32; 4]> = None;
         for v in lyon_mesh.draws.iter().flat_map(|d| &d.vertices) {
@@ -368,13 +349,11 @@ impl<T: RenderTarget> WgpuRenderBackend<T> {
             *b = [b[0].min(v.x), b[1].min(v.y), b[2].max(v.x), b[3].max(v.y)];
         }
         for draw in lyon_mesh.draws {
-            let draw_id = draws.len();
             if let Some(draw) = PendingDraw::new(
                 self,
                 bitmap_source,
                 draw,
-                shape_id,
-                draw_id,
+                &gradients,
                 &mut vertex_buffer,
                 &mut index_buffer,
                 &mut indices_so_far,
@@ -383,16 +362,6 @@ impl<T: RenderTarget> WgpuRenderBackend<T> {
             }
         }
 
-        // Only gradient fills use uniforms; other shapes share one empty buffer.
-        let uniform_buffer = if uniform_buffer.len() == 0 {
-            self.empty_uniforms.clone()
-        } else {
-            uniform_buffer.finish(
-                &self.descriptors.device,
-                create_debug_label!("Shape {} uniforms", shape_id),
-                wgpu::BufferUsages::UNIFORM,
-            )
-        };
         // Each draw's vertices start at a multiple of its vertex size within the mesh
         // (`add_strided`), so a mesh placed at a common multiple of those sizes can be drawn from
         // its shared buffer bound once at offset 0, with a base vertex per draw.
@@ -414,7 +383,7 @@ impl<T: RenderTarget> WgpuRenderBackend<T> {
             .map(|mut d| {
                 d.vertices = crate::mesh_arena::shifted(&d.vertices, vertex_base);
                 d.index_offset += index_base;
-                d.finish(&self.descriptors, &uniform_buffer, &gradients)
+                d.finish()
             })
             .collect();
 
@@ -620,10 +589,10 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
     fn register_tessellated_shape(
         &mut self,
         mesh: ruffle_render::tessellator::Mesh,
-        shape_id: u16,
+        _shape_id: u16,
         bitmap_source: &dyn BitmapSource,
     ) -> Option<ShapeHandle> {
-        Some(ShapeHandle(Arc::new(self.upload_mesh(mesh, shape_id, bitmap_source))))
+        Some(ShapeHandle(Arc::new(self.upload_mesh(mesh, bitmap_source))))
     }
 
     #[instrument(level = "debug", skip_all)]

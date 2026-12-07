@@ -30,6 +30,7 @@ pub mod utils;
 mod bitmaps;
 mod context3d;
 mod globals;
+mod gradients;
 mod pipelines;
 mod pixel_bender;
 pub mod target;
@@ -101,6 +102,13 @@ impl PosUvVertex {
         Self { position, uv }
     }
 
+    /// A vertex of the gradient at `place` in its page (`gradient.wgsl` reads it from `uv`).
+    fn for_gradient(vertex: TessVertex, matrix: &[[f32; 3]; 3], place: u32) -> Self {
+        let mut vertex = Self::from_tessellator(vertex, matrix);
+        vertex.uv[2] = place as f32;
+        vertex
+    }
+
     fn transform_uv(matrix: &[[f32; 3]; 3], x: f32, y: f32) -> [f32; 3] {
         [
             matrix[0][0] * x + matrix[1][0] * y + matrix[2][0],
@@ -140,8 +148,13 @@ struct GradientUniforms {
     repeat: i32,
 }
 
-impl From<TessGradient> for GradientUniforms {
-    fn from(gradient: TessGradient) -> Self {
+impl GradientUniforms {
+    /// The size of a gradient page's uniforms.
+    const PAGE_SIZE: u64 = gradients::PAGE_GRADIENTS as u64 * size_of::<Self>() as u64;
+}
+
+impl From<&TessGradient> for GradientUniforms {
+    fn from(gradient: &TessGradient) -> Self {
         Self {
             focal_point: gradient.focal_point.to_f32().clamp(-0.98, 0.98),
             interpolation: (gradient.interpolation == swf::GradientInterpolation::LinearRgb) as i32,
