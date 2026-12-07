@@ -1,0 +1,60 @@
+locals: l=object me=function a=string super=object arguments=object | 3 Base.hi l sub
+localsNoParams: l=object me=function super=object arguments=object
+localsMember: A object
+localsEmptyPath: 2 3
+localsSame: true true true l=object s=object x=object me=function a=string super=object arguments=object
+localsLater: 5 z=number l=object me=function a=string super=object arguments=number
+many: d9=undefined d8=undefined d7=undefined d6=undefined d5=undefined d4=undefined d3=undefined d2=undefined d1=undefined d0=undefined c9=undefined c8=undefined c7=undefined c6=undefined c5=undefined c4=undefined c3=undefined c2=undefined c1=undefined c0=undefined b9=undefined b8=undefined b7=undefined b6=undefined b5=undefined b4=undefined b3=undefined b2=undefined b1=undefined b0=undefined a9=undefined a8=undefined a7=undefined a6=undefined a5=undefined a4=undefined a3=undefined a2=undefined a1=undefined a0=undefined me=function a=string super=object arguments=object
+same: true true
+wrongCase: object object
+builtName: 3 object
+path: 3 A 3 function 
+pathSet: 3 new A
+paramsApart: A
+callee: A
+called:  undefined
+sharedElements: A 4
+set: 1 2 | me=function a=string super=number arguments=number
+setCase: 1 me=function a=string super=object arguments=number
+varNoValue: object | super_=undefined me=function a=string super=object arguments=object
+varValue: 7 | z=number me=function a=string super=object arguments=number
+paramNamed: function | me=function a=string super=object arguments=function
+deleted: true
+deletedGone: string | gone=boolean me=function a=string super=object
+deletedBuilt: true undefined 3 | d=boolean gone=boolean me=function a=string arguments=object
+deletedOther: a=number gone=boolean z=number me=function super=object arguments=object
+deletedTwice: true true
+globalBehind: 
+proto: proto 3 | p=string __proto__=object me=function a=string super=object arguments=object
+protoGetter: viaGetter=string __proto__=object me=function a=string super=object arguments=object
+resolve: foo __resolve=function me=function a=string super=object arguments=object
+closure: 5 5
+closureOuter: 3
+closureSuper: Base.hi closure sub
+closureAfterSet: set
+inWith: 3 Base.hi with sub
+withShadow: w
+withSet: w
+inCatch: 3 Base.hi catch sub 1
+catchShadow: me=function a=string super=object arguments=number number
+target: 3 Base.hi target sub 3
+Navigator::navigate_to_url:
+  URL: page
+  Target: _self
+  Method: GET
+  Param: b=2
+  Param: a=A
+  Param: super=[object Object]
+  Param: arguments=A,[type Function],[type Function]
+dump: ok
+arrayReplaced: true true
+arrayReplacedByCallee: true true
+arrayProtoReplaced: true 
+arrayDeleted: true function function
+plain: me=function a=number super=object arguments=object
+call: me=function a=number super=object arguments=object
+call with a string: me=function a=number super=object arguments=object
+recursive: 11
+Navigator::fetch:
+  URL: dump.txt?b=2&a=A&super=%5Bobject+Object%5D&arguments=A%2C%5Btype+Function%5D%2C%5Btype+Function%5D
+  Method: GET

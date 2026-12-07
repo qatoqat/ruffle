@@ -1,7 +1,7 @@
 use crate::avm1::activation::Activation;
 use crate::avm1::error::Error;
 use crate::avm1::{Object, Value};
-use crate::string::AvmString;
+use crate::string::{AvmString, HasStringContext as _};
 use gc_arena::Collect;
 
 #[derive(Clone, Collect, Debug)]
@@ -21,6 +21,7 @@ impl<'gc> From<CallableValue<'gc>> for Value<'gc> {
 }
 
 impl<'gc> CallableValue<'gc> {
+    #[inline]
     pub fn call_with_default_this(
         self,
         default_this: Value<'gc>,
@@ -30,6 +31,7 @@ impl<'gc> CallableValue<'gc> {
     ) -> Result<Value<'gc>, Error<'gc>> {
         match self {
             CallableValue::Callable(this, Value::Object(val)) => {
+                activation.scope().escape(this, activation.strings_ref());
                 val.call(name, activation, this.into(), args)
             }
             CallableValue::UnCallable(Value::Object(val)) => {

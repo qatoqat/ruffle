@@ -7,7 +7,7 @@ use crate::avm1::error::Error;
 use crate::avm1::function::ExecutionReason;
 use crate::avm1::object::{ExecutionName, search_prototype};
 use crate::avm1::{NativeObject, Object, Value};
-use crate::string::AvmString;
+use crate::string::{AvmString, StringContext};
 use gc_arena::Collect;
 use ruffle_macros::istr;
 
@@ -46,6 +46,11 @@ impl<'gc> SuperObject<'gc> {
             depth,
             _niche: Default::default(),
         }
+    }
+
+    /// The object a script sees.
+    pub fn into_object(self, context: &StringContext<'gc>) -> Object<'gc> {
+        Object::new_with_native(context, None::<Value<'_>>, NativeObject::Super(self))
     }
 
     pub fn this(&self) -> Object<'gc> {

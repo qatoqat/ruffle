@@ -1,18 +1,20 @@
 //! Code relating to executable functions + calling conventions.
 
 use super::NativeObject;
+use crate::avm1::Object;
 use crate::avm1::activation::{Activation, FrameSpec};
 use crate::avm1::error::Error;
+use crate::avm1::globals::array::ArrayClass;
 use crate::avm1::object::super_object::SuperObject;
 use crate::avm1::object_reference::MovieClipReference;
 use crate::avm1::property::{Attribute, PropertyId};
 use crate::avm1::property_decl::PropertyOrder;
-use crate::avm1::scope::{InlineScope, Scope, ScopeClass, ScopeRef};
-use crate::avm1::value::Value;
-use crate::avm1::{ArrayBuilder, Object};
 use crate::avm1::runtime::Avm1ConstantPool;
+use crate::avm1::scope::{Arguments, InlineScope, Scope, ScopeClass, ScopeRef, Specials};
+use crate::avm1::value::Value;
+use crate::context::UpdateContext;
 use crate::display_object::TDisplayObject;
-use crate::string::{AvmString, StringContext, SwfStrExt as _};
+use crate::string::{AvmString, HasStringContext as _, StringContext, SwfStrExt as _};
 use crate::tag_utils::SwfSlice;
 use gc_arena::{Collect, Gc, Mutation};
 use ruffle_macros::istr;
@@ -203,72 +205,6 @@ impl<'gc> Avm1Function<'gc> {
         }
     }
 
-    fn load_arguments(
-        &self,
-        frame: &mut Activation<'_, 'gc>,
-        args: &[Value<'gc>],
-        callee: Object<'gc>,
-        caller: Option<Object<'gc>>,
-        registers: &mut Preload,
-    ) {
-        let preload = self.flags.contains(FunctionFlags::PRELOAD_ARGUMENTS);
-        let suppress = self.flags.contains(FunctionFlags::SUPPRESS_ARGUMENTS);
-
-        if suppress && !preload {
-            return;
-        }
-
-        let arguments = ArrayBuilder::new(frame).with(args.iter().cloned());
-
-        arguments.define_value(
-            frame.gc(),
-            istr!(frame, "callee"),
-            callee.into(),
-            Attribute::DONT_ENUM,
-        );
-
-        arguments.define_value(
-            frame.gc(),
-            istr!(frame, "caller"),
-            caller.map(Value::from).unwrap_or(Value::Null),
-            Attribute::DONT_ENUM,
-        );
-
-        let arguments = Value::from(arguments);
-
-        // Contrarily to `this` and `super`, setting both flags is equivalent to just setting `preload`.
-        if preload {
-            registers.load(frame, arguments);
-        } else {
-            frame.force_define_local(istr!(frame, "arguments"), arguments);
-        }
-    }
-
-    fn load_super(
-        &self,
-        frame: &mut Activation<'_, 'gc>,
-        this: Option<Object<'gc>>,
-        depth: u8,
-        registers: &mut Preload,
-    ) {
-        let preload = self.flags.contains(FunctionFlags::PRELOAD_SUPER);
-        let suppress = self.flags.contains(FunctionFlags::SUPPRESS_SUPER);
-
-        // TODO: `super` should only be defined if this was a method call (depth > 0?)
-        // `f[""]()` emits a CallMethod op, causing `this` to be undefined, but `super` is a function; what is it?
-        let zuper = this.filter(|_| !suppress).map(|this| {
-            let zuper = NativeObject::Super(SuperObject::new(this, depth));
-            Object::new_with_native(frame.strings(), None::<Value<'_>>, zuper).into()
-        });
-
-        if preload {
-            // The register is set to undefined if both flags are set.
-            registers.load(frame, zuper.unwrap_or(Value::Undefined));
-        } else if let Some(zuper) = zuper {
-            frame.force_define_local(istr!(frame, "super"), zuper);
-        }
-    }
-
     fn load_root(&self, frame: &mut Activation<'_, 'gc>, registers: &mut Preload) {
         if self.flags.contains(FunctionFlags::PRELOAD_ROOT) {
             let root = frame.base_clip().avm1_root().object1_or_undef();
@@ -348,19 +284,10 @@ impl<'gc> Avm1Function<'gc> {
             // TODO: It would be nice to avoid these extra Scope allocs.
             let scope = Gc::new(
                 activation.gc(),
-                Scope::new(
-                    activation.global_scope(),
-                    ScopeClass::Target,
-                    base_clip_obj,
-                ),
+                Scope::new(activation.global_scope(), ScopeClass::Target, base_clip_obj),
             );
             (swf_version, scope)
         };
-
-        let local_scope = InlineScope::local(parent_scope);
-
-        // The caller is the previous callee.
-        let arguments_caller = activation.callee;
 
         let name = if cfg!(feature = "tracy_avm") {
             Cow::Owned(self.debug_string_for_call(activation, name, args))
@@ -375,6 +302,36 @@ impl<'gc> Avm1Function<'gc> {
             activation.this_cell()
         } else {
             this
+        };
+
+        // The caller is the previous callee.
+        let caller = activation.callee;
+        let arguments = |context: &UpdateContext<'gc>| Arguments {
+            class: ArrayClass::current(context, swf_version),
+            args,
+            callee,
+            caller,
+        };
+        // TODO: `super` should only be defined if this was a method call (depth > 0?)
+        // `f[""]()` emits a CallMethod op, causing `this` to be undefined, but `super` is a function; what is it?
+        let zuper = || this_obj.map(|this| SuperObject::new(this, depth));
+
+        // Those neither preloaded into a register nor suppressed are named locals.
+        let named_arguments = !self
+            .flags
+            .intersects(FunctionFlags::PRELOAD_ARGUMENTS | FunctionFlags::SUPPRESS_ARGUMENTS);
+        let named_super = !self
+            .flags
+            .intersects(FunctionFlags::PRELOAD_SUPER | FunctionFlags::SUPPRESS_SUPER);
+        let specials;
+        let local_scope = if named_arguments || named_super {
+            specials = Specials::new(
+                named_arguments.then(|| arguments(activation.context)),
+                named_super.then(zuper).flatten(),
+            );
+            InlineScope::local(parent_scope, Some(&specials))
+        } else {
+            InlineScope::local(parent_scope, None)
         };
 
         let local_registers = super::scratch::Registers::new(usize::from(self.register_count()));
@@ -393,8 +350,21 @@ impl<'gc> Avm1Function<'gc> {
 
         let mut registers = Preload::new();
         self.load_this(&mut frame, this, &mut registers);
-        self.load_arguments(&mut frame, args, callee, arguments_caller, &mut registers);
-        self.load_super(&mut frame, this_obj, depth, &mut registers);
+        // Contrarily to `this` and `super`, setting both `arguments` flags is equivalent to just setting `preload`.
+        if self.flags.contains(FunctionFlags::PRELOAD_ARGUMENTS) {
+            let arguments = arguments(frame.context).make(frame.strings_ref());
+            registers.load(&mut frame, arguments.into());
+        }
+        if self.flags.contains(FunctionFlags::PRELOAD_SUPER) {
+            // The register is set to undefined if both flags are set.
+            let zuper = match zuper() {
+                Some(zuper) if !self.flags.contains(FunctionFlags::SUPPRESS_SUPER) => {
+                    zuper.into_object(frame.strings_ref()).into()
+                }
+                _ => Value::Undefined,
+            };
+            registers.load(&mut frame, zuper);
+        }
         self.load_root(&mut frame, &mut registers);
         self.load_parent(&mut frame, &mut registers);
         self.load_global(&mut frame, &mut registers);

@@ -608,9 +608,9 @@ impl<'a, 'gc> Activation<'a, 'gc> {
                 Action::ConstantPool(action) => self.action_constant_pool(action),
                 Action::Decrement => self.action_decrement(),
                 Action::DefineFunction(action) => {
-                    self.action_define_function(action.into(), data, true)
+                    self.action_define_function(action.into(), data)
                 }
-                Action::DefineFunction2(action) => self.action_define_function(action, data, false),
+                Action::DefineFunction2(action) => self.action_define_function(action, data),
                 Action::DefineLocal => self.action_define_local(),
                 Action::DefineLocal2 => self.action_define_local_2(),
                 Action::Delete => self.action_delete(),
@@ -1065,21 +1065,19 @@ impl<'a, 'gc> Activation<'a, 'gc> {
 
     fn action_define_function(
         &mut self,
-        mut action: DefineFunction2,
+        action: DefineFunction2,
         parent_data: &SwfSlice,
-        v1: bool,
     ) -> Result<FrameControl<'gc>, Error<'gc>> {
         let swf_version = self.swf_version();
         let func_data = parent_data.to_unbounded_subslice(action.actions);
         let constant_pool = self.constant_pool();
-        action.flags |= self.unused_specials(&action, v1);
         let bc = self.base_clip.object1_or_bare(self.gc());
         let func = Avm1Function::from_swf_function(
             self.gc(),
             swf_version,
             func_data,
             action,
-            self.scope().to_heap(self.gc()),
+            self.scope().to_heap(self.strings_ref()),
             constant_pool,
             // `base_clip` should always be a living `MovieClip` so this can't fail during "normal" execution
             // However, the playerglobal doesn't have any movie clips, so we want to fall back to "something" for that
@@ -1108,35 +1106,6 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         Ok(FrameControl::Continue)
     }
 
-    /// The `SUPPRESS_*` flags of the specials a new function would get as named locals but never
-    /// reads by name, as far as a scan of its body can tell (`inexact::SKIP_ARGUMENTS` and
-    /// `inexact::SKIP_SUPER`).
-    fn unused_specials(&mut self, action: &DefineFunction2, v1: bool) -> FunctionFlags {
-        let mut unused = FunctionFlags::empty();
-        if v1 && crate::inexact::on(crate::inexact::SKIP_ARGUMENTS) {
-            unused |= FunctionFlags::SUPPRESS_ARGUMENTS;
-        }
-        // A `super` in a register, or none at all, is left as it is.
-        if crate::inexact::on(crate::inexact::SKIP_SUPER)
-            && !action
-                .flags
-                .intersects(FunctionFlags::PRELOAD_SUPER | FunctionFlags::SUPPRESS_SUPER)
-        {
-            unused |= FunctionFlags::SUPPRESS_SUPER;
-        }
-        if unused.is_empty() {
-            return unused;
-        }
-
-        let body = action.actions;
-        let scans = &mut self.context.avm1.body_scans;
-        let key = (body.as_ptr() as usize, body.len());
-        if scans.get(&key).is_none_or(|scan| *scan.body != *body) {
-            scans.insert(key, BodyScan::new(body));
-        }
-        unused & scans[&key].unused_specials(&self.constant_pool)
-    }
-
     fn action_define_local(&mut self) -> Result<FrameControl<'gc>, Error<'gc>> {
         // If the property does not exist on the local object's prototype chain, it is created on the local object.
         // Otherwise, the property is set (including calling virtual setters).
@@ -1163,12 +1132,15 @@ impl<'a, 'gc> Activation<'a, 'gc> {
             ) {
                 self.set_variable(name, Value::Undefined)?;
             }
-        } else if self
-            .scope()
-            .existing()
-            .is_none_or(|locals| !locals.has_property(self, name))
-        {
-            self.scope().define_local(name, Value::Undefined, self)?;
+        } else {
+            self.scope().touch(&name, self.strings_ref());
+            if self
+                .scope()
+                .existing()
+                .is_none_or(|locals| !locals.has_property(self, name))
+            {
+                self.scope().define_local(name, Value::Undefined, self)?;
+            }
         };
         Ok(FrameControl::Continue)
     }
@@ -2154,7 +2126,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
 
                 let clip_obj = self.target_clip_or_root().object1_or_bare(self.gc());
 
-                self.set_scope(self.scope().fork_with_target(clip_obj, self.gc()));
+                self.set_scope(self.scope().fork_with_target(clip_obj, self.strings_ref()));
             }
         } else {
             avm_warn!(self, "RemoveSprite: Source is not a display object");
@@ -2276,7 +2248,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
 
         let clip_obj = self.target_clip_or_base_clip().object1_or_bare(self.gc());
 
-        self.set_scope(self.scope().fork_with_target(clip_obj, self.gc()));
+        self.set_scope(self.scope().fork_with_target(clip_obj, self.strings_ref()));
         Ok(FrameControl::Continue)
     }
 
@@ -2645,7 +2617,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
             value => {
                 // Note that primitives get boxed at this point.
                 let object = value.coerce_to_object_or_bare(self)?;
-                let parent = self.scope().to_heap(self.gc());
+                let parent = self.scope().to_heap(self.strings_ref());
                 let with_scope = Gc::new(self.gc(), Scope::new_with_scope(parent, object));
                 let mut new_activation = self.with_new_scope("[With]", with_scope);
                 if let ReturnType::Explicit(value) = new_activation.run_actions(code)? {
@@ -2776,7 +2748,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
     ///
     /// WARNING: This does not support user defined virtual properties!
     pub fn locals_into_form_values(&mut self) -> IndexMap<String, String> {
-        let locals = self.scope().locals_cell(self.gc());
+        let locals = self.scope().locals_cell(self.strings_ref());
         self.object_into_form_values(locals)
     }
 
@@ -2787,7 +2759,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         url: AvmString<'gc>,
         method: Option<NavigationMethod>,
     ) -> Request {
-        let locals = self.scope().locals_cell(self.gc());
+        let locals = self.scope().locals_cell(self.strings_ref());
         self.object_into_request(locals, url, method)
     }
 
@@ -2983,9 +2955,10 @@ impl<'a, 'gc> Activation<'a, 'gc> {
         mut accept: impl FnMut(&mut Self, Object<'gc>) -> Result<Option<R>, Error<'gc>>,
     ) -> Result<Option<R>, Error<'gc>> {
         let is_empty = path.trim_start_matches(b':').is_empty();
+        self.scope().touch_path(path, self.strings_ref());
         for scope in self.scope().ancestors() {
             let start = if is_empty {
-                scope.locals_cell(self.gc())
+                scope.locals_cell(self.strings_ref())
             } else if let Some(start) = scope.existing() {
                 start
             } else {
@@ -3273,7 +3246,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
 
     pub fn set_scope_to_display_object(&mut self, object: DisplayObject<'gc>) {
         let scope = Scope::new(
-            self.scope.to_heap(self.gc()),
+            self.scope.to_heap(self.strings_ref()),
             ScopeClass::Target,
             object.object1_or_bare(self.gc()),
         );
@@ -3340,7 +3313,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
     /// This inserts a value as a stored property on the local scope. If the property already
     /// exists, it will be forcefully overwritten. Used internally to initialize objects.
     pub fn force_define_local(&mut self, name: AvmString<'gc>, value: Value<'gc>) {
-        self.scope.force_define_local(name, value, self.gc())
+        self.scope.force_define_local(name, value, self.strings_ref())
     }
 
     /// Returns value of `this` as a reference.
@@ -3394,161 +3367,7 @@ impl<'a, 'gc> Activation<'a, 'gc> {
 
         let clip_obj = self.target_clip_or_root().object1_or_bare(self.gc());
 
-        self.set_scope(self.scope().fork_with_target(clip_obj, self.gc()));
+        self.set_scope(self.scope().fork_with_target(clip_obj, self.strings_ref()));
         Ok(FrameControl::Continue)
-    }
-}
-
-/// What a function body can read by name, for `inexact::SKIP_ARGUMENTS` and
-/// `inexact::SKIP_SUPER`.
-pub(crate) struct BodyScan {
-    /// A copy of the body: scans are looked up by address, which another body may reuse.
-    body: Box<[u8]>,
-
-    /// The constant pool indices the body pushes, or `None` if it looks a variable up by a name
-    /// built at run time (which could be any).
-    constants: Option<Vec<u16>>,
-
-    /// The `SUPPRESS_*` flags of the specials whose names don't appear in the body itself.
-    unmentioned: FunctionFlags,
-}
-
-impl BodyScan {
-    const SPECIALS: [(FunctionFlags, &'static [u8]); 2] = [
-        (FunctionFlags::SUPPRESS_ARGUMENTS, b"arguments"),
-        (FunctionFlags::SUPPRESS_SUPER, b"super"),
-    ];
-
-    fn new(body: &[u8]) -> Self {
-        let mut constants = vec![];
-        Self {
-            body: body.into(),
-            constants: scan_block(body, &mut constants).map(|()| constants),
-            unmentioned: Self::unmentioned_in(WStr::from_units(body)),
-        }
-    }
-
-    /// The flags of the specials whose names don't appear anywhere in `text`, in any case.
-    fn unmentioned_in(text: &WStr) -> FunctionFlags {
-        Self::SPECIALS
-            .into_iter()
-            .filter(|(_, name)| {
-                let name = WStr::from_units(*name);
-                !(name.len()..=text.len())
-                    .any(|end| text[end - name.len()..end].eq_ignore_case(name))
-            })
-            .map(|(flag, _)| flag)
-            .collect()
-    }
-
-    /// The flags of the specials a function with this body and constant pool never reads.
-    fn unused_specials(&self, pool: &[AvmAtom<'_>]) -> FunctionFlags {
-        let Some(constants) = &self.constants else {
-            return FunctionFlags::empty();
-        };
-        constants
-            .iter()
-            .filter_map(|&i| pool.get(usize::from(i)))
-            .fold(self.unmentioned, |unused, name| {
-                unused & Self::unmentioned_in(name.as_wstr())
-            })
-    }
-}
-
-fn scan_block(code: &[u8], indices: &mut Vec<u16>) -> Option<()> {
-    use swf::avm1::types::{Action as A, Value as V};
-    let mut reader = Reader::new(code);
-    let (mut starts, mut targets, mut lookups) = (vec![], vec![], vec![]);
-    let mut after_name = false;
-    while !reader.get_ref().is_empty() {
-        let pos = code.len() - reader.get_ref().len();
-        starts.push(pos);
-        let action = reader.read_action().ok()?;
-        let end = (code.len() - reader.get_ref().len()) as isize;
-        let mut name = false;
-        match action {
-            A::Push(values) => {
-                for value in values {
-                    let value = value.ok()?;
-                    if let V::ConstantPool(i) = value {
-                        indices.push(i);
-                    }
-                    name = matches!(value, V::Str(_) | V::ConstantPool(_));
-                }
-            }
-            A::If(swf::avm1::types::If { offset }) | A::Jump(swf::avm1::types::Jump { offset }) => {
-                targets.push(end + offset as isize)
-            }
-            A::GetVariable | A::CallFunction | A::Delete2 | A::Enumerate => {
-                if !after_name {
-                    return None;
-                }
-                lookups.push(pos);
-            }
-            A::DefineFunction(f) => scan_block(f.actions, indices)?,
-            A::DefineFunction2(f) => scan_block(f.actions, indices)?,
-            A::With(w) => scan_block(w.actions, indices)?,
-            A::Try(t) => {
-                scan_block(t.try_body, indices)?;
-                scan_block(t.catch_body.map_or(&[][..], |(_, b)| b), indices)?;
-                scan_block(t.finally_body.unwrap_or(&[]), indices)?;
-            }
-            A::WaitForFrame(_) | A::WaitForFrame2(_) => return None,
-            _ => {}
-        }
-        after_name = name;
-    }
-    starts.push(code.len());
-    // A jump elsewhere, or onto a lookup whose name it computed, can't be followed cheaply.
-    targets.into_iter().all(|t| {
-        usize::try_from(t).is_ok_and(|t| starts.contains(&t) && !lookups.contains(&t))
-    })
-    .then_some(())
-}
-
-#[cfg(test)]
-mod body_scan_tests {
-    use super::{BodyScan, FunctionFlags};
-
-    const ARGUMENTS: FunctionFlags = FunctionFlags::SUPPRESS_ARGUMENTS;
-    const SUPER: FunctionFlags = FunctionFlags::SUPPRESS_SUPER;
-    const GET_VARIABLE: u8 = 0x1C;
-    const ADD_2: u8 = 0x47;
-    const ENUMERATE: u8 = 0x46;
-
-    /// `Push` of one string.
-    fn push(s: &str) -> Vec<u8> {
-        let len = (s.len() + 2) as u8;
-        [&[0x96, len, 0, 0], s.as_bytes(), &[0]].concat()
-    }
-
-    /// An anonymous `DefineFunction` without parameters.
-    fn define_function(body: &[u8]) -> Vec<u8> {
-        [&[0x9B, 5, 0, 0, 0, 0, body.len() as u8, 0], body].concat()
-    }
-
-    fn unused(body: &[u8]) -> FunctionFlags {
-        BodyScan::new(body).unused_specials(&[])
-    }
-
-    #[test]
-    fn specials_named_in_the_body_are_kept() {
-        let get = |name| [push(name), vec![GET_VARIABLE]].concat();
-        assert_eq!(unused(&get("x")), ARGUMENTS | SUPER);
-        assert_eq!(unused(&get("super")), ARGUMENTS);
-        assert_eq!(unused(&get("SuPeR.hi")), ARGUMENTS);
-        assert_eq!(unused(&get("arguments")), SUPER);
-        assert_eq!(unused(&[get("super"), get("Arguments:0")].concat()), FunctionFlags::empty());
-        // In a nested function, which closes over the outer one's locals.
-        assert_eq!(unused(&define_function(&get("super"))), ARGUMENTS);
-    }
-
-    #[test]
-    fn names_built_at_run_time_keep_everything() {
-        for lookup in [GET_VARIABLE, ENUMERATE] {
-            let built = [push("sup"), push("er"), vec![ADD_2, lookup]].concat();
-            assert_eq!(unused(&built), FunctionFlags::empty());
-            assert_eq!(unused(&define_function(&built)), FunctionFlags::empty());
-        }
     }
 }

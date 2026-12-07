@@ -5,9 +5,12 @@ use crate::avm1::clamp::Clamp;
 use crate::avm1::error::Error;
 use crate::avm1::parameters::{ParametersExt, UndefinedAs};
 use crate::avm1::property_decl::{DeclContext, PropertyOrder, StaticDeclarations, SystemClass};
-use crate::avm1::{Attribute, NativeObject, Object, Value};
+use crate::avm1::property_map::{NameHash, ascii_name_hash};
+use crate::avm1::scope::Scope;
+use crate::avm1::{Attribute, Avm1, NativeObject, Object, Value};
+use crate::context::UpdateContext;
 use crate::ecma_conversions::f64_to_wrapping_i32;
-use crate::string::AvmString;
+use crate::string::{AvmString, HasStringContext as _, StringContext};
 use bitflags::bitflags;
 use gc_arena::Mutation;
 use ruffle_macros::istr;
@@ -140,6 +143,48 @@ pub fn method<'gc>(
     }
 }
 
+/// The `Array` class at some time: what a new array gets as `constructor` and `__proto__`.
+#[derive(Clone, Copy)]
+pub struct ArrayClass<'gc> {
+    constructor: Option<Object<'gc>>,
+    proto: Option<Value<'gc>>,
+}
+
+impl<'gc> ArrayClass<'gc> {
+    /// The class that code of this SWF version has now.
+    pub fn current(context: &UpdateContext<'gc>, swf_version: u8) -> Self {
+        const ARRAY: NameHash = ascii_name_hash(b"Array");
+        const PROTOTYPE: NameHash = ascii_name_hash(b"prototype");
+        let case_sensitive = Avm1::is_case_sensitive(swf_version);
+        let strings = &context.strings;
+        let global_scope = context.avm1.global_scope(swf_version);
+        let [array_at, prototype_at] = context.avm1.array_class_at(swf_version);
+        // Like `Activation::resolve_class`, this ignores getters, `__proto__` and attributes.
+        let class = Scope::locals_cell(global_scope, context.gc()).get_data_remembered(
+            istr!(strings, "Array"),
+            ARRAY,
+            case_sensitive,
+            array_at,
+        );
+        let mut constructor = match class {
+            Some(Value::Object(constructor)) => Some(constructor),
+            _ => None,
+        };
+        let proto = constructor.and_then(|c| {
+            let name = istr!(strings, "prototype");
+            c.get_data_remembered(name, PROTOTYPE, case_sensitive, prototype_at)
+        });
+
+        // Flash Player 9-17 doesn't set `constructor` when global `Array` has no `prototype`.
+        // Flash Player 24+ does (versions in between are untested).
+        if proto.is_none() && context.player_version <= 17 {
+            constructor = None;
+        }
+
+        Self { constructor, proto }
+    }
+}
+
 /// Intermediate builder for constructing `ArrayObject`,
 /// used to work around borrow-checker issues.
 pub struct ArrayBuilder<'gc> {
@@ -147,8 +192,7 @@ pub struct ArrayBuilder<'gc> {
     length_prop: AvmString<'gc>,
     proto_prop: AvmString<'gc>,
     constructor_prop: AvmString<'gc>,
-    proto: Option<Value<'gc>>,
-    constructor: Option<Object<'gc>>,
+    class: ArrayClass<'gc>,
 }
 
 impl<'gc> ArrayBuilder<'gc> {
@@ -157,22 +201,17 @@ impl<'gc> ArrayBuilder<'gc> {
     }
 
     pub fn new(activation: &Activation<'_, 'gc>) -> Self {
-        let mut constructor = activation.resolve_class([istr!(activation, "Array")]);
-        let proto = constructor.and_then(|c| c.prototype(activation));
+        let class = ArrayClass::current(activation.context, activation.swf_version());
+        Self::of_class(activation.strings_ref(), class)
+    }
 
-        // Flash Player 9-17 doesn't set `constructor` when global `Array` has no `prototype`.
-        // Flash Player 24+ does (versions in between are untested).
-        if proto.is_none() && activation.context.player_version <= 17 {
-            constructor = None;
-        }
-
+    pub fn of_class(context: &StringContext<'gc>, class: ArrayClass<'gc>) -> Self {
         Self {
-            mc: activation.gc(),
-            length_prop: istr!(activation, "length"),
-            proto_prop: istr!(activation, "__proto__"),
-            constructor_prop: istr!(activation, "constructor"),
-            proto,
-            constructor,
+            mc: context.gc(),
+            length_prop: istr!(context, "length"),
+            proto_prop: istr!(context, "__proto__"),
+            constructor_prop: istr!(context, "constructor"),
+            class,
         }
     }
 
@@ -196,7 +235,7 @@ impl<'gc> ArrayBuilder<'gc> {
 
     pub fn with(self, elements: impl IntoIterator<Item = Value<'gc>>) -> Object<'gc> {
         let obj = Object::new_without_proto(self.mc);
-        if let Some(proto) = self.proto {
+        if let Some(proto) = self.class.proto {
             obj.define_value(
                 self.mc,
                 self.proto_prop,
@@ -204,7 +243,7 @@ impl<'gc> ArrayBuilder<'gc> {
                 Attribute::DONT_ENUM | Attribute::DONT_DELETE,
             );
         }
-        if let Some(constructor) = self.constructor {
+        if let Some(constructor) = self.class.constructor {
             obj.define_value(
                 self.mc,
                 self.constructor_prop,

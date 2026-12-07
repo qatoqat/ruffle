@@ -3,14 +3,17 @@
 use crate::avm1::activation::Activation;
 use crate::avm1::callable_value::CallableValue;
 use crate::avm1::error::Error;
+use crate::avm1::globals::array::ArrayClass;
 use crate::avm1::object::stage_object::resolve_path_property;
+use crate::avm1::object::super_object::SuperObject;
 use crate::avm1::property::Attribute;
-use crate::avm1::{Object, Value};
+use crate::avm1::{ArrayBuilder, Object, Value};
 use crate::display_object::TDisplayObject;
-use crate::string::AvmString;
+use crate::string::{AvmString, HasStringContext as _, StringContext, WStr};
 use gc_arena::barrier::unlock;
 use gc_arena::lock::Lock;
 use gc_arena::{Collect, Gc, Mutation};
+use ruffle_macros::istr;
 use std::cell::Cell;
 
 /// Indicates what kind of scope a scope is.
@@ -123,27 +126,105 @@ impl<'gc> Scope<'gc> {
 /// Whatever does keep it (a closure, a `with` block, a `tellTarget`) needs a `Gc<Scope>`, which
 /// [`ScopeRef::to_heap`] makes on first use. From then on that one is the scope, for the frame
 /// and for every closure alike.
-pub struct InlineScope<'gc> {
+pub struct InlineScope<'a, 'gc> {
     parent: Gc<'gc, Scope<'gc>>,
     class: ScopeClass,
+    specials: Option<&'a Specials<'a, 'gc>>,
     state: Cell<InlineState<'gc>>,
 }
 
 #[derive(Clone, Copy)]
 enum InlineState<'gc> {
+    /// Like `Inline`, but the function's [`Specials`] are not in the object: the scope has them
+    /// as if they were its object's first properties.
+    Pending(Option<Object<'gc>>),
     /// Only here, with the scope's object if it has one yet (see [`Scope`]).
     Inline(Option<Object<'gc>>),
     /// Moved to the heap.
     Heap(Gc<'gc, Scope<'gc>>),
 }
 
-impl<'gc> InlineScope<'gc> {
+/// The `arguments` and `super` a function gets as named locals.
+///
+/// Few functions use them, so each is made when it is first read by name. They become
+/// properties of the scope's object (in front, as they are there before the parameters) only
+/// when something else may see that object, or a local of one of these names is written.
+pub struct Specials<'a, 'gc> {
+    arguments: Option<Arguments<'a, 'gc>>,
+    zuper: Option<SuperObject<'gc>>,
+    made_arguments: Cell<Option<Object<'gc>>>,
+    made_super: Cell<Option<Object<'gc>>>,
+}
+
+/// What a function's `arguments` is made from.
+pub struct Arguments<'a, 'gc> {
+    /// With the `Array` class of the time of the call.
+    pub class: ArrayClass<'gc>,
+    pub args: &'a [Value<'gc>],
+    pub callee: Object<'gc>,
+    pub caller: Option<Object<'gc>>,
+}
+
+impl<'gc> Arguments<'_, 'gc> {
+    pub fn make(&self, context: &StringContext<'gc>) -> Object<'gc> {
+        let mc = context.gc();
+        let arguments = ArrayBuilder::of_class(context, self.class).with(self.args.iter().copied());
+        let caller = self.caller.map_or(Value::Null, Value::from);
+        arguments.define_value(
+            mc,
+            istr!(context, "callee"),
+            self.callee.into(),
+            Attribute::DONT_ENUM,
+        );
+        arguments.define_value(mc, istr!(context, "caller"), caller, Attribute::DONT_ENUM);
+        arguments
+    }
+}
+
+impl<'a, 'gc> Specials<'a, 'gc> {
+    pub fn new(arguments: Option<Arguments<'a, 'gc>>, zuper: Option<SuperObject<'gc>>) -> Self {
+        Self {
+            arguments,
+            zuper,
+            made_arguments: Cell::new(None),
+            made_super: Cell::new(None),
+        }
+    }
+
+    fn arguments(&self, context: &StringContext<'gc>) -> Option<Object<'gc>> {
+        let arguments = self.arguments.as_ref()?;
+        Some(get_or_make(&self.made_arguments, || {
+            arguments.make(context)
+        }))
+    }
+
+    fn zuper(&self, context: &StringContext<'gc>) -> Option<Object<'gc>> {
+        let zuper = self.zuper?;
+        Some(get_or_make(&self.made_super, || zuper.into_object(context)))
+    }
+}
+
+fn get_or_make<'gc>(
+    made: &Cell<Option<Object<'gc>>>,
+    make: impl FnOnce() -> Object<'gc>,
+) -> Object<'gc> {
+    let object = made.get().unwrap_or_else(make);
+    made.set(Some(object));
+    object
+}
+
+impl<'a, 'gc> InlineScope<'a, 'gc> {
     /// The local scope of a function called in `parent`.
-    pub fn local(parent: Gc<'gc, Scope<'gc>>) -> Self {
+    pub fn local(parent: Gc<'gc, Scope<'gc>>, specials: Option<&'a Specials<'a, 'gc>>) -> Self {
+        let state = match specials {
+            Some(_) => InlineState::Pending(None),
+            None => InlineState::Inline(None),
+        };
         Self {
             parent,
             class: ScopeClass::Local,
-            state: Cell::new(InlineState::Inline(None)),
+            specials,
+            state: Cell::new(state),
         }
     }
 
@@ -152,8 +233,30 @@ impl<'gc> InlineScope<'gc> {
         Self {
             parent,
             class: ScopeClass::Target,
+            specials: None,
             state: Cell::new(InlineState::Inline(Some(clip))),
         }
+    }
+
+    /// Make the pending specials the first properties of the scope's object.
+    #[cold]
+    fn store_specials(&self, context: &StringContext<'gc>) {
+        let (InlineState::Pending(locals), Some(specials)) = (self.state.get(), self.specials)
+        else {
+            return;
+        };
+        let mc = context.gc();
+        let locals = locals.unwrap_or_else(|| Object::new_without_proto(mc));
+        let arguments = specials.arguments(context);
+        let zuper = specials.zuper(context);
+        locals.define_first(
+            mc,
+            [
+                arguments.map(|o| (istr!(context, "arguments"), o.into())),
+                zuper.map(|o| (istr!(context, "super"), o.into())),
+            ],
+        );
+        self.state.set(InlineState::Inline(Some(locals)));
     }
 }
 
@@ -162,12 +265,12 @@ impl<'gc> InlineScope<'gc> {
 /// Not `Collect`, so it can't be stored in a GC object: that takes [`ScopeRef::to_heap`].
 #[derive(Clone, Copy)]
 pub enum ScopeRef<'a, 'gc> {
-    Inline(&'a InlineScope<'gc>),
+    Inline(&'a InlineScope<'a, 'gc>),
     Heap(Gc<'gc, Scope<'gc>>),
 }
 
-impl<'a, 'gc> From<&'a InlineScope<'gc>> for ScopeRef<'a, 'gc> {
-    fn from(scope: &'a InlineScope<'gc>) -> Self {
+impl<'a, 'gc> From<&'a InlineScope<'a, 'gc>> for ScopeRef<'a, 'gc> {
+    fn from(scope: &'a InlineScope<'a, 'gc>) -> Self {
         Self::Inline(scope)
     }
 }
@@ -180,16 +283,17 @@ impl<'gc> From<Gc<'gc, Scope<'gc>>> for ScopeRef<'_, 'gc> {
 
 impl<'a, 'gc> ScopeRef<'a, 'gc> {
     /// The scope as a GC object, for something that may outlive the frame.
-    pub fn to_heap(self, mc: &Mutation<'gc>) -> Gc<'gc, Scope<'gc>> {
+    pub fn to_heap(self, context: &StringContext<'gc>) -> Gc<'gc, Scope<'gc>> {
+        self.store_specials(context);
         let inline = match self {
             Self::Heap(scope) => return scope,
             Self::Inline(inline) => inline,
         };
         match inline.state.get() {
             InlineState::Heap(scope) => scope,
-            InlineState::Inline(values) => {
+            InlineState::Pending(values) | InlineState::Inline(values) => {
                 let scope = Gc::new(
-                    mc,
+                    context.gc(),
                     Scope {
                         parent: Some(inline.parent),
                         class: inline.class,
@@ -204,19 +308,109 @@ impl<'a, 'gc> ScopeRef<'a, 'gc> {
 
     /// The same scope chain for use with `tellTarget` code, with the timeline scope replaced
     /// by another given object.
-    pub fn fork_with_target(self, clip: Object<'gc>, mc: &Mutation<'gc>) -> Gc<'gc, Scope<'gc>> {
-        Scope::fork_with_target(self.to_heap(mc), clip, mc)
+    pub fn fork_with_target(
+        self,
+        clip: Object<'gc>,
+        context: &StringContext<'gc>,
+    ) -> Gc<'gc, Scope<'gc>> {
+        Scope::fork_with_target(self.to_heap(context), clip, context.gc())
     }
 
-    /// The scope's object, created now if a local scope has none yet.
-    pub fn locals_cell(self, mc: &Mutation<'gc>) -> Object<'gc> {
+    /// The inline scope, if its function's [`Specials`] are not in its object yet.
+    #[inline(always)]
+    fn pending(self) -> Option<&'a InlineScope<'a, 'gc>> {
+        match self {
+            Self::Inline(inline) if matches!(inline.state.get(), InlineState::Pending(_)) => {
+                Some(inline)
+            }
+            _ => None,
+        }
+    }
+
+    /// Put the function's [`Specials`] in the scope's object, if they are not there yet.
+    #[inline]
+    fn store_specials(self, context: &StringContext<'gc>) {
+        if let Some(inline) = self.pending() {
+            inline.store_specials(context);
+        }
+    }
+
+    /// To call before a local `name` is written, deleted or looked up in the object itself:
+    /// stores the specials if it is one of them, or if having it (`__proto__`, `__resolve`)
+    /// lets a lookup in the object run a script, which gets the object as `this`.
+    #[inline]
+    pub(crate) fn touch(self, name: &WStr, context: &StringContext<'gc>) {
+        const NAMES: [&[u8]; 4] = [b"arguments", b"super", b"__proto__", b"__resolve"];
+        if let Some(inline) = self.pending()
+            && matches!(name.len(), 5 | 9)
+            && NAMES
+                .into_iter()
+                .any(|n| name.eq_ignore_case(WStr::from_units(n)))
+        {
+            inline.store_specials(context);
+        }
+    }
+
+    /// `touch` for the first name of a target path.
+    pub(crate) fn touch_path(self, path: &WStr, context: &StringContext<'gc>) {
+        if self.pending().is_some() {
+            let path = path.trim_start_matches(b':');
+            let end = path.find(b":./".as_ref()).unwrap_or(path.len());
+            self.touch(&path[..end], context);
+        }
+    }
+
+    /// To call before a script gets `object`, which may be the scope's.
+    #[inline]
+    pub(crate) fn escape(self, object: Object<'gc>, context: &StringContext<'gc>) {
+        if let Some(inline) = self.pending()
+            && self
+                .existing()
+                .is_some_and(|o| std::ptr::eq(o.as_ptr(), object.as_ptr()))
+        {
+            inline.store_specials(context);
+        }
+    }
+
+    /// The value of `name`, if it is a special that is not in the scope's object.
+    #[inline]
+    fn pending_special(
+        self,
+        name: AvmString<'gc>,
+        activation: &Activation<'_, 'gc>,
+    ) -> Option<Object<'gc>> {
+        let specials = self.pending()?.specials?;
+        let context = activation.strings_ref();
+        let case_sensitive = activation.is_case_sensitive();
+        match name.len() {
+            5 if name.eq_with_case(b"super", case_sensitive) => specials.zuper(context),
+            9 if name.eq_with_case(b"arguments", case_sensitive) => specials.arguments(context),
+            _ => None,
+        }
+    }
+
+    /// The scope's object, created now if a local scope has none yet, complete with the
+    /// function's `arguments` and `super`.
+    pub fn locals_cell(self, context: &StringContext<'gc>) -> Object<'gc> {
+        self.store_specials(context);
+        self.locals(context.gc())
+    }
+
+    /// Like `locals_cell`, but maybe without `arguments` and `super`: not to be handed out, and
+    /// only for names that went through `touch`.
+    fn locals(self, mc: &Mutation<'gc>) -> Object<'gc> {
         let inline = match self {
             Self::Heap(scope) => return Scope::locals_cell(scope, mc),
             Self::Inline(inline) => inline,
         };
         match inline.state.get() {
             InlineState::Heap(scope) => Scope::locals_cell(scope, mc),
-            InlineState::Inline(Some(values)) => values,
+            InlineState::Pending(Some(values)) | InlineState::Inline(Some(values)) => values,
+            InlineState::Pending(None) => {
+                let values = Object::new_without_proto(mc);
+                inline.state.set(InlineState::Pending(Some(values)));
+                values
+            }
             InlineState::Inline(None) => {
                 let values = Object::new_without_proto(mc);
                 inline.state.set(InlineState::Inline(Some(values)));
@@ -226,13 +420,13 @@ impl<'a, 'gc> ScopeRef<'a, 'gc> {
     }
 
     /// The scope's object if it has one (a local scope may not have one yet, which is the same
-    /// as an empty object).
+    /// as an empty object), maybe without `arguments` and `super`, as in `locals`.
     pub(crate) fn existing(self) -> Option<Object<'gc>> {
         match self {
             Self::Heap(scope) => scope.values.get(),
             Self::Inline(inline) => match inline.state.get() {
                 InlineState::Heap(scope) => scope.values.get(),
-                InlineState::Inline(values) => values,
+                InlineState::Pending(values) | InlineState::Inline(values) => values,
             },
         }
     }
@@ -268,15 +462,18 @@ impl<'a, 'gc> ScopeRef<'a, 'gc> {
         name: AvmString<'gc>,
         activation: &mut Activation<'_, 'gc>,
     ) -> Result<CallableValue<'gc>, Error<'gc>> {
+        if let Some(special) = self.pending_special(name, activation) {
+            // Neither is a function that would get the scope's object as `this`.
+            return Ok(CallableValue::UnCallable(special.into()));
+        }
+
         let mut scope = self;
         loop {
             // The current target (`this` if it's a clip, otherwise the caller's target) stands in
             // for a removed clip that no longer takes part in variable resolution.
             let values = match scope.existing() {
                 Some(values) => match values.as_display_object() {
-                    Some(clip) if clip.avm1_removed() => {
-                        activation.target_clip_or_root().object1()
-                    }
+                    Some(clip) if clip.avm1_removed() => activation.target_clip_or_root().object1(),
                     _ => Some(values),
                 },
                 None => None,
@@ -313,6 +510,7 @@ impl<'a, 'gc> ScopeRef<'a, 'gc> {
         value: Value<'gc>,
         activation: &mut Activation<'_, 'gc>,
     ) -> Result<(), Error<'gc>> {
+        self.touch(&name, activation.strings_ref());
         let existing = self.existing();
         let removed = existing
             .and_then(|o| o.as_display_object())
@@ -324,14 +522,14 @@ impl<'a, 'gc> ScopeRef<'a, 'gc> {
         {
             // Value found on this object, so overwrite it.
             // Or we've hit the executing movie clip, so create it here.
-            self.locals_cell(activation.gc()).set(name, value, activation)
+            self.locals(activation.gc()).set(name, value, activation)
         } else if let Some(parent) = self.parent() {
             // Traverse the scope chain in search of the value.
             parent.set(name, value, activation)
         } else {
             debug_assert_eq!(self.class(), ScopeClass::Global);
             // This should only happen for playerglobals; define it on the top level scope.
-            self.locals_cell(activation.gc()).set(name, value, activation)
+            self.locals(activation.gc()).set(name, value, activation)
         }
     }
 
@@ -350,7 +548,7 @@ impl<'a, 'gc> ScopeRef<'a, 'gc> {
         // If it does, then the property of the target itself should be modified
         // If it doesn't, then the property should be defined in the first non-with parent scope
         if let (ScopeClass::With, Some(parent)) = (self.class(), self.parent()) {
-            let target = self.locals_cell(activation.gc());
+            let target = self.locals(activation.gc());
             // Does this property already exist on the target?
             if target.has_own_property(activation, name) {
                 target.set(name, value, activation)
@@ -359,7 +557,8 @@ impl<'a, 'gc> ScopeRef<'a, 'gc> {
                 parent.define_local(name, value, activation)
             }
         } else {
-            self.locals_cell(activation.gc()).set(name, value, activation)
+            self.touch(&name, activation.strings_ref());
+            self.locals(activation.gc()).set(name, value, activation)
         }
     }
 
@@ -371,13 +570,17 @@ impl<'a, 'gc> ScopeRef<'a, 'gc> {
         self,
         name: AvmString<'gc>,
         value: Value<'gc>,
-        mc: &Mutation<'gc>,
+        context: &StringContext<'gc>,
     ) {
-        self.locals_cell(mc).define_value(mc, name, value, Attribute::empty());
+        self.touch(&name, context);
+        let mc = context.gc();
+        self.locals(mc)
+            .define_value(mc, name, value, Attribute::empty());
     }
 
     /// Delete a value from scope.
     pub fn delete(self, activation: &mut Activation<'_, 'gc>, name: AvmString<'gc>) -> bool {
+        self.touch(&name, activation.strings_ref());
         if let Some(values) = self.existing()
             && values.has_property(activation, name)
         {

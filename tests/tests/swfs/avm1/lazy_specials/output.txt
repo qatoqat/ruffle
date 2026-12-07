@@ -1,0 +1,57 @@
+locals:  | undefined undefined
+localsNoParams: 
+localsMember: undefined undefined
+localsEmptyPath: 2 3
+localsSame: false false true 
+localsLater: undefined 
+many: 
+same: true true
+wrongCase: undefined undefined
+builtName: 3 object
+path: 3 A 3 function undefined
+pathSet: undefined A A
+paramsApart: A
+callee: A
+called: undefined undefined
+sharedElements: A 4
+set: 1 2 | 
+setCase: A,[type Function],[type Function] 
+varNoValue: object | 
+varValue: 7 | 
+paramNamed: function | 
+deleted: false
+deletedGone: object | 
+deletedBuilt: true undefined 3 | d=boolean gone=boolean me=function a=string arguments=object
+deletedOther: 
+deletedTwice: false false
+globalBehind: A,[type Function],[type Function]
+proto: undefined 3 | 
+protoGetter: undefined
+resolve: foo __resolve=function me=function a=string super=object arguments=object
+closure: 5 5
+closureOuter: 3
+closureSuper: Base.hi closure sub
+closureAfterSet: set
+inWith: 3 Base.hi with sub
+withShadow: w
+withSet: w
+inCatch: 3 Base.hi catch sub 1
+catchShadow:  object
+target: 3 Base.hi target sub 3
+Navigator::navigate_to_url:
+  URL: page
+  Target: _self
+  Method: GET
+  Param: a=A
+dump: ok
+arrayReplaced: true true
+arrayReplacedByCallee: true true
+arrayProtoReplaced: true undefined
+arrayDeleted: true function function
+plain: 
+call: 
+call with a string: 
+recursive: 11
+Navigator::fetch:
+  URL: dump.txt?a=A
+  Method: GET

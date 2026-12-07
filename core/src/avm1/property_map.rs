@@ -11,6 +11,7 @@ use foldhash::fast::FixedState;
 use gc_arena::Collect;
 use indexmap::{Equivalent, IndexMap};
 use std::alloc::Layout;
+use std::cell::Cell;
 use std::hash::{Hash, Hasher};
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -532,6 +533,40 @@ impl<'gc, V> PropertyMap<'gc, V> {
     pub fn get<T: AsRef<WStr>>(&self, key: T, case_sensitive: bool) -> Option<&V> {
         self.find(key.as_ref(), case_sensitive)
             .and_then(|i| self.value_at(i))
+    }
+
+    /// Like `get_hashed`, for one name looked up again and again: `at` remembers where it was.
+    #[inline(always)]
+    pub fn get_remembered(
+        &self,
+        key: AvmString<'gc>,
+        hash: NameHash,
+        case_sensitive: bool,
+        at: &Cell<usize>,
+    ) -> Option<&V> {
+        let found = match &self.0 {
+            Repr::Small(v) => v.entries().get(at.get()).map(|e| (&e.key, &e.value)),
+            Repr::Large(m) => m.get_index(at.get()),
+        };
+        if let Some((name, value)) = found
+            && name.0 == key
+        {
+            return Some(value);
+        }
+        self.remember(key, hash, case_sensitive, at)
+    }
+
+    #[cold]
+    fn remember(
+        &self,
+        key: AvmString<'gc>,
+        hash: NameHash,
+        case_sensitive: bool,
+        at: &Cell<usize>,
+    ) -> Option<&V> {
+        let index = self.index_of(&key, hash.0, case_sensitive)?;
+        at.set(index);
+        self.value_at(index)
     }
 
     /// Gets a mutable reference to the value for the specified property.

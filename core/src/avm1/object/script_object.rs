@@ -14,7 +14,7 @@ use core::{fmt, mem};
 use gc_arena::lock::RefLock;
 use gc_arena::{Collect, DynamicRoot, Gc, GcWeak, Mutation, Rootable};
 use ruffle_macros::istr;
-use std::cell::Ref;
+use std::cell::{Cell, Ref};
 
 use super::super_object::SuperObject;
 
@@ -206,6 +206,23 @@ impl<'gc> Object<'gc> {
             .borrow()
             .properties
             .get_hashed(&name, hash, activation.is_case_sensitive())
+            .map(|property| property.data())
+    }
+
+    /// Like `get_data_hashed`, for one name looked up again and again (see
+    /// `PropertyMap::get_remembered`).
+    #[inline(always)]
+    pub(crate) fn get_data_remembered(
+        self,
+        name: AvmString<'gc>,
+        hash: NameHash,
+        case_sensitive: bool,
+        at: &Cell<usize>,
+    ) -> Option<Value<'gc>> {
+        self.0
+            .borrow()
+            .properties
+            .get_remembered(name, hash, case_sensitive, at)
             .map(|property| property.data())
     }
 
@@ -801,6 +818,25 @@ impl<'gc> Object<'gc> {
             Property::new_stored(value, attributes),
             true,
         );
+    }
+
+    /// Define properties as if before all others, in this order. None of them may exist yet.
+    pub(crate) fn define_first<const N: usize>(
+        self,
+        gc_context: &Mutation<'gc>,
+        properties: [Option<(AvmString<'gc>, Value<'gc>)>; N],
+    ) {
+        let map = &mut self.0.borrow_mut(gc_context).properties;
+        let rest = std::mem::take(map);
+        map.reserve(N + rest.len());
+        for (name, value) in properties.into_iter().flatten() {
+            map.insert(name, Property::new_stored(value, Attribute::empty()), true);
+        }
+        // `iter` goes from the last to the first.
+        let mut rest: Vec<_> = rest.iter().map(|(k, p)| (k, p.clone())).collect();
+        while let Some((name, property)) = rest.pop() {
+            map.insert(name, property, true);
+        }
     }
 
     /// Set the attributes of a given property.

@@ -59,14 +59,10 @@ pub const FAST_TAG_DEPTH: u32 = 1 << 13;
 pub const LAZY_PIPELINES: u32 = 1 << 14;
 /// Library bitmaps draw from one GPU texture per character until a script changes their pixels.
 pub const DROP_BITMAP_PIXELS: u32 = 1 << 15;
-/// Old-style AS2 functions that never mention `arguments` skip building it on each call.
-pub const SKIP_ARGUMENTS: u32 = 1 << 16;
 /// as3corelib's `JSONDecoder` parses natively (see `avm2::corelib_json`).
 pub const NATIVE_JSON: u32 = 1 << 17;
 /// Cached bitmaps are kept while their object is scaled or turned by less than can be seen.
 pub const NEAR_BITMAP_CACHE: u32 = 1 << 18;
-/// AS2 functions that never mention `super` skip building it on each call.
-pub const SKIP_SUPER: u32 = 1 << 19;
 
 /// Every optional optimization (empty without the `inexact` feature).
 #[cfg(feature = "inexact")]
@@ -180,13 +176,6 @@ pub const ALL: &[Optimization] = &[Optimization {
             copy until a script changes it. Should look the same; uses less graphics memory.",
     },
     Optimization {
-        bit: SKIP_ARGUMENTS,
-        key: "skip_arguments",
-        label: "Skip unused function arguments",
-        gives_up: "Older game functions that never mention their arguments list don't build one \
-            when called. A script that reaches it by a name built at run time won't find it.",
-    },
-    Optimization {
         bit: NATIVE_JSON,
         key: "native_json",
         label: "Read game data natively",
@@ -201,14 +190,6 @@ pub const ALL: &[Optimization] = &[Optimization {
         gives_up: "Objects drawn from a kept picture (raindrops on the map, glows) redraw it only \
             once they grow or turn by a quarter of a pixel, not for rounding errors in their \
             movement. Should look the same; much less graphics work.",
-    },
-    Optimization {
-        bit: SKIP_SUPER,
-        key: "skip_super",
-        label: "Skip unused parent class access",
-        gives_up: "Game functions that never mention their parent class (super) don't prepare \
-            access to it when called. A script that reaches it by a name built at run time \
-            won't find it.",
     },
 ];
 #[cfg(not(feature = "inexact"))]

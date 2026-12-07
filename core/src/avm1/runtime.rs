@@ -1,5 +1,5 @@
 use crate::avm1;
-use crate::avm1::activation::{BodyScan, FrameSpec};
+use crate::avm1::activation::FrameSpec;
 use crate::avm1::function::ExecutionReason;
 use crate::avm1::globals::create_globals;
 use crate::avm1::globals::object::broadcast_internal;
@@ -16,6 +16,7 @@ use crate::string::{AvmAtom, AvmString, StringContext};
 use crate::tag_utils::SwfSlice;
 use gc_arena::{Collect, Gc, GcWeak, Mutation};
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::HashMap;
 use swf::avm1::read::Reader;
 use tracing::instrument;
@@ -34,6 +35,11 @@ struct GlobalEnv<'gc> {
     /// System built-ins that we use internally to construct new objects.
     prototypes: avm1::globals::SystemPrototypes<'gc>,
 
+    /// Where `Array` was last found in `_global`, and `prototype` in that (see
+    /// `PropertyMap::get_remembered`).
+    #[collect(require_static)]
+    array_class_at: [Cell<usize>; 2],
+
     /// The mappings between symbol names and constructors registered
     /// with `Object.registerClass()`. This is either case-sensitive or case-insensitive.
     constructor_registry: PropertyMap<'gc, Object<'gc>>,
@@ -45,6 +51,7 @@ impl<'gc> GlobalEnv<'gc> {
         Self {
             global_scope: Gc::new(context.gc(), Scope::from_global_object(globals)),
             prototypes,
+            array_class_at: Default::default(),
             constructor_registry: PropertyMap::new(),
         }
     }
@@ -128,11 +135,6 @@ pub struct Avm1<'gc> {
     /// `avm1::property_decl::define_lazy_proto_properties`.
     lazy_initialized_prototypes: Vec<ObjectWeak<'gc>>,
 
-    /// Function bodies, by address and length, checked for `inexact::SKIP_ARGUMENTS` and
-    /// `inexact::SKIP_SUPER`.
-    #[collect(require_static)]
-    pub(crate) body_scans: HashMap<(usize, usize), BodyScan>,
-
     /// `ConstantPool` actions already turned into interned strings, by the address of their
     /// first string and their string count: frame scripts and clip events run theirs every
     /// time. A hit is checked against the cached strings and encoding, so a different pool at a
@@ -169,7 +171,6 @@ impl<'gc> Avm1<'gc> {
         Self {
             player_version,
             has_pending_removals: false,
-            body_scans: HashMap::new(),
             constant_pools: HashMap::new(),
             constant_pool_tick: 0,
             constant_pool: Gc::new(gc_context, Box::new([])),
@@ -532,6 +533,14 @@ impl<'gc> Avm1<'gc> {
             &self.env_case_sensitive.prototypes
         } else {
             &self.env_case_insensitive.prototypes
+        }
+    }
+
+    pub(crate) fn array_class_at(&self, swf_version: u8) -> &[Cell<usize>; 2] {
+        if Self::is_case_sensitive(swf_version) {
+            &self.env_case_sensitive.array_class_at
+        } else {
+            &self.env_case_insensitive.array_class_at
         }
     }
 
