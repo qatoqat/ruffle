@@ -55,6 +55,7 @@ pub fn chunk_blends<'encoder, 'global: 'encoder>(
     chunk_buffers: &'encoder mut ChunkBuffers,
     draw_encoder: &'encoder mut Scope<'global, wgpu::CommandEncoder>,
     quality: StageQuality,
+    max_samples: u32,
     width: u32,
     height: u32,
     nearest_layer: LayerRef,
@@ -66,6 +67,7 @@ pub fn chunk_blends<'encoder, 'global: 'encoder>(
         chunk_buffers,
         draw_encoder,
         quality,
+        max_samples,
         width,
         height,
         nearest_layer,
@@ -77,6 +79,8 @@ pub fn chunk_blends<'encoder, 'global: 'encoder>(
 struct WgpuCommandHandler<'encoder, 'global: 'encoder> {
     descriptors: &'encoder Descriptors,
     quality: StageQuality,
+    /// Layers get no more samples per pixel than what they are drawn onto.
+    max_samples: u32,
     width: u32,
     height: u32,
     nearest_layer: LayerRef<'encoder>,
@@ -101,6 +105,7 @@ impl<'encoder, 'global: 'encoder> WgpuCommandHandler<'encoder, 'global> {
         chunk_buffers: &'encoder mut ChunkBuffers,
         draw_encoder: &'encoder mut Scope<'global, wgpu::CommandEncoder>,
         quality: StageQuality,
+        max_samples: u32,
         width: u32,
         height: u32,
         nearest_layer: LayerRef<'encoder>,
@@ -116,6 +121,7 @@ impl<'encoder, 'global: 'encoder> WgpuCommandHandler<'encoder, 'global> {
         Self {
             descriptors,
             quality,
+            max_samples,
             width,
             height,
             nearest_layer,
@@ -235,19 +241,20 @@ impl CommandHandler for WgpuCommandHandler<'_, '_> {
             self.nearest_layer
         };
         let blend_type = BlendType::from(blend_mode);
-        // The other blends read the whole target.
-        let area = if let BlendType::Trivial(_) = blend_type {
-            self.layer_area(&mut [&mut commands])
-        } else {
-            Some(Area::whole(self.width, self.height))
+        let area = match blend_type {
+            // These read the whole target.
+            BlendType::Shader(_) => Some(Area::whole(self.width, self.height)),
+            // Where the layer is transparent, these change nothing.
+            _ => self.layer_area(&mut [&mut commands]),
         };
         let Some(area) = area else { return };
-        let surface = Surface::new(
+        let surface = Surface::new_capped(
             self.descriptors,
             self.quality,
             area.width,
             area.height,
             wgpu::TextureFormat::Rgba8Unorm,
+            self.max_samples,
         );
         let clear_color = blend_type.default_color();
         let target = surface.draw_commands(
@@ -333,6 +340,7 @@ impl CommandHandler for WgpuCommandHandler<'_, '_> {
                 };
                 self.result.push(Chunk::Blend {
                     texture: target.take_color_texture(),
+                    area,
                     blend_mode: chunk_blend_mode,
                     needs_stencil: self.mask_state.count > 0,
                 });
@@ -588,12 +596,13 @@ impl CommandHandler for WgpuCommandHandler<'_, '_> {
         let Some(area) = self.layer_area(&mut [&mut maskee_commands, &mut mask_commands]) else {
             return;
         };
-        let surface = Surface::new(
+        let surface = Surface::new_capped(
             self.descriptors,
             self.quality,
             area.width,
             area.height,
             wgpu::TextureFormat::Rgba8Unorm,
+            self.max_samples,
         );
 
         let maskee = surface.draw_commands(

@@ -216,6 +216,7 @@ impl Surface {
             chunk_buffers,
             draw_encoder,
             self.quality,
+            self.sample_count,
             target.width(),
             target.height(),
             match nearest_layer {
@@ -305,6 +306,7 @@ impl Surface {
                 }
                 Chunk::Blend {
                     texture,
+                    area: _,
                     blend_mode: ChunkBlendMode::Shader(shader),
                     needs_stencil,
                 } => {
@@ -341,6 +343,7 @@ impl Surface {
                 }
                 Chunk::Blend {
                     texture,
+                    area,
                     blend_mode: ChunkBlendMode::Complex(blend_mode),
                     needs_stencil,
                 } => {
@@ -359,7 +362,7 @@ impl Surface {
                     };
 
                     let parent_blend_buffer =
-                        parent.update_blend_buffer(descriptors, texture_pool, draw_encoder);
+                        parent.copy_area(area, descriptors, texture_pool, draw_encoder);
 
                     let blend_bind_group =
                         descriptors
@@ -432,6 +435,15 @@ impl Surface {
                     }
 
                     render_pass.set_bind_group(2, &blend_bind_group, &[]);
+                    // The quad fills the viewport.
+                    render_pass.set_viewport(
+                        area.x as f32,
+                        area.y as f32,
+                        area.width as f32,
+                        area.height as f32,
+                        0.0,
+                        1.0,
+                    );
 
                     render_pass.set_vertex_buffer(
                         0,

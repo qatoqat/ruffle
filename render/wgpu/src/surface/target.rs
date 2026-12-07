@@ -2,6 +2,7 @@ use crate::backend::RenderTargetMode;
 use crate::buffer_pool::{AlwaysCompatible, PoolEntry, TexturePool};
 use crate::descriptors::Descriptors;
 use crate::globals::Globals;
+use crate::surface::area::Area;
 use crate::utils::run_copy_pipeline;
 use std::cell::OnceCell;
 use std::sync::Arc;
@@ -464,6 +465,44 @@ impl CommandTarget {
             self.frame_buffer.size(),
         );
         blend_buffer
+    }
+
+    /// A copy of `area` of what was drawn so far, for a blend that reads it.
+    pub fn copy_area(
+        &self,
+        area: Area,
+        descriptors: &Descriptors,
+        pool: &mut TexturePool,
+        encoder: &mut wgpu::CommandEncoder,
+    ) -> BlendBuffer {
+        let size = wgpu::Extent3d {
+            width: area.width,
+            height: area.height,
+            depth_or_array_layers: 1,
+        };
+        let copy = BlendBuffer::new(
+            descriptors,
+            size,
+            self.format,
+            wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            pool,
+        );
+        self.ensure_cleared(encoder);
+        encoder.copy_texture_to_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: self.color_texture(),
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: area.x,
+                    y: area.y,
+                    z: 0,
+                },
+                aspect: Default::default(),
+            },
+            copy.texture().as_image_copy(),
+            size,
+        );
+        copy
     }
 
     pub fn color_view(&self) -> &wgpu::TextureView {

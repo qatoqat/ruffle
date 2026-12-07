@@ -55,8 +55,8 @@ impl Area {
         Some(Self {
             x,
             y,
-            width: (x_max - x).next_multiple_of(STEP).min(width),
-            height: (y_max - y).next_multiple_of(STEP).min(height),
+            width: (x_max - x).next_multiple_of(STEP).min(width - x),
+            height: (y_max - y).next_multiple_of(STEP).min(height - y),
         })
     }
 
@@ -155,6 +155,9 @@ mod tests {
 
     #[test]
     fn layers_stay_inside_the_target() {
+        let mut list = rect(900, 590, 5000.0, 60.0);
+        let area = Area::shrink(&mut [&mut list], 950, 600).unwrap();
+        assert_eq!((area.x + area.width, area.y + area.height), (950, 600));
         let mut list = rect(-50, -50, 5000.0, 60.0);
         let area = Area::shrink(&mut [&mut list], 950, 600).unwrap();
         assert_eq!((area.x, area.y, area.width, area.height), (0, 0, 950, 128));

@@ -1,5 +1,6 @@
 use crate::blend::{ComplexBlend, TrivialBlend};
 use crate::pipelines::Pipelines;
+use crate::surface::area::Area;
 use crate::surface::buffers::{ChunkBufferBuilder, ChunkBuffers, DrawOffsets};
 use crate::surface::mask::MaskState;
 use crate::surface::target::PoolOrArcTexture;
@@ -13,6 +14,8 @@ pub enum Chunk {
     },
     Blend {
         texture: PoolOrArcTexture,
+        /// Where in the target the texture goes.
+        area: Area,
         blend_mode: ChunkBlendMode,
         needs_stencil: bool,
     },
