@@ -511,26 +511,31 @@ impl<'a, 'gc> ScopeRef<'a, 'gc> {
         activation: &mut Activation<'_, 'gc>,
     ) -> Result<(), Error<'gc>> {
         self.touch(&name, activation.strings_ref());
-        let existing = self.existing();
-        let removed = existing
-            .and_then(|o| o.as_display_object())
-            .is_some_and(|o| o.avm1_removed());
+        let mut scope = self;
+        loop {
+            let existing = scope.existing();
+            let removed = existing
+                .and_then(|o| o.as_display_object())
+                .is_some_and(|o| o.avm1_removed());
 
-        if !removed
-            && (self.class() == ScopeClass::Target
-                || existing.is_some_and(|o| o.has_property(activation, name)))
-        {
             // Value found on this object, so overwrite it.
             // Or we've hit the executing movie clip, so create it here.
-            self.locals(activation.gc()).set(name, value, activation)
-        } else if let Some(parent) = self.parent() {
+            if !removed
+                && (scope.class() == ScopeClass::Target
+                    || existing.is_some_and(|o| o.has_property(activation, name)))
+            {
+                break;
+            }
+
             // Traverse the scope chain in search of the value.
-            parent.set(name, value, activation)
-        } else {
-            debug_assert_eq!(self.class(), ScopeClass::Global);
-            // This should only happen for playerglobals; define it on the top level scope.
-            self.locals(activation.gc()).set(name, value, activation)
+            let Some(parent) = scope.parent() else {
+                // This should only happen for playerglobals; define it on the top level scope.
+                debug_assert_eq!(scope.class(), ScopeClass::Global);
+                break;
+            };
+            scope = parent;
         }
+        scope.locals(activation.gc()).set(name, value, activation)
     }
 
     /// Define a named local variable on the scope.
@@ -581,16 +586,13 @@ impl<'a, 'gc> ScopeRef<'a, 'gc> {
     /// Delete a value from scope.
     pub fn delete(self, activation: &mut Activation<'_, 'gc>, name: AvmString<'gc>) -> bool {
         self.touch(&name, activation.strings_ref());
-        if let Some(values) = self.existing()
-            && values.has_property(activation, name)
-        {
-            return values.delete(activation, name);
+        for scope in self.ancestors() {
+            if let Some(values) = scope.existing()
+                && values.has_property(activation, name)
+            {
+                return values.delete(activation, name);
+            }
         }
-
-        if let Some(parent) = self.parent() {
-            return parent.delete(activation, name);
-        }
-
         false
     }
 }
