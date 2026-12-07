@@ -41,6 +41,10 @@ pub struct Movie {
     pub sockets: Vec<(String, String)>,
     /// Font libraries (SWFs) for device text.
     pub fonts: Vec<Vec<u8>>,
+    /// What it saves goes to the browser's storage under names starting with this, or is gone
+    /// with the movie. A scope per server: one server's movie could load another's client into
+    /// itself, and so read what that one saved.
+    pub save_scope: Option<String>,
 }
 
 pub type Renderer = (Box<dyn RenderBackend>, HtmlCanvasElement);
@@ -68,8 +72,6 @@ pub trait Page {
     fn socket(&self, host: &str, port: u16);
     /// The movie opens a URL, in a window of that name.
     fn navigate(&self, url: Url, target: &str);
-    /// Whether what movies save is kept in the browser's storage, or only until the page closes.
-    fn keeps_saves(&self) -> bool;
     /// The least time between two pointer moves the movie gets (ms).
     fn move_interval(&self, held: bool) -> f64;
     /// How much larger than the canvas the movie is drawn.
@@ -78,6 +80,8 @@ pub trait Page {
 
 thread_local! {
     static PAGE: RefCell<Option<Rc<dyn Page>>> = const { RefCell::new(None) };
+    /// `Movie::save_scope` of the movie being started.
+    static SAVE_SCOPE: RefCell<Option<String>> = const { RefCell::new(None) };
     static PLAYING: Cell<Option<RuffleHandle>> = const { Cell::new(None) };
     /// The page the movie believes it is on.
     static MOVIE_PAGE: RefCell<Option<Url>> = const { RefCell::new(None) };
@@ -195,6 +199,10 @@ fn document() -> Option<Document> {
 
 fn player_element() -> Option<HtmlElement> {
     document()?.get_element_by_id("player")?.dyn_into().ok()
+}
+
+pub(crate) fn save_scope() -> Option<String> {
+    SAVE_SCOPE.with(|scope| scope.borrow().clone())
 }
 
 /// Opens a website in a new tab that can't reach this page.
@@ -417,6 +425,7 @@ pub async fn play(movie: Movie, ready: impl FnOnce()) -> Result<(), Box<dyn std:
     let mut data = SwfMovieData::from_data(&movie.data, movie.url, None, None)?;
     data.append_parameters(movie.flashvars);
 
+    SAVE_SCOPE.replace(movie.save_scope);
     let mut config = RuffleInstanceBuilder::new();
     config.set_allow_script_access(true);
     config.set_allow_fullscreen(true);
