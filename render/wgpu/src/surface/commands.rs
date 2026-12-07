@@ -4,6 +4,7 @@ use crate::blend::TrivialBlend;
 use crate::buffer_pool::TexturePool;
 use crate::mesh::{DrawType, as_mesh};
 use crate::surface::Surface;
+use crate::surface::area::Area;
 use crate::surface::buffers::{ChunkBufferBuilder, ChunkBuffers, DrawOffsets, DrawVertices};
 use crate::surface::chunk::{Chunk, ChunkBlendMode, DrawCommand};
 use crate::surface::mask::{MaskMode, MaskState};
@@ -156,6 +157,17 @@ impl<'encoder, 'global: 'encoder> WgpuCommandHandler<'encoder, 'global> {
         result
     }
 
+    /// Where layers drawn over one another go (see `Area::shrink`).
+    fn layer_area(&self, layers: &mut [&mut CommandList]) -> Option<Area> {
+        match self.mask_state.mode {
+            // As part of a mask, a layer's whole quad counts.
+            MaskMode::DrawMaskStencil | MaskMode::ClearMaskStencil => {
+                Some(Area::whole(self.width, self.height))
+            }
+            _ => Area::shrink(layers, self.width, self.height),
+        }
+    }
+
     fn push_command(&mut self, command: DrawCommand) {
         if let Some(existing) = self.current.last_mut()
             && existing.try_merge(&command)
@@ -216,20 +228,27 @@ impl<'encoder, 'global: 'encoder> WgpuCommandHandler<'encoder, 'global> {
 }
 
 impl CommandHandler for WgpuCommandHandler<'_, '_> {
-    fn blend(&mut self, commands: CommandList, blend_mode: RenderBlendMode) {
-        let surface = Surface::new(
-            self.descriptors,
-            self.quality,
-            self.width,
-            self.height,
-            wgpu::TextureFormat::Rgba8Unorm,
-        );
+    fn blend(&mut self, mut commands: CommandList, blend_mode: RenderBlendMode) {
         let target_layer = if let RenderBlendMode::Builtin(BlendMode::Layer) = &blend_mode {
             LayerRef::Current
         } else {
             self.nearest_layer
         };
         let blend_type = BlendType::from(blend_mode);
+        // The other blends read the whole target.
+        let area = if let BlendType::Trivial(_) = blend_type {
+            self.layer_area(&mut [&mut commands])
+        } else {
+            Some(Area::whole(self.width, self.height))
+        };
+        let Some(area) = area else { return };
+        let surface = Surface::new(
+            self.descriptors,
+            self.quality,
+            area.width,
+            area.height,
+            wgpu::TextureFormat::Rgba8Unorm,
+        );
         let clear_color = blend_type.default_color();
         let target = surface.draw_commands(
             RenderTargetMode::FreshWithColor(clear_color),
@@ -258,7 +277,7 @@ impl CommandHandler for WgpuCommandHandler<'_, '_> {
         match blend_type {
             BlendType::Trivial(blend_mode) => {
                 let transform = Transform {
-                    matrix: Matrix::scale(target.width() as f32, target.height() as f32),
+                    matrix: area.matrix(),
                     tz: 0.0,
                     color_transform: Default::default(),
                     perspective_projection: None,
@@ -561,12 +580,19 @@ impl CommandHandler for WgpuCommandHandler<'_, '_> {
         self.push_command(DrawCommand::SetMask(self.mask_state));
     }
 
-    fn render_alpha_mask(&mut self, maskee_commands: CommandList, mask_commands: CommandList) {
+    fn render_alpha_mask(
+        &mut self,
+        mut maskee_commands: CommandList,
+        mut mask_commands: CommandList,
+    ) {
+        let Some(area) = self.layer_area(&mut [&mut maskee_commands, &mut mask_commands]) else {
+            return;
+        };
         let surface = Surface::new(
             self.descriptors,
             self.quality,
-            self.width,
-            self.height,
+            area.width,
+            area.height,
             wgpu::TextureFormat::Rgba8Unorm,
         );
 
@@ -581,7 +607,6 @@ impl CommandHandler for WgpuCommandHandler<'_, '_> {
             self.texture_pool,
         );
         maskee.ensure_cleared(self.draw_encoder);
-        let matrix = Matrix::scale(maskee.width() as f32, maskee.height() as f32);
         let maskee = maskee.take_color_texture();
 
         let mask = surface.draw_commands(
@@ -623,7 +648,7 @@ impl CommandHandler for WgpuCommandHandler<'_, '_> {
 
         self.add_to_current(
             &Transform {
-                matrix,
+                matrix: area.matrix(),
                 tz: 0.0,
                 color_transform: Default::default(),
                 perspective_projection: None,

@@ -227,6 +227,12 @@ fn union_opt(a: Option<Rect>, b: Option<Rect>) -> Option<Rect> {
     Some(union(a?, b?))
 }
 
+/// The bounds (x min, y min, x max, y max) of what the commands draw, with some padding. `None` if
+/// unknown.
+pub fn list_rect(list: &CommandList) -> Option<Rect> {
+    list_bounds(list, &mut hasher())
+}
+
 fn list_bounds(list: &CommandList, h: &mut impl Hasher) -> Option<Rect> {
     h.write_usize(list.commands.len());
     let mut bounds = Some(EMPTY);

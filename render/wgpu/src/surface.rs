@@ -1,3 +1,4 @@
+mod area;
 pub mod buffers;
 mod chunk;
 mod commands;
