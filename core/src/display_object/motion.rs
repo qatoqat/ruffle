@@ -23,7 +23,7 @@ thread_local! {
     /// A frame's length (seconds) for the movie drawn last: how long a glide takes.
     static FRAME: Cell<f64> = const { Cell::new(1.0 / 24.0) };
     /// The clock glides are timed with.
-    static START: std::time::Instant = std::time::Instant::now();
+    static START: web_time::Instant = web_time::Instant::now();
     /// The longest step tweened (twips) for a settled object starting to move.
     static HOP_STEP: Cell<i32> = const { Cell::new(30 * Twips::TWIPS_PER_PIXEL) };
     /// Whether timeline moves glide too (see `set_smooth_frames`).

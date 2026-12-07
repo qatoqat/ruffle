@@ -284,6 +284,8 @@ impl Surface {
                             chunk_buffers,
                             state,
                             needs_stencil,
+                            #[cfg(target_family = "wasm")]
+                            (descriptors.backend == wgpu::Backend::Gl),
                         );
 
                         // A profiler scope per draw costs queries and channel messages for each

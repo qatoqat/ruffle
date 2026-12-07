@@ -212,6 +212,9 @@ pub fn on(bit: u32) -> bool {
 
 /// Sets which optimizations run, as a mask of their bits.
 pub fn set(mask: u32) {
+    // No threads in a browser page: shapes are tessellated when drawn.
+    #[cfg(target_family = "wasm")]
+    let mask = mask & !BACKGROUND_TESSELLATION;
     #[cfg(feature = "inexact")]
     ON.store(mask, std::sync::atomic::Ordering::Relaxed);
     #[cfg(not(feature = "inexact"))]

@@ -154,10 +154,13 @@ pub struct CommandRenderer<'encoder> {
     chunk_buffers: &'encoder ChunkBuffers,
     current_pipeline: Option<&'encoder wgpu::RenderPipeline>,
     current_index_buffer: Option<&'encoder wgpu::Buffer>,
-    /// The vertex buffer set last, and the stencil reference: setting the same again only adds
+    /// The vertex buffer set last and from which offset, and the stencil reference: setting the same again only adds
     /// work to the pass.
-    current_vertices: Option<&'encoder wgpu::Buffer>,
+    current_vertices: Option<(&'encoder wgpu::Buffer, wgpu::BufferAddress)>,
     current_stencil: Option<u32>,
+    /// WebGL has no base vertex.
+    #[cfg(target_family = "wasm")]
+    webgl: bool,
 }
 
 impl<'encoder> CommandRenderer<'encoder> {
@@ -166,6 +169,7 @@ impl<'encoder> CommandRenderer<'encoder> {
         chunk_buffers: &'encoder ChunkBuffers,
         mask_state: &'encoder mut MaskState,
         needs_stencil: bool,
+        #[cfg(target_family = "wasm")] webgl: bool,
     ) -> Self {
         Self {
             pipelines,
@@ -176,6 +180,8 @@ impl<'encoder> CommandRenderer<'encoder> {
             current_index_buffer: None,
             current_vertices: None,
             current_stencil: None,
+            #[cfg(target_family = "wasm")]
+            webgl,
         }
     }
 
@@ -245,9 +251,17 @@ impl<'encoder> CommandRenderer<'encoder> {
             .unwrap_or(&self.chunk_buffers.vertex_buffer);
         // Bound whole: draws differ only in their base vertex, so meshes sharing a buffer need
         // no rebinding (each one adds a command to the pass and to its replay).
-        if self.current_vertices != Some(buffer) {
-            render_pass.set_vertex_buffer(0, buffer.slice(..));
-            self.current_vertices = Some(buffer);
+        let (offset, base_vertex) = (0, draw_offsets.base_vertex);
+        // Without a base vertex, bound from where the draw's vertices start.
+        #[cfg(target_family = "wasm")]
+        let (offset, base_vertex) = if self.webgl {
+            (draw_offsets.vertices.start, 0)
+        } else {
+            (offset, base_vertex)
+        };
+        if self.current_vertices != Some((buffer, offset)) {
+            render_pass.set_vertex_buffer(0, buffer.slice(offset..));
+            self.current_vertices = Some((buffer, offset));
         }
 
         if self.current_index_buffer != Some(&draw_offsets.index_buffer) {
@@ -260,7 +274,7 @@ impl<'encoder> CommandRenderer<'encoder> {
 
         render_pass.draw_indexed(
             draw_offsets.indices.clone(),
-            draw_offsets.base_vertex,
+            base_vertex,
             draw_offsets.instances.clone(),
         );
     }

@@ -15,7 +15,7 @@ use crate::player::Player;
 use crate::string::AvmString;
 use std::cell::RefCell;
 use std::fmt::Write;
-use std::time::Instant;
+use web_time::Instant;
 
 thread_local! {
     /// While tracing: the name prefix traced, when it started, and one line per draw.

@@ -132,7 +132,7 @@ impl<'gc> Graphic<'gc> {
                 }
             }
         }
-        let start = std::time::Instant::now();
+        let start = web_time::Instant::now();
 
         // Tessellate at the current scale
         let (shape, fresh) = data.shape(context.library.frame());
