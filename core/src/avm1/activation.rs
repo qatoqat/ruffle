@@ -25,6 +25,7 @@ use ruffle_macros::istr;
 use std::cell::Cell;
 use std::cmp::min;
 use std::fmt;
+use swf::avm1::opcode::OpCode;
 use swf::avm1::read::Reader;
 use swf::avm1::types::*;
 use swf::extensions::ReadSwfExt;
@@ -565,6 +566,26 @@ impl<'a, 'gc> Activation<'a, 'gc> {
             //Executing beyond the end of a function constitutes an implicit return.
             Ok(FrameControl::Return(ReturnType::Implicit))
         } else {
+            // The commonest actions left, none of which has operands in the code: called by
+            // their opcode, without making an `Action`.
+            if let &[opcode, ref rest @ ..] = reader.get_ref() {
+                macro_rules! direct {
+                    ($($op:ident => $handler:ident,)*) => {
+                        $(if opcode == OpCode::$op as u8 {
+                            *reader.get_mut() = rest;
+                            return self.$handler();
+                        })*
+                    };
+                }
+                direct! {
+                    GetMember => action_get_member,
+                    GetVariable => action_get_variable,
+                    CallMethod => action_call_method,
+                    Return => action_return,
+                    SetMember => action_set_member,
+                    CallFunction => action_call_function,
+                }
+            }
             let action = reader.read_action()?;
 
             match action {
