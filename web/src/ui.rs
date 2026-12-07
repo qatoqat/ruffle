@@ -330,6 +330,9 @@ impl UiBackend for WebUiBackend {
     }
 
     fn load_device_font(&self, query: &FontQuery, register: &mut dyn FnMut(FontDefinition)) {
+        #[cfg(feature = "glacier")]
+        crate::glacier::load_device_font(query, register);
+
         if !self.use_canvas_font_renderer {
             // In case we don't use the canvas font renderer,
             // because fonts must be loaded instantly (no async),

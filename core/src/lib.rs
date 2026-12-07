@@ -1,4 +1,3 @@
-#[macro_use]
 pub use ruffle_common::alloc_hint;
 pub mod background_tessellation;
 #[expect(

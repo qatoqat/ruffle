@@ -207,6 +207,13 @@ impl NavigatorBackend for WebNavigatorBackend {
             return;
         }
 
+        // glacier's page plays servers' movies: none of them runs script in it.
+        #[cfg(feature = "glacier")]
+        if url.scheme() == "javascript" {
+            tracing::warn!("SWF tried to run a script");
+            return;
+        }
+
         // If `allowScriptAccess` is disabled, reject the `javascript:` scheme.
         // Also reject any attempt to open a URL when `target` is a keyword that affects the current tab.
         if !self.allow_script_access {

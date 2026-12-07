@@ -3,22 +3,30 @@
 //!
 //! ```html
 //! <div id="player" data-movie="http://host/client.swf" data-page="http://host/play/"
-//!      data-media="http://host/media/" data-sockets="host:6112=ws://host:8080 ...">
+//!      data-media="http://host/media/" data-sockets="host:6112=ws://host:8080 ..."
+//!      data-fonts="http://host/FontLibrary.swf ..." data-warm="http://host/servers.xml ...">
 //!   <param name="a flashvar" value="its value">
 //! </div>
 //! ```
 //!
 //! `data-page` is the page the movie believes it is on (relative URLs resolve against it),
-//! `data-media` where requests to `media*.clubpenguin.com` go. `?renderer=webgpu` (or another of
-//! `RuffleInstanceBuilder::create_renderer`'s names) picks a renderer.
+//! `data-media` where requests to `media*.clubpenguin.com` go, `data-fonts` font libraries for
+//! device text and `data-warm` files asked for before the movie starts. In the page's address,
+//! `renderer=webgpu` (or another of `RuffleInstanceBuilder::create_renderer`'s names) picks a
+//! renderer and `fps=24` draws movie frames only, without smooth motion between them.
 
 use crate::builder::RuffleInstanceBuilder;
 use crate::{RUFFLE_GLOBAL_PANIC, RuffleHandle};
-use js_sys::{Error as JsError, RegExp};
-use ruffle_core::Color;
+use js_sys::{Error as JsError, RegExp, Uint8Array};
+use ruffle_core::backend::ui::FontDefinition;
+use ruffle_core::font::{FontFileData, FontQuery};
+use ruffle_core::tag_utils::{SwfBytes, SwfSlice};
+use ruffle_core::{Color, swf};
 use ruffle_web_common::JsResult;
+use std::cell::RefCell;
 use wasm_bindgen::prelude::*;
-use web_sys::{AudioBuffer, Document, Element, HtmlElement, PointerEvent};
+use wasm_bindgen_futures::JsFuture;
+use web_sys::{AudioBuffer, Document, Element, HtmlElement, PointerEvent, Response};
 
 /// Scripts' garbage collection (sleep and work factor): glacier's "balanced".
 const GC_PACING: (f64, f64) = (0.25, 0.25);
@@ -121,7 +129,14 @@ pub fn call_external_interface(name: &str, args: Box<[JsValue]>) -> Result<JsVal
         "window.location.href" | "document.location.href" | "top.location.href" => player_element()
             .and_then(|p| p.get_attribute("data-page"))
             .map_or(JsValue::UNDEFINED, JsValue::from),
+        code if code.ends_with("location.search.substring") => JsValue::from(""),
         "isRuffle" => JsValue::TRUE,
+        // The server's own page would run its captcha here. This one can't, and has no token.
+        "triggerCaptcha" | "grecaptchaSubmit" => {
+            show("This server wants a sign-in check, which the web version of Glacier can't do yet.\nUse the desktop version or the server's own page. (Click to close)");
+            JsValue::UNDEFINED
+        }
+        "getCaptchaToken" => JsValue::NULL,
         _ => {
             tracing::debug!("ExternalInterface.call({name})");
             JsValue::UNDEFINED
@@ -137,6 +152,73 @@ pub fn copy_to_audio_buffer_interleaved(buffer: &AudioBuffer, interleaved: &[f32
             .copy_to_channel(&samples, channel as i32)
             .warn_on_error();
     }
+}
+
+async fn download(url: &str) -> Result<Vec<u8>, JsValue> {
+    let window = web_sys::window().ok_or("no window")?;
+    let response: Response = JsFuture::from(window.fetch_with_str(url)).await?.dyn_into()?;
+    if !response.ok() {
+        return Err(format!("HTTP {}", response.status()).into());
+    }
+    Ok(Uint8Array::new(&JsFuture::from(response.array_buffer()?).await?).to_vec())
+}
+
+thread_local! {
+    static FONTS: RefCell<FontLibraries> = RefCell::default();
+}
+
+/// The fonts of the servers' font libraries (SWFs), by lowercase name: inflated here, but each is
+/// parsed only when a text field first asks for it (all of them up front cost ~60 MB of glyphs).
+#[derive(Default)]
+struct FontLibraries(Vec<(String, u16, SwfSlice)>);
+
+impl FontLibraries {
+    fn add(&mut self, library: Vec<u8>) {
+        let Ok(library) = swf::decompress_swf(&library[..]) else {
+            return tracing::warn!("A font library isn't a SWF");
+        };
+        let version = library.header.version();
+        let encoding = swf::SwfStr::encoding_for_version(version);
+        let mut reader = swf::read::Reader::new(&library.data, version);
+        while let Ok((code, length)) = reader.read_tag_code_and_length() {
+            let rest = *reader.get_mut();
+            let Some(body) = rest.get(..length) else { break };
+            *reader.get_mut() = &rest[length..];
+            // DefineFont2/3: id, flags, language, length-prefixed name; 4: id, flags, name, 0.
+            let name = match code {
+                48 | 75 => body.get(5..).zip(body.get(4)).and_then(|(b, &n)| b.get(..usize::from(n))),
+                91 => body.get(3..).and_then(|b| b.split(|&c| c == 0).next()),
+                _ => None,
+            };
+            if let Some(name) = name {
+                let name = swf::SwfStr::from_bytes(name).to_str_lossy(encoding).to_lowercase();
+                // Libraries name fonts `_cpBurbankSmall`; text fields ask for `cpBurbankSmall`.
+                let name = name.trim_end_matches('\0').trim_start_matches('_').to_owned();
+                self.0.push((name, code, SwfSlice::new(SwfBytes::from(body.to_vec()), version)));
+            }
+        }
+    }
+}
+
+/// Registers the font `query` asks for, if a server's font library has it.
+pub fn load_device_font(query: &FontQuery, register: &mut dyn FnMut(FontDefinition)) {
+    FONTS.with(|fonts| {
+        let fonts = fonts.borrow();
+        let wanted = query.lowercase_name.trim_start_matches('_');
+        for (_, code, body) in fonts.0.iter().filter(|(name, ..)| name == wanted) {
+            let mut tag = swf::read::Reader::new(body.data(), body.swf_version());
+            if *code == 91 {
+                if let Ok(swf::Font4 { data: Some(data), is_bold, is_italic, .. }) = tag.read_define_font_4() {
+                    let data = FontFileData::new(data.to_vec());
+                    register(FontDefinition::FontFile { name: query.name.clone(), is_bold, is_italic, data, index: 0 });
+                }
+            } else if let Ok(mut font) = tag.read_define_font_2_ranges(if *code == 48 { 2 } else { 3 }) {
+                font.name = swf::SwfStr::from_utf8_str(&query.name);
+                let encoding = swf::SwfStr::encoding_for_version(body.swf_version());
+                register(FontDefinition::SwfTag(font, encoding, Some(body.clone())));
+            }
+        }
+    });
 }
 
 /// Plays what the page describes.
@@ -171,8 +253,27 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         config.add_socket_proxy(host.to_owned(), port.parse()?, proxy.to_owned());
     }
     let search = window.location().search().into_js_result()?;
-    if let Some(renderer) = search.strip_prefix("?renderer=") {
+    let option = |name: &str| {
+        let options = search.trim_start_matches('?').split('&');
+        options.filter_map(|o| o.split_once('=')).find(|(n, _)| *n == name).map(|(_, value)| value)
+    };
+    if let Some(renderer) = option("renderer") {
         config.set_preferred_renderer(Some(renderer.to_owned()));
+    }
+    let smooth = option("fps") != Some("24");
+
+    for url in data("fonts").unwrap_or_default().split_whitespace() {
+        match download(url).await {
+            Ok(library) => FONTS.with(|fonts| fonts.borrow_mut().add(library)),
+            Err(e) => tracing::warn!("Font library {url}: {e:?}"),
+        }
+    }
+    // The client reads its login address from `servers.xml` once, early on: the connection has to
+    // be open by then, or it goes without.
+    for url in data("warm").unwrap_or_default().split_whitespace() {
+        if let Err(e) = download(url).await {
+            tracing::warn!("{url}: {e:?}");
+        }
     }
 
     let mut flashvars = Vec::new();
@@ -196,6 +297,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         core.set_letterbox_color(Color::from_rgb(0x22A4F3, 255));
         core.set_background_color(Some(Color::from_rgb(0x00529B, 255)));
         core.set_gc_pacing(GC_PACING.0, GC_PACING.1);
+        core.set_smooth_motion(smooth);
+        core.set_still_dancers(false);
         tracing::warn!("Renderer: {}", core.renderer().debug_info());
         core.fetch_root_movie(movie, flashvars, Box::new(|_| {}));
         core.set_is_playing(true);
@@ -220,6 +323,11 @@ fn set_up_page(
             let _ = audio.resume();
         }
     });
+    let close_message = Closure::<dyn FnMut()>::new(|| show(""));
+    window
+        .add_event_listener_with_callback_and_bool("pointerdown", close_message.as_ref().unchecked_ref(), true)
+        .into_js_result()?;
+    close_message.forget();
     let listener = unmute.as_ref().unchecked_ref();
     // Capturing, as the player stops some events from bubbling up.
     for event in ["pointerup", "keydown"] {

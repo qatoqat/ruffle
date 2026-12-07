@@ -1251,8 +1251,10 @@ impl RuffleHandle {
 
             core.tick(FloatDuration::from_millis(dt));
 
-            // Render if the core signals a new frame, or if we resized.
-            if core.needs_render() || new_dimensions.is_some() {
+            // Render if the core signals a new frame, or if we resized, or while things glide
+            // between movie frames (smooth motion).
+            let gliding = core.is_playing() && core.in_motion();
+            if core.needs_render() || new_dimensions.is_some() || gliding {
                 core.render();
             }
         });
