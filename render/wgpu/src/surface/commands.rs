@@ -19,7 +19,7 @@ use ruffle_render::matrix::Matrix;
 use ruffle_render::quality::StageQuality;
 use ruffle_render::transform::Transform;
 use std::mem;
-use swf::{BlendMode, Color, ColorTransform, Twips};
+use swf::{BlendMode, Color, ColorTransform, Fixed8, Twips};
 use wgpu::Backend;
 use wgpu_profiler::Scope;
 
@@ -231,6 +231,21 @@ impl<'encoder, 'global: 'encoder> WgpuCommandHandler<'encoder, 'global> {
                 self.push_command(command_builder(offsets));
             }
         }
+    }
+}
+
+/// Makes white that color as the target stores it, the same as clearing with it: multiplying
+/// rounds to 256ths, which is one off for half of all colors.
+fn exactly(color: Color) -> ColorTransform {
+    ColorTransform {
+        r_multiply: Fixed8::ZERO,
+        g_multiply: Fixed8::ZERO,
+        b_multiply: Fixed8::ZERO,
+        a_multiply: Fixed8::ZERO,
+        r_add: color.r.into(),
+        g_add: color.g.into(),
+        b_add: color.b.into(),
+        a_add: color.a.into(),
     }
 }
 
@@ -502,7 +517,7 @@ impl CommandHandler for WgpuCommandHandler<'_, '_> {
             &Transform {
                 matrix,
                 tz: 0.0,
-                color_transform: ColorTransform::multiply_from(color),
+                color_transform: exactly(color),
                 perspective_projection: None,
             },
             &mut None,
