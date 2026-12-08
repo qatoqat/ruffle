@@ -305,6 +305,10 @@ impl Surface {
                             }
                         }
                     }
+                    // wgpu's GL backend resolves samples only inside the last scissor rect.
+                    if !damage.is_empty() {
+                        render_pass.set_scissor_rect(0, 0, target.width(), target.height());
+                    }
                     drop(render_pass);
                     mask_state = *states.last().expect("a rect at least");
                     commands::recycle_draws(chunk);
