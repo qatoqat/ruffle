@@ -429,7 +429,8 @@ pub async fn play(movie: Movie, ready: impl FnOnce()) -> Result<(), Box<dyn std:
     let mut config = RuffleInstanceBuilder::new();
     config.set_allow_script_access(true);
     config.set_allow_fullscreen(true);
-    config.set_upgrade_to_https(false);
+    // As Ruffle does on the movie's own page.
+    config.set_upgrade_to_https(movie.page.as_ref().is_some_and(|page| page.scheme() == "https"));
     config.set_letterbox("on");
     config.set_log_level("warn");
     config.set_base_url(movie.page.as_ref().map(Url::to_string));
