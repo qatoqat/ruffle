@@ -36,6 +36,7 @@ fn has_bitmap_fill(list: &CommandList) -> bool {
             maskee_commands,
             mask_commands,
         } => has_bitmap_fill(maskee_commands) || has_bitmap_fill(mask_commands),
+        Command::Blend(list, _) => has_bitmap_fill(list),
         _ => false,
     })
 }

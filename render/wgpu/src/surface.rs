@@ -194,6 +194,7 @@ impl Surface {
         damage: &[[u32; 4]],
     ) -> (CommandTarget, bool) {
         let mut resolved_into_frame = false;
+        let opaque = render_target_mode.is_opaque();
         let rects: Vec<Option<[u32; 4]>> = if damage.is_empty() {
             vec![None]
         } else {
@@ -220,6 +221,7 @@ impl Surface {
             self.sample_count,
             target.width(),
             target.height(),
+            opaque,
             match nearest_layer {
                 LayerRef::Current => LayerRef::Parent(&target),
                 layer => layer,

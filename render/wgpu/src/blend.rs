@@ -72,6 +72,9 @@ pub enum TrivialBlend {
     Add,
     Subtract,
     Screen,
+    /// `ComplexBlend::Multiply` onto opaque pixels, where it needs no copy of them:
+    /// `src * dst + dst * (1 - src.a)`.
+    MultiplyOpaque,
 }
 
 impl TrivialBlend {
@@ -91,6 +94,14 @@ impl TrivialBlend {
                 color: wgpu::BlendComponent {
                     src_factor: wgpu::BlendFactor::One,
                     dst_factor: wgpu::BlendFactor::OneMinusSrc,
+                    operation: wgpu::BlendOperation::Add,
+                },
+                alpha: wgpu::BlendComponent::OVER,
+            },
+            TrivialBlend::MultiplyOpaque => wgpu::BlendState {
+                color: wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::Dst,
+                    dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
                     operation: wgpu::BlendOperation::Add,
                 },
                 alpha: wgpu::BlendComponent::OVER,

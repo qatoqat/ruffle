@@ -1562,6 +1562,15 @@ impl RenderTargetMode {
             RenderTargetMode::Persistent { clear, .. } => *clear,
         }
     }
+
+    /// Whether every pixel is opaque before anything is drawn, and so stays.
+    pub fn is_opaque(&self) -> bool {
+        match self {
+            // Only made for opaque frames.
+            RenderTargetMode::Persistent { .. } => true,
+            mode => mode.color().is_some_and(|color| color.a == 1.0),
+        }
+    }
 }
 
 pub struct ActiveFrame {

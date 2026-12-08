@@ -1,5 +1,5 @@
 use crate::backend::RenderTargetMode;
-use crate::blend::BlendType;
+use crate::blend::{BlendType, ComplexBlend};
 use crate::blend::TrivialBlend;
 use crate::buffer_pool::TexturePool;
 use crate::mesh::{DrawType, as_mesh};
@@ -13,7 +13,7 @@ use crate::surface::target::{CommandTarget, PoolOrArcTexture};
 use crate::{Descriptors, PosUvVertex, as_texture};
 use ruffle_render::backend::ShapeHandle;
 use ruffle_render::bitmap::{BitmapHandle, PixelRegion, PixelSnapping};
-use ruffle_render::commands::{CommandHandler, CommandList, RenderBlendMode};
+use ruffle_render::commands::{Command, CommandHandler, CommandList, RenderBlendMode};
 use ruffle_render::lines::{emulate_line, emulate_line_rect};
 use ruffle_render::matrix::Matrix;
 use ruffle_render::quality::StageQuality;
@@ -59,6 +59,7 @@ pub fn chunk_blends<'encoder, 'global: 'encoder>(
     max_samples: u32,
     width: u32,
     height: u32,
+    opaque: bool,
     nearest_layer: LayerRef,
     texture_pool: &'encoder mut TexturePool,
 ) -> Vec<Chunk> {
@@ -71,6 +72,7 @@ pub fn chunk_blends<'encoder, 'global: 'encoder>(
         max_samples,
         width,
         height,
+        opaque,
         nearest_layer,
         texture_pool,
     )
@@ -84,6 +86,8 @@ struct WgpuCommandHandler<'encoder, 'global: 'encoder> {
     max_samples: u32,
     width: u32,
     height: u32,
+    /// Whether the target's pixels are all opaque.
+    opaque: bool,
     nearest_layer: LayerRef<'encoder>,
     staging_belt: &'encoder mut wgpu::util::StagingBelt,
     chunk_buffers: &'encoder mut ChunkBuffers,
@@ -109,6 +113,7 @@ impl<'encoder, 'global: 'encoder> WgpuCommandHandler<'encoder, 'global> {
         max_samples: u32,
         width: u32,
         height: u32,
+        opaque: bool,
         nearest_layer: LayerRef<'encoder>,
         texture_pool: &'encoder mut TexturePool,
     ) -> Self {
@@ -125,6 +130,7 @@ impl<'encoder, 'global: 'encoder> WgpuCommandHandler<'encoder, 'global> {
             max_samples,
             width,
             height,
+            opaque,
             nearest_layer,
             staging_belt,
             chunk_buffers,
@@ -234,6 +240,15 @@ impl<'encoder, 'global: 'encoder> WgpuCommandHandler<'encoder, 'global> {
     }
 }
 
+/// Whether everything is drawn over what is below it: no blends but layers of the same.
+fn is_plain(commands: &CommandList) -> bool {
+    commands.commands.iter().all(|command| match command {
+        Command::RenderShape { .. } | Command::RenderBitmap { .. } => true,
+        Command::Blend(layer, RenderBlendMode::Builtin(BlendMode::Layer)) => is_plain(layer),
+        _ => false,
+    })
+}
+
 /// Makes white that color as the target stores it, the same as clearing with it: multiplying
 /// rounds to 256ths, which is one off for half of all colors.
 fn exactly(color: Color) -> ColorTransform {
@@ -251,6 +266,16 @@ fn exactly(color: Color) -> ColorTransform {
 
 impl CommandHandler for WgpuCommandHandler<'_, '_> {
     fn blend(&mut self, mut commands: CommandList, blend_mode: RenderBlendMode) {
+        // A layer that keeps nothing apart draws the same without one.
+        if matches!(blend_mode, RenderBlendMode::Builtin(BlendMode::Layer))
+            && !matches!(
+                self.mask_state.mode,
+                MaskMode::DrawMaskStencil | MaskMode::ClearMaskStencil
+            )
+            && is_plain(&commands)
+        {
+            return commands.execute(self);
+        }
         let target_layer = if let RenderBlendMode::Builtin(BlendMode::Layer) = &blend_mode {
             LayerRef::Current
         } else {
@@ -305,6 +330,13 @@ impl CommandHandler for WgpuCommandHandler<'_, '_> {
             BlendType::Trivial(TrivialBlend::Normal)
         } else {
             blend_type
+        };
+
+        let blend_type = match blend_type {
+            BlendType::Complex(ComplexBlend::Multiply) if self.opaque => {
+                BlendType::Trivial(TrivialBlend::MultiplyOpaque)
+            }
+            blend_type => blend_type,
         };
 
         match blend_type {

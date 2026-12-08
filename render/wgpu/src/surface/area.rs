@@ -3,10 +3,10 @@
 //! (supersampled) window, took an integrated GPU 92 ms a frame.
 
 use crate::damage::list_rect;
-use ruffle_render::commands::{Command, CommandList};
+use ruffle_render::commands::{Command, CommandList, RenderBlendMode};
 use ruffle_render::matrix::Matrix;
 use ruffle_render::transform::Transform;
-use swf::Twips;
+use swf::{BlendMode, Twips};
 
 /// Layer sizes are rounded up to this, so that pooled textures get reused.
 const STEP: u32 = 128;
@@ -71,8 +71,14 @@ impl Area {
 }
 
 /// Whether the commands draw the same elsewhere: not in perspective, which depends on the middle
-/// of the target, and without blends, which may draw into a layer further out.
+/// of the target, and without blends that use the target or a layer further out.
 pub fn movable(list: &CommandList) -> bool {
+    movable_in(list, false)
+}
+
+/// `layer`: whether the commands are all of a Layer that moves with them, which Alpha and Erase
+/// cut from.
+fn movable_in(list: &CommandList, layer: bool) -> bool {
     let flat = |t: &Transform| t.tz == 0.0 && t.perspective_projection.is_none();
     list.commands.iter().all(|command| match command {
         Command::RenderBitmap { transform, .. } | Command::RenderShape { transform, .. } => {
@@ -82,7 +88,12 @@ pub fn movable(list: &CommandList) -> bool {
             maskee_commands,
             mask_commands,
         } => movable(maskee_commands) && movable(mask_commands),
-        Command::RenderStage3D { .. } | Command::Blend(..) => false,
+        Command::Blend(list, RenderBlendMode::Builtin(mode)) => match mode {
+            BlendMode::Layer => movable_in(list, true),
+            BlendMode::Alpha | BlendMode::Erase => layer && movable(list),
+            _ => movable(list),
+        },
+        Command::RenderStage3D { .. } | Command::Blend(_, RenderBlendMode::Shader(_)) => false,
         Command::DrawRect { .. }
         | Command::DrawLine { .. }
         | Command::DrawLineRect { .. }
@@ -111,6 +122,10 @@ fn move_by(list: &mut CommandList, x: u32, y: u32) {
                 move_by(mask_commands, x, y);
                 continue;
             }
+            Command::Blend(list, _) => {
+                move_by(list, x, y);
+                continue;
+            }
             _ => continue,
         };
         matrix.tx -= Twips::from_pixels_i32(x as i32);
@@ -121,8 +136,8 @@ fn move_by(list: &mut CommandList, x: u32, y: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ruffle_render::commands::{CommandHandler, RenderBlendMode};
-    use swf::{BlendMode, Color};
+    use ruffle_render::commands::CommandHandler;
+    use swf::Color;
 
     /// A list that draws a rect.
     fn rect(x: i32, y: i32, width: f32, height: f32) -> CommandList {
@@ -177,7 +192,28 @@ mod tests {
     }
 
     #[test]
-    fn nested_blends_keep_the_whole_target() {
+    fn nested_blends_move_along() {
+        let blend = |list, mode| {
+            let mut outer = CommandList::new();
+            outer.blend(list, RenderBlendMode::Builtin(mode));
+            outer
+        };
+        let erased = blend(rect(1000, 500, 200.0, 100.0), BlendMode::Erase);
+        for mut list in [
+            blend(rect(1000, 500, 200.0, 100.0), BlendMode::Multiply),
+            blend(erased, BlendMode::Layer),
+        ] {
+            let area = Area::shrink(&mut [&mut list], 3840, 2024).unwrap();
+            assert_eq!((area.width, area.height), (256, 128));
+            while let [Command::Blend(inner, _)] = &list.commands[..] {
+                list = inner.clone();
+            }
+            assert_eq!(position(&list).0 + f64::from(area.x), 1000.0);
+        }
+    }
+
+    #[test]
+    fn what_is_erased_outside_keeps_the_whole_target() {
         let mut list = CommandList::new();
         list.blend(rect(10, 10, 5.0, 5.0), RenderBlendMode::Builtin(BlendMode::Erase));
         let area = Area::shrink(&mut [&mut list], 950, 600).unwrap();
