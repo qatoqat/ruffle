@@ -7,7 +7,9 @@ use swf::{FillStyle, Rectangle, Twips};
 /// Cells across and down.
 const CELLS: usize = 48;
 /// Shapes smaller than this (pixels) both ways hide too little to look at.
-const LEAST: f32 = 150.0;
+const LEAST: f32 = 40.0;
+/// A cell is covered if less than this of it isn't (square pixels): rounding, not a hole.
+const HOLE: f64 = 0.01;
 /// At most this many rectangles, each adding this many cells.
 const RECTS: usize = 6;
 const LEAST_CELLS: usize = CELLS * CELLS / 50;
@@ -46,26 +48,33 @@ impl Solid {
         if !is_opaque(style) {
             return;
         }
-        let mut areas = vec![0.0f32; CELLS * CELLS];
+        // Each triangle's edges add where it begins and ends along each row of cells.
+        let mut areas = vec![0.0f64; (CELLS + 1) * CELLS];
         // In cells from the grid's corner.
         let point = |i: u32| {
             let v = &vertices[i as usize];
-            [(v.x - self.x) / self.width, (v.y - self.y) / self.height]
+            [(v.x - self.x, self.width), (v.y - self.y, self.height)]
+                .map(|(at, cell)| (f64::from(at) / f64::from(cell)).clamp(0.0, CELLS as f64))
         };
         for triangle in indices.chunks_exact(3) {
-            let triangle = [point(triangle[0]), point(triangle[1]), point(triangle[2])];
-            let (top, bottom) = span(&triangle, 1);
-            for row in top..bottom {
-                let band = clip(&clip(&triangle, 1, row as f32, true), 1, (row + 1) as f32, false);
-                let (left, right) = span(&band, 0);
-                for column in left..right {
-                    let part = clip(&clip(&band, 0, column as f32, true), 0, (column + 1) as f32, false);
-                    areas[row * CELLS + column] += area(&part);
-                }
+            let [a, b, c] = [point(triangle[0]), point(triangle[1]), point(triangle[2])];
+            let turn = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+            let [b, c] = if turn < 0.0 { [c, b] } else { [b, c] };
+            for (from, to) in [(a, b), (b, c), (c, a)] {
+                add_edge(&mut areas, from, to);
             }
         }
+        for row in areas.chunks_exact_mut(CELLS + 1) {
+            let mut sum = 0.0;
+            for area in row {
+                sum += *area;
+                *area = sum;
+            }
+        }
+        let areas = areas.chunks_exact(CELLS + 1).flat_map(|row| &row[..CELLS]);
+        let cell = f64::from(self.width) * f64::from(self.height);
         for (covered, area) in self.covered.iter_mut().zip(areas) {
-            if area >= 0.999 {
+            if (1.0 - area) * cell < HOLE {
                 *covered = true;
                 self.any = true;
             }
@@ -109,12 +118,21 @@ impl Solid {
                 sums[row + 1][column + 1] =
                     sums[row][column + 1] + sums[row + 1][column] + usize::from(new[cell]) - sums[row][column];
             }
+            // One more row down, all of these would be there and larger.
+            let goes_on = |column: usize| row + 1 < CELLS && self.covered[(row + 1) * CELLS + column];
             for left in 0..CELLS {
                 let mut height = usize::MAX;
+                let mut ends = false;
+                // The same from one column further left is larger.
+                let beside = if left > 0 { heights[left - 1] } else { 0 };
                 for right in left + 1..=CELLS {
                     height = height.min(heights[right - 1]);
-                    if height == 0 {
+                    if height <= beside {
                         break;
+                    }
+                    ends |= !goes_on(right - 1);
+                    if !ends {
+                        continue;
                     }
                     let (top, bottom) = (row + 1 - height, row + 1);
                     let added = sums[bottom][right] + sums[top][left] - sums[top][right] - sums[bottom][left];
@@ -139,41 +157,44 @@ fn is_opaque(style: &FillStyle) -> bool {
     }
 }
 
-/// The cells along an axis that the polygon reaches.
-fn span(polygon: &[[f32; 2]], axis: usize) -> (usize, usize) {
-    let least = polygon.iter().fold(f32::INFINITY, |least, p| least.min(p[axis]));
-    let most = polygon.iter().fold(f32::NEG_INFINITY, |most, p| most.max(p[axis]));
-    if least >= most {
-        return (0, 0);
+/// Adds to each cell how much of it, less that of the one before, lies right of an edge (less for
+/// edges going down, so that a triangle's edges leave its own area).
+fn add_edge(areas: &mut [f64], from: [f64; 2], to: [f64; 2]) {
+    if from[1] == to[1] {
+        return;
     }
-    (least.max(0.0) as usize, (most.ceil().max(0.0) as usize).min(CELLS))
-}
-
-/// The part of a convex polygon above or below `at` on an axis.
-fn clip(polygon: &[[f32; 2]], axis: usize, at: f32, above: bool) -> Vec<[f32; 2]> {
-    let inside = |p: [f32; 2]| if above { p[axis] >= at } else { p[axis] <= at };
-    let mut out = Vec::with_capacity(polygon.len() + 1);
-    for (i, &to) in polygon.iter().enumerate() {
-        let from = polygon[(i + polygon.len() - 1) % polygon.len()];
-        if inside(from) != inside(to) {
-            let t = (at - from[axis]) / (to[axis] - from[axis]);
-            out.push([from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t]);
-        }
-        if inside(to) {
-            out.push(to);
+    let (sign, from, to) = if from[1] < to[1] { (-1.0, from, to) } else { (1.0, to, from) };
+    let slope = (to[0] - from[0]) / (to[1] - from[1]);
+    let x_at = |y: f64| (from[0] + (y - from[1]) * slope).clamp(0.0, CELLS as f64);
+    for row in from[1] as usize..(to[1].ceil() as usize).min(CELLS) {
+        let (top, bottom) = (from[1].max(row as f64), to[1].min((row + 1) as f64));
+        let (x0, x1) = (x_at(top), x_at(bottom));
+        let (left, right) = (x0.min(x1), x0.max(x1));
+        let height = (bottom - top) * sign;
+        let cells = &mut areas[row * (CELLS + 1)..][..CELLS + 1];
+        // How much lies right of the edge, up to each cell's right side.
+        let mut before = 0.0;
+        let mut cell = left as usize;
+        while cell < CELLS {
+            let end = (cell + 1) as f64;
+            let covered = if right <= end {
+                end - (left + right) / 2.0
+            } else {
+                (end - left) * (end - left) / (2.0 * (right - left))
+            };
+            let here = covered - before;
+            // `cells` holds differences: this cell's part, less what the last one had.
+            cells[cell] += height * here;
+            cells[cell + 1] -= height * here;
+            before = covered;
+            cell += 1;
+            if right <= end {
+                // All cells further right are right of the edge.
+                cells[cell] += height;
+                break;
+            }
         }
     }
-    out
-}
-
-fn area(polygon: &[[f32; 2]]) -> f32 {
-    let twice: f32 = (0..polygon.len())
-        .map(|i| {
-            let ([x0, y0], [x1, y1]) = (polygon[i], polygon[(i + 1) % polygon.len()]);
-            x0 * y1 - x1 * y0
-        })
-        .sum();
-    twice.abs() / 2.0
 }
 
 #[cfg(test)]
@@ -208,6 +229,21 @@ mod tests {
         // Their corner nearest to the long side is inside.
         assert!(rects.iter().all(|&[x0, y0, x1, y1]| x0 >= y1 && x1 <= 480.0 && y0 >= 0.0), "{rects:?}");
         assert!(rects.len() > 1 && (rects[0][2] - rects[0][0]) * (rects[0][3] - rects[0][1]) > 50000.0);
+    }
+
+    #[test]
+    fn a_tiny_hole_is_no_cover() {
+        // All but a triangle of 0.5 square pixels at the middle of the top edge, in a cell of 100.
+        let ring: &[[f32; 2]] = &[
+            [0.0, 0.0], [235.0, 0.0], [0.0, 480.0],
+            [235.0, 0.0], [235.5, 1.0], [0.0, 480.0],
+            [235.5, 1.0], [480.0, 480.0], [0.0, 480.0],
+            [235.5, 1.0], [236.0, 0.0], [480.0, 480.0],
+            [236.0, 0.0], [480.0, 0.0], [480.0, 480.0],
+        ];
+        let rects = solid(&[(Color::RED, ring)]);
+        assert!(!rects.is_empty());
+        assert!(rects.iter().all(|r| r[1] >= 10.0 || r[2] <= 230.0 || r[0] >= 240.0), "{rects:?}");
     }
 
     #[test]

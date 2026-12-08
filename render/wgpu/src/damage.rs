@@ -212,12 +212,26 @@ struct Hidden<'a> {
     /// Tiles per pixel.
     scale: [f32; 2],
     hidden: Vec<bool>,
+    /// What is hidden and where, for `flash_hidden`; only while that shows.
+    places: Option<Vec<(u64, Rect)>>,
 }
 
 impl Hidden<'_> {
     fn in_tiles(&self, r: Rect) -> Rect {
         let [x, y] = self.scale;
         [r[0] * x, r[1] * y, r[2] * x, r[3] * y]
+    }
+
+    /// `range`, which would show in `at`, is hidden.
+    fn hide(&mut self, range: Range<usize>, at: Rect) {
+        if let Some(places) = &mut self.places {
+            let mut h = hasher();
+            self.commands[range.clone()].iter().for_each(|command| {
+                hash_command(command, &mut h);
+            });
+            places.push((h.finish(), at));
+        }
+        self.hidden[range].fill(true);
     }
 
     fn add(&self, command: &Command, tiles: &mut Tiles) {
@@ -233,12 +247,13 @@ impl Hidden<'_> {
         while end > range.start {
             let i = end - 1;
             let Some(&MaskPlace { push, activate, deactivate }) = self.masks.get(&i) else {
-                let bounds = hash_command(&commands[i], &mut NoHash);
-                if bounds.is_some_and(|b| hiding.hide(self.in_tiles(both(b, clip)))) {
-                    self.hidden[i] = true;
-                } else {
-                    self.add(&commands[i], &mut hiding);
-                    self.add(&commands[i], &mut own);
+                let shown = hash_command(&commands[i], &mut NoHash).map(|b| both(b, clip));
+                match shown.filter(|&b| hiding.hide(self.in_tiles(b))) {
+                    Some(at) => self.hide(i..i + 1, at),
+                    None => {
+                        self.add(&commands[i], &mut hiding);
+                        self.add(&commands[i], &mut own);
+                    }
                 }
                 end = i;
                 continue;
@@ -252,7 +267,7 @@ impl Hidden<'_> {
             });
             let inner = bounds.filter(|_| simple).map_or(clip, |b| both(b, clip));
             if simple && hiding.hide(self.in_tiles(inner)) {
-                self.hidden[push..=i].fill(true);
+                self.hide(push..i + 1, inner);
                 continue;
             }
             let inside = self.look(activate + 1..deactivate, inner, hiding);
@@ -281,8 +296,12 @@ pub fn drop_hidden(list: &mut CommandList, width: f32, height: f32) {
         masks,
         scale: [TILES as f32 / width, TILES as f32 / height],
         hidden: vec![false; list.commands.len()],
+        places: FLASHING.load(Relaxed).then(Vec::new),
     };
     look.look(0..list.commands.len(), [0.0, 0.0, width, height], Tiles::NONE);
+    if let Some(places) = look.places {
+        flash_hidden(places);
+    }
     let mut hidden = look.hidden.into_iter();
     let mut count = 0;
     list.commands.retain(|_| {
@@ -329,7 +348,12 @@ fn signature_into(commands: &CommandList, out: &mut Vec<Entry>) {
         drawing: bool,
         draws: FoldHasher<'static>,
         value: u64,
+        /// What the masks outside let through, and this one's draws: no more than both shows.
+        clip: Rect,
+        bounds: Option<Rect>,
     }
+    const ALL: Rect = [f32::NEG_INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::INFINITY];
+    let mut clip = ALL;
     let mut masks: Vec<Mask> = Vec::new();
     let mut context = 0u64;
     let mix = |a: u64, b: u64, c: u64| {
@@ -342,6 +366,7 @@ fn signature_into(commands: &CommandList, out: &mut Vec<Entry>) {
             let mut h = hasher();
             let bounds = hash_command(command, &mut h);
             let own = h.finish();
+            let shown = bounds.map(|b| both(b, clip)).map(|b| if b[0] < b[2] && b[1] < b[3] { b } else { EMPTY });
             let key = {
                 let mut k = hasher();
                 k.write_u128(pair(own, context));
@@ -354,7 +379,11 @@ fn signature_into(commands: &CommandList, out: &mut Vec<Entry>) {
                         drawing: true,
                         draws: hasher(),
                         value: 0,
+                        clip,
+                        bounds: Some(EMPTY),
                     });
+                    // What draws a mask isn't clipped here: it is kept anyway.
+                    clip = ALL;
                     context = mix(context, 1, masks.len() as u64);
                 }
                 Command::ActivateMask | Command::DeactivateMask => {
@@ -363,17 +392,26 @@ fn signature_into(commands: &CommandList, out: &mut Vec<Entry>) {
                         if !m.drawing {
                             m.value = m.draws.finish();
                         }
+                        clip = match m.bounds {
+                            Some(bounds) if !m.drawing => both(bounds, m.clip),
+                            _ => m.clip,
+                        };
                         context = mix(m.outer, 2 + m.drawing as u64, m.value);
                     }
                 }
                 Command::PopMask => {
                     if let Some(m) = masks.pop() {
-                        context = m.outer;
+                        (context, clip) = (m.outer, m.clip);
+                        // A mask in a mask: anything could show.
+                        if let Some(outside) = masks.last_mut().filter(|outside| outside.drawing) {
+                            outside.bounds = None;
+                        }
                     }
                 }
                 _ => {
                     if let Some(m) = masks.last_mut().filter(|m| m.drawing) {
                         m.draws.write_u64(own);
+                        m.bounds = union_opt(m.bounds, bounds);
                     }
                 }
             }
@@ -384,7 +422,7 @@ fn signature_into(commands: &CommandList, out: &mut Vec<Entry>) {
                     | Command::DeactivateMask
                     | Command::PopMask
             ) || masks.last().is_some_and(|m| m.drawing);
-            Entry { key, bounds, keep }
+            Entry { key, bounds: if keep { bounds } else { shown }, keep }
         });
     out.extend(entries);
 }
@@ -919,9 +957,17 @@ pub(crate) fn count_skipped() {
     SKIPPED.fetch_add(1, Relaxed);
 }
 
-/// A redrawn part (x, y, width, height), whether it was the whole target, and for how many more
-/// frames to show it.
-type Flash = ([u32; 4], bool, u32);
+/// What happened to a part of the target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Redraw {
+    /// Something changed there, hidden behind something else (see `drop_hidden`).
+    Skipped,
+    Part,
+    Whole,
+}
+
+/// A part (x, y, width, height), what happened to it, and for how many more frames to show it.
+type Flash = ([u32; 4], Redraw, u32);
 
 static FLASHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static FLASHES: std::sync::Mutex<Vec<Flash>> = std::sync::Mutex::new(Vec::new());
@@ -978,15 +1024,30 @@ pub fn flashing() -> bool {
     FLASHING.load(Relaxed)
 }
 
-/// What was redrawn in the last frames: each part and whether it was the whole target. A frontend
+/// What was redrawn in the last frames: and how. A frontend
 /// showing them must present frames until there are none.
-pub fn flashes() -> Vec<([u32; 4], bool)> {
+pub fn flashes() -> Vec<([u32; 4], Redraw)> {
     let flashes = FLASHES.lock().expect("flashes lock");
-    let mut parts: Vec<_> = flashes.iter().map(|&(part, whole, _)| (part, whole)).collect();
+    let mut parts: Vec<_> = flashes.iter().map(|&(part, redraw, _)| (part, redraw)).collect();
     // The same part redrawn again is shown once.
     parts.sort_unstable();
     parts.dedup();
     parts
+}
+
+/// Shows where something hidden changed: `places` (with what is there) not in the last frame's.
+fn flash_hidden(places: Vec<(u64, Rect)>) {
+    static LAST: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
+    let mut last = LAST.lock().expect("hidden lock");
+    let mut keys: Vec<u64> = places.iter().map(|place| place.0).collect();
+    keys.sort_unstable();
+    let changed = places.into_iter().filter(|(key, r)| last.binary_search(key).is_err() && r[0] < r[2] && r[1] < r[3]);
+    let changed = changed.map(|(_, r)| {
+        let [x, y] = [r[0] as u32, r[1] as u32];
+        ([x, y, r[2].ceil() as u32 - x, r[3].ceil() as u32 - y], Redraw::Skipped, FLASH_FRAMES)
+    });
+    FLASHES.lock().expect("flashes lock").extend(changed);
+    *last = keys;
 }
 
 /// `parts`: what changed, also when all is redrawn for it.
@@ -1002,12 +1063,12 @@ fn flash(damage: &Damage, parts: &[[u32; 4]], width: u32, height: u32) {
     match damage {
         Damage::None => {}
         Damage::Full => {
-            flashes.push(([0, 0, width, height], true, FLASH_FRAMES));
+            flashes.push(([0, 0, width, height], Redraw::Whole, FLASH_FRAMES));
             let parts = parts.iter().map(|r| [r[0], r[1], r[2] - r[0], r[3] - r[1]]);
-            flashes.extend(parts.map(|part| (part, false, FLASH_FRAMES)));
+            flashes.extend(parts.map(|part| (part, Redraw::Part, FLASH_FRAMES)));
         }
         Damage::Rects(parts) | Damage::Scattered(parts) => {
-            flashes.extend(parts.iter().map(|&part| (part, false, FLASH_FRAMES)));
+            flashes.extend(parts.iter().map(|&part| (part, Redraw::Part, FLASH_FRAMES)));
         }
     }
 }
@@ -1108,7 +1169,19 @@ impl State {
                 }
                 damage
             }
-            _ => Damage::Full,
+            prev => {
+                let why = if self.frames >= FULL_EVERY {
+                    "safety, now and then"
+                } else if prev.is_none() || self.force {
+                    "a new size or quality, or a missed frame"
+                } else if self.key != Some(key) {
+                    "a new canvas or background"
+                } else {
+                    "a see-through background, or partial redraw being off"
+                };
+                why.clone_into(&mut WHY_WHOLE.lock().expect("why lock"));
+                Damage::Full
+            }
         };
         self.force = false;
         self.key = Some(key);
@@ -1124,10 +1197,8 @@ impl State {
         match damage {
             Damage::Full => STATS[0].fetch_add(1, Relaxed),
             Damage::Rects(ref rects) | Damage::Scattered(ref rects) => {
-                let area: u64 = rects
-                    .iter()
-                    .map(|r| u64::from(r[2]) * u64::from(r[3]))
-                    .sum();
+                let parts: Vec<_> = rects.iter().map(|r| [r[0], r[1], r[0] + r[2], r[1] + r[3]]).collect();
+                let area = covered(&parts, width, height);
                 STATS[3].fetch_add(
                     area * 1000 / (u64::from(width) * u64::from(height)),
                     Relaxed,
@@ -1451,6 +1522,8 @@ mod tests {
         assert_ne!(a[3].key, b[3].key);
         assert!(a[1].keep && a[5].keep && !a[3].keep);
         assert_eq!(a[3].key, signature(&list(swf::Color::RED))[3].key);
+        // What is masked shows only in the mask.
+        assert_eq!(a[3].bounds, a[1].bounds);
     }
 
     #[test]
