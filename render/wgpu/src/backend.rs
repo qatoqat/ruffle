@@ -1031,7 +1031,6 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
         }
 
         let texture = as_texture(handle);
-        texture.touch();
         let bitmap = bitmap.to_rgba();
         self.descriptors.queue.write_texture(
             wgpu::TexelCopyTextureInfo {

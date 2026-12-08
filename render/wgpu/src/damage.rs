@@ -695,7 +695,11 @@ pub fn toggle_flashes() {
 /// showing them must present frames until there are none.
 pub fn flashes() -> Vec<([u32; 4], bool)> {
     let flashes = FLASHES.lock().expect("flashes lock");
-    flashes.iter().map(|&(part, whole, _)| (part, whole)).collect()
+    let mut parts: Vec<_> = flashes.iter().map(|&(part, whole, _)| (part, whole)).collect();
+    // The same part redrawn again is shown once.
+    parts.sort_unstable();
+    parts.dedup();
+    parts
 }
 
 fn flash(damage: &Damage, width: u32, height: u32) {
@@ -731,7 +735,7 @@ pub struct State {
     flags: Option<(bool, bool)>,
 }
 
-/// Frames between whole redraws, in case.
+/// Frames redrawn in part between whole redraws, in case.
 const FULL_EVERY: u32 = 600;
 
 impl State {
@@ -794,7 +798,6 @@ impl State {
         let mut cur = std::mem::take(&mut self.spare);
         signature_into(commands, &mut cur);
         let key = (key, width, height);
-        self.frames = self.frames.wrapping_add(1);
         let off = self.flags().0;
         let damage = match &self.prev {
             Some(prev)
@@ -802,7 +805,7 @@ impl State {
                     && !off
                     && opaque
                     && self.key == Some(key)
-                    && !self.frames.is_multiple_of(FULL_EVERY) =>
+                    && self.frames < FULL_EVERY =>
             {
                 diff_in(&mut self.scratch, prev, &cur, width, height)
             }
@@ -812,6 +815,11 @@ impl State {
         self.key = Some(key);
         self.spare = self.prev.replace(cur).unwrap_or_default();
         flash(&damage, width, height);
+        self.frames = match damage {
+            Damage::Full => 0,
+            Damage::None => self.frames,
+            Damage::Rects(_) | Damage::Scattered(_) => self.frames + 1,
+        };
         match damage {
             Damage::Full => STATS[0].fetch_add(1, Relaxed),
             Damage::Rects(ref rects) | Damage::Scattered(ref rects) => {

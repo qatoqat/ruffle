@@ -117,9 +117,9 @@ pub trait RenderBackend: Any {
         region: PixelRegion,
     ) -> Result<(), Error>;
 
-    /// Like `update_texture`, for a region nothing drawn so far this frame reads (a texture
-    /// filled piece by piece, such as a glyph atlas): no need to finish the draws recorded
-    /// before it first. `bitmap` holds only the region's pixels.
+    /// Like `update_texture`, for a region nothing was ever drawn from (a texture filled piece by
+    /// piece, such as a glyph atlas): no need to finish the draws recorded before it first, and
+    /// what was drawn from the rest stays as it is. `bitmap` holds only the region's pixels.
     fn update_texture_unread(
         &mut self,
         _handle: &BitmapHandle,

@@ -104,8 +104,9 @@ pub fn enabled() -> bool {
 
 /// Subpixel steps a glyph's position is kept to, per pixel.
 const STEPS: f32 = 4.0;
-/// Rasterizations kept per glyph (a glyph usually shows at one or two sizes and positions).
-const KEPT: usize = 8;
+/// Rasterizations kept per glyph. Each text size on screen can take one per step: a page of text
+/// and a window over it have five sizes or more, and too few kept were made anew every frame.
+const KEPT: usize = 64;
 /// Coverage is raised to this power, so thin stems keep their weight (as text renderers'
 /// gamma or stem darkening does).
 const CONTRAST: f32 = 0.8;
@@ -161,7 +162,9 @@ impl RasterCache {
         // Glyphs from an atlas that has since started over are gone.
         self.0.retain(|g| g.generation == generation);
         if let Some(i) = self.0.iter().position(|g| g.key == key) {
-            return self.0.get(i);
+            // The least recently used go first.
+            self.0[i..].rotate_left(1);
+            return self.0.last();
         }
         if self.1.contains(&key) {
             return None;
