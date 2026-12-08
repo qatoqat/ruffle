@@ -66,6 +66,26 @@ pub struct ExternalNavigatorBackend<F: FutureSpawner<Error>, I: NavigatorInterfa
     interface: I,
 }
 
+/// Certificate authorities to trust in place of the platform's own check, which on Android needs
+/// the app's Java side.
+#[cfg(feature = "rustls-tls")]
+static TLS_ROOTS: std::sync::OnceLock<Vec<reqwest::Certificate>> = std::sync::OnceLock::new();
+
+/// Sets them for all clients made from now on. Once.
+#[cfg(feature = "rustls-tls")]
+pub fn set_tls_roots(roots: Vec<reqwest::Certificate>) {
+    let _ = TLS_ROOTS.set(roots);
+}
+
+/// `builder`, trusting what `set_tls_roots` was given.
+#[cfg(feature = "rustls-tls")]
+pub fn with_tls_roots(builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
+    match TLS_ROOTS.get() {
+        Some(roots) => builder.tls_certs_only(roots.iter().cloned()),
+        None => builder,
+    }
+}
+
 impl<F: FutureSpawner<Error>, I: NavigatorInterface> ExternalNavigatorBackend<F, I> {
     /// Construct a navigator backend with fetch and async capability.
     #[expect(clippy::too_many_arguments)]
@@ -113,6 +133,8 @@ impl<F: FutureSpawner<Error>, I: NavigatorInterface> ExternalNavigatorBackend<F,
             }
         }
 
+        #[cfg(feature = "rustls-tls")]
+        let builder = with_tls_roots(builder);
         let client = builder.build().ok().map(Rc::new);
 
         // Force replace the last segment with empty. //
