@@ -501,6 +501,8 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
         self.viewport_scale_factor = dimensions.scale_factor;
         self.texture_pool = TexturePool::new();
         self.damage.invalidate();
+        // Of the old size.
+        self.damage.drop_msaa();
     }
 
     fn create_context3d(
@@ -1515,7 +1517,12 @@ async fn request_device(
             label: None,
             required_features: features,
             required_limits: limits,
-            memory_hints: Default::default(),
+            // A phone's graphics memory is its RAM: small blocks rather than 128 MB and up.
+            memory_hints: if cfg!(target_os = "android") {
+                wgpu::MemoryHints::MemoryUsage
+            } else {
+                wgpu::MemoryHints::default()
+            },
             trace: wgpu::Trace::Off,
             experimental_features: wgpu::ExperimentalFeatures::disabled(),
         })

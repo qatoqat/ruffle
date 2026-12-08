@@ -1191,6 +1191,11 @@ impl State {
         self.force = true;
     }
 
+    /// Lets go of the kept multisampled texture.
+    pub fn drop_msaa(&mut self) {
+        self.msaa = None;
+    }
+
     pub fn verifying(&mut self) -> bool {
         self.flags().1
     }
