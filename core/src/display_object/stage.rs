@@ -113,6 +113,8 @@ pub struct StageData<'gc> {
 
     /// What the letterbox bars are filled with.
     letterbox_color: Cell<Color>,
+    /// How much of the movie to leave out at each edge, as a share of its width and height.
+    crop: Cell<f64>,
 
     /// The quality settings of the stage.
     quality: Cell<StageQuality>,
@@ -170,6 +172,7 @@ impl<'gc> Stage<'gc> {
                 background_color: Cell::new(None),
                 letterbox: Cell::new(Letterbox::Fullscreen),
                 letterbox_color: Cell::new(Color::BLACK),
+                crop: Cell::new(0.0),
                 // This is updated when we set the root movie
                 movie_size: Cell::new((0, 0)),
                 quality: Default::default(),
@@ -232,6 +235,12 @@ impl<'gc> Stage<'gc> {
 
     pub fn set_letterbox(self, letterbox: Letterbox) {
         self.0.letterbox.set(letterbox)
+    }
+
+    /// Shows the movie larger, without this share of it at each edge (`StageScaleMode::ShowAll`).
+    /// Returns whether that changed; the matrices must be built then.
+    pub fn set_crop(self, crop: f64) -> bool {
+        self.0.crop.replace(crop) != crop
     }
 
     pub fn set_letterbox_color(self, color: Color) {
@@ -540,7 +549,7 @@ impl<'gc> Stage<'gc> {
                     viewport_height / movie_height
                 } else {
                     viewport_width / movie_width
-                };
+                } / (1.0 - 2.0 * self.0.crop.get());
                 (scale, scale)
             }
             StageScaleMode::NoBorder => {
@@ -690,10 +699,17 @@ impl<'gc> Stage<'gc> {
         let (movie_width, movie_height) = self.0.movie_size.get();
         let movie_width = movie_width as f32 * letterbox_matrix.a;
         let movie_height = movie_height as f32 * letterbox_matrix.d;
+        // Cropped edges are under the bars.
+        let crop = match self.0.scale_mode.get() {
+            StageScaleMode::ShowAll => self.0.crop.get() as f32,
+            _ => 0.0,
+        };
+        let (crop_x, crop_y) = (movie_width * crop, movie_height * crop);
+        let (movie_width, movie_height) = (movie_width - 2.0 * crop_x, movie_height - 2.0 * crop_y);
 
-        let margin_left = letterbox_matrix.tx.to_pixels() as f32;
+        let margin_left = letterbox_matrix.tx.to_pixels() as f32 + crop_x;
         let margin_right = viewport_width - movie_width - margin_left;
-        let margin_top = letterbox_matrix.ty.to_pixels() as f32;
+        let margin_top = letterbox_matrix.ty.to_pixels() as f32 + crop_y;
         let margin_bottom = viewport_height - movie_height - margin_top;
 
         // Letterboxing only occurs in `StageScaleMode::ShowAll`, and they would only appear on the top+bottom or left+right.

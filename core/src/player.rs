@@ -1115,6 +1115,16 @@ impl Player {
         self.mutate_with_update_context(|context| context.stage.set_letterbox_color(color))
     }
 
+    /// Shows the movie larger, without this share of it at each edge.
+    pub fn set_stage_crop(&mut self, crop: f64) {
+        self.mutate_with_update_context(|context| {
+            let stage = context.stage;
+            if stage.set_crop(crop) {
+                stage.build_matrices(context);
+            }
+        });
+    }
+
     pub fn movie_width(&mut self) -> u32 {
         self.mutate_with_update_context(|context| context.stage.movie_size().0)
     }
