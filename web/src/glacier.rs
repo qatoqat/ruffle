@@ -506,10 +506,17 @@ fn set_up_page(window: &web_sys::Window, element: &Element) -> Result<(), Box<dy
         .into_js_result()?;
     no_menu.forget();
 
+    // The page's own keys work wherever on it the focus is (the browser has others on them), and
+    // give it back to the game. With Ctrl and such they stay the browser's.
     let key = Closure::<dyn FnMut(KeyboardEvent)>::new(move |event: KeyboardEvent| {
-        if PLAYING.get().is_some_and(|ruffle| ruffle.has_focus()) && page().is_some_and(|page| page.key(&event)) {
+        let plain = !(event.ctrl_key() || event.alt_key() || event.meta_key() || event.shift_key());
+        let Some(ruffle) = PLAYING.get().filter(|_| plain) else { return };
+        if page().is_some_and(|page| page.key(&event)) {
             event.prevent_default();
             event.stop_immediate_propagation();
+            if let Some(game) = player_element().filter(|_| !ruffle.has_focus()) {
+                let _ = game.focus();
+            }
         }
     });
     window
