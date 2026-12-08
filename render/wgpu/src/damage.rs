@@ -687,8 +687,12 @@ static FLASHES: std::sync::Mutex<Vec<Flash>> = std::sync::Mutex::new(Vec::new())
 const FLASH_FRAMES: u32 = 30;
 
 /// Switches remembering what was redrawn lately, for a frontend to show.
-pub fn toggle_flashes() {
-    FLASHING.fetch_xor(true, Relaxed);
+pub fn set_flashing(on: bool) {
+    FLASHING.store(on, Relaxed);
+}
+
+pub fn flashing() -> bool {
+    FLASHING.load(Relaxed)
 }
 
 /// What was redrawn in the last frames: each part and whether it was the whole target. A frontend
