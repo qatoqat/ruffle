@@ -20,6 +20,8 @@ pub struct Mesh {
     pub stamp: u64,
     /// The vertices' bounds (x min, y min, x max, y max), if any.
     pub bounds: Option<[f32; 4]>,
+    /// Parts known to hide what is behind them (see `ruffle_render::solid`).
+    pub solid: Vec<[f32; 4]>,
 }
 
 impl ShapeHandleImpl for Mesh {}

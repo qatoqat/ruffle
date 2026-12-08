@@ -64,6 +64,10 @@ pub const NATIVE_JSON: u32 = 1 << 17;
 /// Cached bitmaps are kept while their object is scaled or turned by less than can be seen.
 pub const NEAR_BITMAP_CACHE: u32 = 1 << 18;
 
+/// What is drawn entirely behind something solid is left out (`ruffle_core` only defines the flag;
+/// see `ruffle_render_wgpu::damage::SKIP_HIDDEN`).
+pub const SKIP_HIDDEN: u32 = 1 << 19;
+
 /// Every optional optimization (empty without the `inexact` feature).
 #[cfg(feature = "inexact")]
 pub const ALL: &[Optimization] = &[Optimization {
@@ -109,8 +113,8 @@ pub const ALL: &[Optimization] = &[Optimization {
     bit: PARTIAL_REDRAW,
     key: "partial_redraw",
     label: "Redraw only what changed",
-    gives_up: "Each frame redraws only the part of the screen that changed since the last one \
-        (only while supersampling). Should look the same; a missed change would leave a stale \
+    gives_up: "Each frame redraws only the part of the screen that changed since the last one. \
+        Should look the same; a missed change would leave a stale \
         patch until the next full redraw, at most a few seconds later.",
 }, Optimization {
         bit: NO_MSAA_SUPERSAMPLED,
@@ -190,6 +194,13 @@ pub const ALL: &[Optimization] = &[Optimization {
         gives_up: "Objects drawn from a kept picture (raindrops on the map, glows) redraw it only \
             once they grow or turn by a quarter of a pixel, not for rounding errors in their \
             movement. Should look the same; much less graphics work.",
+    },
+    Optimization {
+        bit: SKIP_HIDDEN,
+        key: "skip_hidden",
+        label: "Skip what is hidden",
+        gives_up: "Things entirely behind something solid (the room behind the map or a catalogue) \
+            aren't drawn. Should look the same; less graphics work.",
     },
 ];
 #[cfg(not(feature = "inexact"))]

@@ -1,4 +1,5 @@
 use crate::bitmap::BitmapSource;
+use crate::solid::{self, Solid};
 use crate::shape_utils::{DistilledShape, DrawCommand, DrawPath, GradientType};
 use indexmap::IndexSet;
 use lyon::path::Path;
@@ -54,6 +55,7 @@ impl ShapeTessellator {
         self.mesh = Vec::new();
         self.gradients = IndexSet::new();
         self.lyon_mesh = VertexBuffers::new();
+        let mut solid = Solid::new(&shape.shape_bounds);
 
         for path in shape.paths {
             let (fill_style, lyon_path, next_is_stroke) = match &path {
@@ -160,6 +162,7 @@ impl ShapeTessellator {
             }
             self.is_stroke = next_is_stroke;
 
+            let (is_fill, first) = (matches!(path, DrawPath::Fill { .. }), self.lyon_mesh.indices.len());
             let mut buffers_builder =
                 BuffersBuilder::new(&mut self.lyon_mesh, RuffleVertexCtor { color });
             let result = match path {
@@ -225,6 +228,9 @@ impl ShapeTessellator {
             };
             match result {
                 Ok(_) => {
+                    if let Some(solid) = solid.as_mut().filter(|_| is_fill) {
+                        solid.add(fill_style, &self.lyon_mesh.vertices, &self.lyon_mesh.indices[first..]);
+                    }
                     if needs_flush {
                         // Non-solid color fills are isolated draw calls; flush immediately.
                         self.flush_draw(draw);
@@ -244,6 +250,7 @@ impl ShapeTessellator {
         Mesh {
             draws: std::mem::take(&mut self.mesh),
             gradients: std::mem::take(&mut self.gradients).into_iter().collect(),
+            solid: solid.map_or(Vec::new(), |solid| solid.rects()),
         }
     }
 
@@ -276,6 +283,8 @@ impl Default for ShapeTessellator {
 pub struct Mesh {
     pub draws: Vec<Draw>,
     pub gradients: Vec<Gradient>,
+    /// Parts known to hide what is behind them (see `solid`).
+    pub solid: Vec<solid::Rect>,
 }
 
 pub struct Draw {

@@ -343,6 +343,7 @@ impl<T: RenderTarget> WgpuRenderBackend<T> {
             .map(|gradient| self.gradients.place(&self.descriptors, gradient))
             .collect();
 
+        let solid = lyon_mesh.solid;
         let mut bounds: Option<[f32; 4]> = None;
         for v in lyon_mesh.draws.iter().flat_map(|d| &d.vertices) {
             let b = bounds.get_or_insert([v.x, v.y, v.x, v.y]);
@@ -388,6 +389,7 @@ impl<T: RenderTarget> WgpuRenderBackend<T> {
             .collect();
 
         Mesh {
+            solid,
             draws,
             vertex_buffer,
             index_buffer,
@@ -615,6 +617,10 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
     ) {
         ruffle_render::recycle::end_frame();
         crate::damage::drop_transparent(&mut commands);
+        // Checks compare with a frame that has the hidden things too.
+        let mut whole = self.damage.verifying().then(|| commands.clone());
+        let size = self.surface.size();
+        crate::damage::drop_hidden(&mut commands, size.width as f32, size.height as f32);
         if self.shape_tessellator.is_some() {
             self.tessellator_idle_frames += 1;
             if self.tessellator_idle_frames > TESSELLATOR_IDLE_FRAMES {
@@ -789,9 +795,8 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
                     &[],
                 ),
                 crate::damage::Damage::Scattered(parts) => {
-                    let verifying = self.damage.verifying();
                     let commands = crate::damage::scatter(
-                        commands_for_cull(commands, &mut verify, &resolved, &parts, verifying),
+                        commands_for_cull(commands, &mut verify, &resolved, &parts, whole.take()),
                         self.damage.entries(),
                         &parts,
                         clear,
@@ -814,8 +819,7 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
                     );
                 }
                 crate::damage::Damage::Rects(rects) => {
-                    let verifying = self.damage.verifying();
-                    let mut commands = crate::damage::cull(commands_for_cull(commands, &mut verify, &resolved, &rects, verifying), self.damage.entries(), &rects);
+                    let mut commands = crate::damage::cull(commands_for_cull(commands, &mut verify, &resolved, &rects, whole.take()), self.damage.entries(), &rects);
                     // The background, exactly as clearing gives it (the color is opaque).
                     commands.commands.insert(
                         0,
@@ -1513,17 +1517,17 @@ async fn request_device(
         .await
 }
 
-/// `commands`, keeping a copy in `verify` (with the frame and damage) when checking partial
+/// `commands`, keeping the `whole` frame's in `verify` (with the frame and damage) when checking partial
 /// redraw.
 fn commands_for_cull(
     commands: CommandList,
     verify: &mut Option<(CommandList, wgpu::Texture, Vec<[u32; 4]>)>,
     resolved: &wgpu::Texture,
     rects: &[[u32; 4]],
-    verifying: bool,
+    whole: Option<CommandList>,
 ) -> CommandList {
-    if verifying {
-        *verify = Some((commands.clone(), resolved.clone(), rects.to_vec()));
+    if let Some(whole) = whole {
+        *verify = Some((whole, resolved.clone(), rects.to_vec()));
     }
     commands
 }

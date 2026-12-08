@@ -13,7 +13,9 @@ use foldhash::fast::{FixedState, FoldHasher};
 use ruffle_render::commands::{Command, CommandList, RenderBlendMode};
 use ruffle_render::matrix::Matrix;
 use ruffle_render::transform::Transform;
+use std::collections::HashMap;
 use std::hash::{BuildHasher, Hash, Hasher};
+use std::ops::Range;
 use swf::{Color, Twips};
 
 /// The signature's hasher: foldhash mixes 16 bytes per multiply (FNV, used before, one byte),
@@ -91,6 +93,223 @@ pub fn drop_transparent(list: &mut CommandList) {
         }
         true
     });
+}
+
+/// Whether `drop_hidden` does anything.
+pub static SKIP_HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// How many commands `drop_hidden` left out of the last frame.
+static HIDDEN: AtomicU64 = AtomicU64::new(0);
+
+pub fn hidden() -> u64 {
+    HIDDEN.load(Relaxed)
+}
+
+/// The target's tiles, this many across and down, that something hides entirely.
+const TILES: usize = 64;
+
+#[derive(Clone, Copy, PartialEq)]
+struct Tiles([u64; TILES]);
+
+impl Tiles {
+    const NONE: Self = Self([0; TILES]);
+
+    /// Columns `from..to` as bits.
+    fn columns(from: usize, to: usize) -> u64 {
+        if from >= to { 0 } else { (u64::MAX >> (TILES - (to - from))) << from }
+    }
+
+    /// Adds the tiles entirely in `r` (in tiles).
+    fn add(&mut self, r: Rect) {
+        let [left, top] = [r[0], r[1]].map(|v| v.ceil().clamp(0.0, TILES as f32) as usize);
+        let [right, bottom] = [r[2], r[3]].map(|v| v.floor().clamp(0.0, TILES as f32) as usize);
+        let columns = Self::columns(left, right);
+        self.0.iter_mut().take(bottom).skip(top).for_each(|row| *row |= columns);
+    }
+
+    /// Whether all tiles that `r` (in tiles) touches are in here.
+    fn hide(&self, r: Rect) -> bool {
+        let [left, top] = [r[0], r[1]].map(|v| v.floor().clamp(0.0, TILES as f32) as usize);
+        let [right, bottom] = [r[2], r[3]].map(|v| v.ceil().clamp(0.0, TILES as f32) as usize);
+        let columns = Self::columns(left, right);
+        self.0.iter().take(bottom).skip(top).all(|row| row & columns == columns)
+    }
+
+    /// Adds the tiles in both `a` and `b`.
+    fn add_both(&mut self, a: &Self, b: &Self) {
+        for (row, (a, b)) in self.0.iter_mut().zip(a.0.iter().zip(&b.0)) {
+            *row |= a & b;
+        }
+    }
+}
+
+/// The parts of the target where a command's shape hides everything behind it: not turned or
+/// transparent.
+fn hides(command: &Command) -> impl Iterator<Item = Rect> {
+    let solid = match command {
+        Command::RenderShape { shape, transform } => {
+            let (m, c) = (&transform.matrix, &transform.color_transform);
+            let straight = m.b == 0.0 && m.c == 0.0 && transform.tz == 0.0 && transform.perspective_projection.is_none();
+            let opaque = c.a_multiply.get() >= 256 && c.a_add >= 0;
+            (straight && opaque).then(|| (m, &as_mesh(shape).solid))
+        }
+        _ => None,
+    };
+    solid.into_iter().flat_map(|(m, solid)| {
+        solid.iter().map(move |&part| {
+            // `transformed` makes bounds larger than what is drawn; this has to be smaller.
+            let [x0, y0, x1, y1] = transformed(m, part);
+            let inset = PAD + 1.0;
+            [x0 + inset, y0 + inset, x1 - inset, y1 - inset]
+        })
+    })
+}
+
+struct NoHash;
+
+impl Hasher for NoHash {
+    fn finish(&self) -> u64 {
+        0
+    }
+    fn write(&mut self, _: &[u8]) {}
+}
+
+fn both(a: Rect, b: Rect) -> Rect {
+    [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])]
+}
+
+/// Where a mask's commands are.
+struct MaskPlace {
+    push: usize,
+    activate: usize,
+    deactivate: usize,
+}
+
+/// Each mask's place by where it ends (`PopMask`); `None` if they aren't well nested.
+fn masks(list: &CommandList) -> Option<HashMap<usize, MaskPlace>> {
+    let mut masks = HashMap::new();
+    let mut open: Vec<(usize, Option<usize>, Option<usize>)> = Vec::new();
+    for (i, command) in list.commands.iter().enumerate() {
+        match command {
+            Command::PushMask => open.push((i, None, None)),
+            Command::ActivateMask => open.last_mut()?.1 = Some(i),
+            Command::DeactivateMask => open.last_mut()?.2 = Some(i),
+            Command::PopMask => {
+                let (push, activate, deactivate) = open.pop()?;
+                let (activate, deactivate) = (activate?, deactivate?);
+                masks.insert(i, MaskPlace { push, activate, deactivate });
+            }
+            _ => {}
+        }
+    }
+    open.is_empty().then_some(masks)
+}
+
+/// Finds what is hidden (see `drop_hidden`).
+struct Hidden<'a> {
+    commands: &'a [Command],
+    masks: HashMap<usize, MaskPlace>,
+    /// Tiles per pixel.
+    scale: [f32; 2],
+    hidden: Vec<bool>,
+}
+
+impl Hidden<'_> {
+    fn in_tiles(&self, r: Rect) -> Rect {
+        let [x, y] = self.scale;
+        [r[0] * x, r[1] * y, r[2] * x, r[3] * y]
+    }
+
+    fn add(&self, command: &Command, tiles: &mut Tiles) {
+        hides(command).for_each(|r| tiles.add(self.in_tiles(r)));
+    }
+
+    /// Goes from the front to the back through `range`, which shows only within `clip`. `hiding`
+    /// is what hides things there. Returns what the range itself hides.
+    fn look(&mut self, range: Range<usize>, clip: Rect, mut hiding: Tiles) -> Tiles {
+        let commands = self.commands;
+        let mut own = Tiles::NONE;
+        let mut end = range.end;
+        while end > range.start {
+            let i = end - 1;
+            let Some(&MaskPlace { push, activate, deactivate }) = self.masks.get(&i) else {
+                let bounds = hash_command(&commands[i], &mut NoHash);
+                if bounds.is_some_and(|b| hiding.hide(self.in_tiles(both(b, clip)))) {
+                    self.hidden[i] = true;
+                } else {
+                    self.add(&commands[i], &mut hiding);
+                    self.add(&commands[i], &mut own);
+                }
+                end = i;
+                continue;
+            };
+            end = push;
+            let mask = &commands[push + 1..activate];
+            // A mask in the mask: anything could show.
+            let simple = !mask.iter().any(|command| matches!(command, Command::PushMask));
+            let bounds = mask.iter().fold(Some(EMPTY), |bounds, command| {
+                union_opt(bounds, hash_command(command, &mut NoHash))
+            });
+            let inner = bounds.filter(|_| simple).map_or(clip, |b| both(b, clip));
+            if simple && hiding.hide(self.in_tiles(inner)) {
+                self.hidden[push..=i].fill(true);
+                continue;
+            }
+            let inside = self.look(activate + 1..deactivate, inner, hiding);
+            if simple && inside != Tiles::NONE {
+                // Behind the mask, only what its solid parts let through hides anything.
+                let mut open = Tiles::NONE;
+                mask.iter().for_each(|command| self.add(command, &mut open));
+                hiding.add_both(&inside, &open);
+                own.add_both(&inside, &open);
+            }
+        }
+        own
+    }
+}
+
+/// Drops what is drawn entirely behind solid parts (a room behind the map), which then needs no
+/// redraw when it changes either.
+pub fn drop_hidden(list: &mut CommandList, width: f32, height: f32) {
+    HIDDEN.store(0, Relaxed);
+    if !SKIP_HIDDEN.load(Relaxed) || width < 1.0 || height < 1.0 {
+        return;
+    }
+    let Some(masks) = masks(list) else { return };
+    let mut look = Hidden {
+        commands: &list.commands,
+        masks,
+        scale: [TILES as f32 / width, TILES as f32 / height],
+        hidden: vec![false; list.commands.len()],
+    };
+    look.look(0..list.commands.len(), [0.0, 0.0, width, height], Tiles::NONE);
+    let mut hidden = look.hidden.into_iter();
+    let mut count = 0;
+    list.commands.retain(|_| {
+        let hidden = hidden.next().unwrap_or(false);
+        count += u64::from(hidden);
+        !hidden
+    });
+    HIDDEN.store(count, Relaxed);
+}
+
+#[cfg(test)]
+mod hidden_tests {
+    use super::*;
+
+    #[test]
+    fn tiles_hide_only_what_they_cover() {
+        let mut tiles = Tiles::NONE;
+        assert!(!tiles.hide([1.0, 1.0, 2.0, 2.0]));
+        tiles.add([0.5, 0.0, 10.5, 64.0]);
+        assert!(tiles.hide([1.0, 0.0, 10.0, 64.0]));
+        assert!(!tiles.hide([0.9, 5.0, 3.0, 6.0]) && !tiles.hide([5.0, 5.0, 10.1, 6.0]));
+        // Pieces add up.
+        tiles.add([10.0, 0.0, 64.0, 64.0]);
+        assert!(tiles.hide([5.0, 5.0, 64.0, 60.0]) && !tiles.hide([0.0, 0.0, 64.0, 64.0]));
+        tiles.add([0.0, 0.0, 64.0, 64.0]);
+        assert!(tiles.hide([0.0, 0.0, 64.0, 64.0]));
+    }
 }
 
 pub fn signature(commands: &CommandList) -> Vec<Entry> {
@@ -425,6 +644,28 @@ const MAX_RECTS: usize = 6;
 /// tested against the mask everywhere (1.5 ms against 6 ms in rainy rooms on an integrated GPU).
 const SCATTER_PERCENT: u64 = 25;
 
+/// The area that `parts` (x min, y min, x max, y max) cover together, a little over: many overlap,
+/// such as a raindrop's last and new place. Counted in squares this wide.
+fn covered(parts: &[[u32; 4]], width: u32, height: u32) -> u64 {
+    const SQUARE: u32 = 4;
+    let sum: u64 = parts.iter().map(area).sum();
+    let words = width.div_ceil(SQUARE * 64) as usize;
+    let mut rows = vec![0u64; words * height.div_ceil(SQUARE) as usize];
+    for &[left, top, right, bottom] in parts {
+        let (left, right) = (left / SQUARE, right.div_ceil(SQUARE).min(words as u32 * 64));
+        for row in rows.chunks_exact_mut(words.max(1)).take(bottom.div_ceil(SQUARE) as usize).skip((top / SQUARE) as usize) {
+            let mut x = left;
+            while x < right {
+                let bits = (64 - x % 64).min(right - x);
+                row[(x / 64) as usize] |= (u64::MAX >> (64 - bits)) << (x % 64);
+                x += bits;
+            }
+        }
+    }
+    let squares: u64 = rows.iter().map(|row| u64::from(row.count_ones())).sum();
+    (squares * u64::from(SQUARE * SQUARE)).min(sum)
+}
+
 fn area(r: &[u32; 4]) -> u64 {
     u64::from(r[2] - r[0]) * u64::from(r[3] - r[1])
 }
@@ -535,7 +776,7 @@ fn diff_in(s: &mut Scratch, prev: &[Entry], cur: &[Entry], width: u32, height: u
     }
     let total: u64 = rects.iter().map(area).sum();
     let percent = |area: u64| area * 100 / (u64::from(width) * u64::from(height)).max(1);
-    let (whole, scattered) = (percent(total), percent(parts.iter().map(area).sum()));
+    let (whole, scattered) = (percent(total), percent(covered(parts, width, height)));
     let cost = if whole > max_percent() { 100 } else { whole };
     // A mask doesn't hold Stage3D and shader blends (bounds unknown).
     if scattered + SCATTER_PERCENT < cost && cur.iter().all(|e| e.bounds.is_some()) {
@@ -1106,6 +1347,16 @@ mod tests {
                 e(keys + i, Some([x, y, x + 4.0, y + 4.0]))
             })
             .collect()
+    }
+
+    #[test]
+    fn covered_counts_overlaps_once() {
+        let a = [8, 8, 600, 40];
+        assert_eq!(covered(&[a], 1000, 1000), 592 * 32);
+        assert_eq!(covered(&[a, a, [8, 8, 300, 12]], 1000, 1000), 592 * 32);
+        assert_eq!(covered(&[a, [600, 8, 1000, 40]], 1000, 1000), 992 * 32);
+        assert_eq!(covered(&[[1, 1, 2, 2]], 3, 3), 1);
+        assert_eq!(covered(&[], 1000, 1000), 0);
     }
 
     #[test]
