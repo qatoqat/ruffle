@@ -70,6 +70,9 @@ pub const SKIP_HIDDEN: u32 = 1 << 19;
 /// What moved too little to see is drawn where it was (see `ruffle_render_wgpu::damage::Settled`).
 pub const SKIP_TINY_MOVES: u32 = 1 << 20;
 
+/// Small bitmap-cached objects that are one shape are drawn without the cache.
+pub const SMALL_CACHES: u32 = 1 << 21;
+
 /// Every optional optimization (empty without the `inexact` feature).
 #[cfg(feature = "inexact")]
 pub const ALL: &[Optimization] = &[Optimization {
@@ -124,6 +127,14 @@ pub const ALL: &[Optimization] = &[Optimization {
         label: "No MSAA while supersampled",
         gives_up: "With supersampling on, edges are smoothed by supersampling alone instead of \
             both: a little rougher on thin diagonal lines, much less work for the graphics card.",
+    },
+    Optimization {
+        bit: SMALL_CACHES,
+        key: "small_caches",
+        label: "Draw small shapes directly",
+        gives_up: "Small single shapes the game asks to keep as pictures (raindrops) are drawn as \
+            shapes: much less work when many come at once. They move by less than whole pixels, and \
+            a see-through one's outline may show a little more.",
     },
     Optimization {
         bit: EMPTY_MASKS,

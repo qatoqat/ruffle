@@ -1200,6 +1200,33 @@ fn changed_geometry() {
     GEOMETRY.with(|g| g.set(g.get().wrapping_add(1)));
 }
 
+/// Whether all it draws is a single library shape, with nothing special about it.
+fn is_one_shape(mut object: DisplayObject<'_>) -> bool {
+    for _ in 0..4 {
+        let clip = match object {
+            DisplayObject::Graphic(_) => return true,
+            DisplayObject::MovieClip(clip) if clip.drawing().is_none() => clip,
+            _ => return false,
+        };
+        let mut children = clip.iter_render_list();
+        let (Some(child), None) = (children.next(), children.next()) else {
+            return false;
+        };
+        if !child.visible()
+            || child.clip_depth() != 0
+            || child.masker().is_some()
+            || child.has_scroll_rect()
+            || child.blend_mode() != ExtendedBlendMode::Normal
+            || !child.filters().is_empty()
+            || child.opaque_background().is_some()
+        {
+            return false;
+        }
+        object = child;
+    }
+    false
+}
+
 pub fn render_base<'gc>(
     this: DisplayObject<'gc>,
     context: &mut RenderContext<'_, 'gc>,
@@ -1330,12 +1357,20 @@ pub fn render_base<'gc>(
         let mut filters: Vec<Filter> = this.filters().to_owned();
         let swf_version = this.swf_version();
         filters.retain(|f| !f.impotent());
+        // A pass and a texture each, for what is one draw either way.
+        let draw_directly = crate::inexact::on(crate::inexact::SMALL_CACHES)
+            && filters.is_empty()
+            && bounds.width().to_pixels() * bounds.height().to_pixels() <= 65_536.0
+            && this.opaque_background().is_none()
+            && is_one_shape(this);
 
         if let Some(mut cache) = this.base().bitmap_cache_mut() {
             let bounds = cache.stable_bounds(bounds, &base_transform.matrix);
             let width = bounds.width().to_pixels().ceil().max(0.0);
             let height = bounds.height().to_pixels().ceil().max(0.0);
-            if width <= u16::MAX as f64 && height <= u16::MAX as f64 {
+            if draw_directly {
+                cache.clear();
+            } else if width <= u16::MAX as f64 && height <= u16::MAX as f64 {
                 let width = width as u32;
                 let height = height as u32;
                 let mut filter_rect = Rectangle {
