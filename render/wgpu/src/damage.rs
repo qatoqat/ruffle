@@ -671,7 +671,7 @@ fn max_percent() -> u64 {
         std::env::var("GLACIER_DAMAGE_MAX")
             .ok()
             .and_then(|v| v.parse().ok())
-            .unwrap_or(50)
+            .unwrap_or(70)
     })
 }
 
