@@ -4,6 +4,8 @@
 //! `#player` element. In the page's address, `renderer=webgpu` (or another of
 //! `RuffleInstanceBuilder::create_renderer`'s names) picks a renderer.
 
+mod keyboard;
+
 use crate::builder::RuffleInstanceBuilder;
 use crate::{RUFFLE_GLOBAL_PANIC, RuffleHandle};
 use futures::future::LocalBoxFuture;
@@ -284,11 +286,16 @@ impl JavascriptPlayer {
 
     pub fn set_metadata(&self, _metadata: JsValue) {}
 
-    // No on-screen keyboard: the page is for computers.
-    pub fn open_virtual_keyboard(&self) {}
-    pub fn close_virtual_keyboard(&self) {}
+    pub fn open_virtual_keyboard(&self) {
+        keyboard::open();
+    }
+
+    pub fn close_virtual_keyboard(&self) {
+        keyboard::close();
+    }
+
     pub fn is_virtual_keyboard_focused(&self) -> bool {
-        false
+        keyboard::is_focused()
     }
 
     pub fn display_unsupported_video(&self, url: &str) {
@@ -524,6 +531,7 @@ fn set_up_page(window: &web_sys::Window, element: &Element) -> Result<(), Box<dy
         .into_js_result()?;
     key.forget();
 
+    keyboard::set_up(window)?;
     let document = window.document().ok_or("no document")?;
     let visibility = Closure::<dyn FnMut()>::new(move || {
         let Some(ruffle) = PLAYING.get() else { return };
