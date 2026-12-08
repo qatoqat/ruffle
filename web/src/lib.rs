@@ -9,6 +9,7 @@ pub mod glacier;
 mod input;
 mod log_adapter;
 mod navigator;
+#[cfg(not(feature = "glacier"))]
 mod storage;
 mod ui;
 mod zip;

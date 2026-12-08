@@ -8,6 +8,7 @@ use crate::builder::RuffleInstanceBuilder;
 use crate::{RUFFLE_GLOBAL_PANIC, RuffleHandle};
 use futures::future::LocalBoxFuture;
 use js_sys::{Error as JsError, RegExp, Uint8Array};
+use ruffle_core::backend::storage::StorageBackend;
 use ruffle_core::backend::ui::FontDefinition;
 use ruffle_core::context::UpdateContext;
 use ruffle_core::external::Value;
@@ -41,10 +42,9 @@ pub struct Movie {
     pub sockets: Vec<(String, String)>,
     /// Font libraries (SWFs) for device text.
     pub fonts: Vec<Vec<u8>>,
-    /// What it saves goes to the browser's storage under names starting with this, or is gone
-    /// with the movie. A scope per server: one server's movie could load another's client into
-    /// itself, and so read what that one saved.
-    pub save_scope: Option<String>,
+    /// Where its saves go; without, they are gone with the movie. Each server needs its own: one
+    /// server's movie could load another's client into itself, and so read what that one saved.
+    pub saves: Option<Box<dyn StorageBackend>>,
 }
 
 pub type Renderer = (Box<dyn RenderBackend>, HtmlCanvasElement);
@@ -80,8 +80,8 @@ pub trait Page {
 
 thread_local! {
     static PAGE: RefCell<Option<Rc<dyn Page>>> = const { RefCell::new(None) };
-    /// `Movie::save_scope` of the movie being started.
-    static SAVE_SCOPE: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// `Movie::saves` of the movie being started.
+    static SAVES: RefCell<Option<Box<dyn StorageBackend>>> = const { RefCell::new(None) };
     static PLAYING: Cell<Option<RuffleHandle>> = const { Cell::new(None) };
     /// The page the movie believes it is on.
     static MOVIE_PAGE: RefCell<Option<Url>> = const { RefCell::new(None) };
@@ -201,8 +201,8 @@ fn player_element() -> Option<HtmlElement> {
     document()?.get_element_by_id("player")?.dyn_into().ok()
 }
 
-pub(crate) fn save_scope() -> Option<String> {
-    SAVE_SCOPE.with(|scope| scope.borrow().clone())
+pub(crate) fn take_saves() -> Option<Box<dyn StorageBackend>> {
+    SAVES.take()
 }
 
 /// Opens a website in a new tab that can't reach this page.
@@ -425,7 +425,7 @@ pub async fn play(movie: Movie, ready: impl FnOnce()) -> Result<(), Box<dyn std:
     let mut data = SwfMovieData::from_data(&movie.data, movie.url, None, None)?;
     data.append_parameters(movie.flashvars);
 
-    SAVE_SCOPE.replace(movie.save_scope);
+    SAVES.replace(movie.saves);
     let mut config = RuffleInstanceBuilder::new();
     config.set_allow_script_access(true);
     config.set_allow_fullscreen(true);

@@ -3,7 +3,7 @@ use crate::log_adapter::LogSubscriber;
 use crate::navigator::{OpenUrlMode, WebNavigatorBackend};
 use crate::{
     DeviceFontRenderer, JavascriptPlayer, RUFFLE_GLOBAL_PANIC, RuffleHandle, ScrollingBehavior,
-    SocketProxy, audio, log_adapter, storage, ui,
+    SocketProxy, audio, log_adapter, ui,
 };
 use js_sys::{Promise, RegExp};
 use ruffle_core::backend::audio::{AudioBackend, NullAudioBackend};
@@ -664,16 +664,11 @@ impl RuffleInstanceBuilder {
 
     pub fn create_storage_backend(&self) -> Box<dyn StorageBackend> {
         #[cfg(feature = "glacier")]
-        {
-            let storage = web_sys::window().and_then(|w| w.local_storage().ok()?);
-            return match storage.zip(crate::glacier::save_scope()) {
-                Some((s, scope)) => Box::new(storage::LocalStorageBackend::scoped(s, scope)),
-                None => Box::new(MemoryStorageBackend::new()),
-            };
-        }
+        return crate::glacier::take_saves()
+            .unwrap_or_else(|| Box::new(MemoryStorageBackend::new()));
         #[cfg(not(feature = "glacier"))]
         match web_sys::window().expect("window()").local_storage() {
-            Ok(Some(s)) => Box::new(storage::LocalStorageBackend::new(s)),
+            Ok(Some(s)) => Box::new(crate::storage::LocalStorageBackend::new(s)),
             err => {
                 tracing::warn!("Unable to use localStorage: {:?}\nData will not save.", err);
                 Box::new(MemoryStorageBackend::new())
