@@ -17,6 +17,12 @@ use std::cell::Cell;
 use std::slice::Iter;
 use swf::{Color, Rectangle, Twips};
 
+/// Whether the text field the on-screen keyboard was last opened for hides what is typed.
+pub static PASSWORD_FOCUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Where it is in the viewport, in pixels.
+pub static TEXT_FIELD_TOP: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+pub static TEXT_FIELD_BOTTOM: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
 #[derive(Collect)]
 #[collect(no_drop)]
 pub struct FocusTrackerData<'gc> {
@@ -221,6 +227,11 @@ impl<'gc> FocusTracker<'gc> {
     fn update_virtual_keyboard(self, context: &mut UpdateContext<'gc>) {
         if let Some(text_field) = self.get_as_edit_text() {
             if text_field.is_editable() {
+                use std::sync::atomic::Ordering::Relaxed;
+                let bounds = context.stage.view_matrix() * text_field.world_bounds(crate::display_object::BoundsMode::Engine);
+                TEXT_FIELD_TOP.store(bounds.y_min.to_pixels() as i32, Relaxed);
+                TEXT_FIELD_BOTTOM.store(bounds.y_max.to_pixels() as i32, Relaxed);
+                PASSWORD_FOCUSED.store(text_field.is_password(), Relaxed);
                 context.ui.open_virtual_keyboard();
             } else {
                 context.ui.close_virtual_keyboard();
