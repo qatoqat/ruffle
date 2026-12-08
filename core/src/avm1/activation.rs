@@ -133,6 +133,7 @@ impl<'a> ActivationIdentifier<'a> {
             }
             ExecutionReason::Special => {
                 if self.special_count == 65 {
+                    tracing::error!("Too deep: {self}");
                     return Err(Error::SpecialRecursionLimit);
                 }
                 (self.function_count, self.special_count + 1)
@@ -140,6 +141,7 @@ impl<'a> ActivationIdentifier<'a> {
         };
 
         if function_count >= max_recursion_depth {
+            tracing::error!("Too deep: {self}");
             return Err(Error::FunctionRecursionLimit(max_recursion_depth));
         }
 

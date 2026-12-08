@@ -450,6 +450,7 @@ fn run_native<'gc>(
 ) -> Result<Value<'gc>, Error<'gc>> {
     let depth = activation.context.avm1.native_depth;
     if depth >= MAX_NATIVE_DEPTH {
+        tracing::error!("Too deep in native functions: {}", activation.id);
         return Err(Error::SpecialRecursionLimit);
     }
     let this = this.coerce_to_object_or_bare(activation)?;
@@ -468,6 +469,7 @@ pub(super) fn run_string_method<'gc>(
 ) -> Result<Value<'gc>, Error<'gc>> {
     let depth = activation.context.avm1.native_depth;
     if depth >= MAX_NATIVE_DEPTH {
+        tracing::error!("Too deep in native functions: {}", activation.id);
         return Err(Error::SpecialRecursionLimit);
     }
     activation.context.avm1.native_depth = depth + 1;

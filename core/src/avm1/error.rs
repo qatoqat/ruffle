@@ -42,12 +42,15 @@ impl Error<'_> {
     pub fn halts(&self) -> bool {
         match self {
             Error::ThrownValue(_) => false,
+            Error::ExecutionTimeout => true,
+            // Flash stops the movie. With `inexact` only this action list ends: one broken
+            // handler (a friend's card in Club Penguin) otherwise froze the whole game. These
+            // end quickly, unlike a timeout, so running into them again costs little.
             Error::PrototypeRecursionLimit
-            | Error::ExecutionTimeout
             | Error::FunctionRecursionLimit(_)
             | Error::SpecialRecursionLimit
             | Error::PropertyRecursionLimit
-            | Error::InvalidBytecode(_) => true,
+            | Error::InvalidBytecode(_) => cfg!(not(feature = "inexact")),
         }
     }
 }
