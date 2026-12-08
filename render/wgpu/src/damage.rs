@@ -64,6 +64,35 @@ pub enum Damage {
     Full,
 }
 
+/// Drops what is drawn fully transparent, outside masks (which count it): an animation on an
+/// invisible button had its place redrawn all the time.
+pub fn drop_transparent(list: &mut CommandList) {
+    let transparent = |t: &Transform| {
+        let c = &t.color_transform;
+        c.a_multiply.get() <= 0 && c.a_add <= 0
+    };
+    // Per open mask, whether it is being drawn.
+    let mut masks: Vec<bool> = Vec::new();
+    list.commands.retain_mut(|command| {
+        match command {
+            Command::PushMask => masks.push(true),
+            Command::ActivateMask | Command::DeactivateMask => {
+                if let Some(drawing) = masks.last_mut() {
+                    *drawing = matches!(command, Command::DeactivateMask);
+                }
+            }
+            Command::PopMask => _ = masks.pop(),
+            _ if masks.contains(&true) => {}
+            Command::RenderShape { transform, .. } | Command::RenderBitmap { transform, .. } => {
+                return !transparent(transform);
+            }
+            Command::Blend(list, _) => drop_transparent(list),
+            _ => {}
+        }
+        true
+    });
+}
+
 pub fn signature(commands: &CommandList) -> Vec<Entry> {
     let mut out = Vec::new();
     signature_into(commands, &mut out);
@@ -649,6 +678,44 @@ pub(crate) fn count_skipped() {
     SKIPPED.fetch_add(1, Relaxed);
 }
 
+/// A redrawn part (x, y, width, height), whether it was the whole target, and for how many more
+/// frames to show it.
+type Flash = ([u32; 4], bool, u32);
+
+static FLASHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static FLASHES: std::sync::Mutex<Vec<Flash>> = std::sync::Mutex::new(Vec::new());
+const FLASH_FRAMES: u32 = 30;
+
+/// Switches remembering what was redrawn lately, for a frontend to show.
+pub fn toggle_flashes() {
+    FLASHING.fetch_xor(true, Relaxed);
+}
+
+/// What was redrawn in the last frames: each part and whether it was the whole target. A frontend
+/// showing them must present frames until there are none.
+pub fn flashes() -> Vec<([u32; 4], bool)> {
+    let flashes = FLASHES.lock().expect("flashes lock");
+    flashes.iter().map(|&(part, whole, _)| (part, whole)).collect()
+}
+
+fn flash(damage: &Damage, width: u32, height: u32) {
+    let mut flashes = FLASHES.lock().expect("flashes lock");
+    flashes.retain_mut(|(_, _, left)| {
+        *left -= 1;
+        *left > 0
+    });
+    if !FLASHING.load(Relaxed) {
+        return flashes.clear();
+    }
+    match damage {
+        Damage::None => {}
+        Damage::Full => flashes.push(([0, 0, width, height], true, FLASH_FRAMES)),
+        Damage::Rects(parts) | Damage::Scattered(parts) => {
+            flashes.extend(parts.iter().map(|&part| (part, false, FLASH_FRAMES)));
+        }
+    }
+}
+
 /// What the backend keeps between frames for partial redraw.
 #[derive(Default)]
 pub struct State {
@@ -744,6 +811,7 @@ impl State {
         self.force = false;
         self.key = Some(key);
         self.spare = self.prev.replace(cur).unwrap_or_default();
+        flash(&damage, width, height);
         match damage {
             Damage::Full => STATS[0].fetch_add(1, Relaxed),
             Damage::Rects(ref rects) | Damage::Scattered(ref rects) => {

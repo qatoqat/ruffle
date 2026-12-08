@@ -610,10 +610,11 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
     fn submit_frame(
         &mut self,
         clear: Color,
-        commands: CommandList,
+        mut commands: CommandList,
         cache_entries: Vec<BitmapCacheEntry>,
     ) {
         ruffle_render::recycle::end_frame();
+        crate::damage::drop_transparent(&mut commands);
         if self.shape_tessellator.is_some() {
             self.tessellator_idle_frames += 1;
             if self.tessellator_idle_frames > TESSELLATOR_IDLE_FRAMES {
