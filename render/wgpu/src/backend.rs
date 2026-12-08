@@ -103,6 +103,7 @@ pub struct WgpuRenderBackend<T: RenderTarget> {
     active_frame: ActiveFrame,
     profiler: GpuProfiler,
     damage: crate::damage::State,
+    settled: crate::damage::Settled,
 }
 
 impl WgpuRenderBackend<SwapChainTarget> {
@@ -310,6 +311,7 @@ impl<T: RenderTarget> WgpuRenderBackend<T> {
             active_frame,
             profiler,
             damage: Default::default(),
+            settled: Default::default(),
         })
     }
 
@@ -617,6 +619,9 @@ impl<T: RenderTarget + 'static> RenderBackend for WgpuRenderBackend<T> {
     ) {
         ruffle_render::recycle::end_frame();
         crate::damage::drop_transparent(&mut commands);
+        if self.target.persistent_frame().is_some() {
+            self.settled.settle(&mut commands);
+        }
         // Checks compare with a frame that has the hidden things too.
         let mut whole = self.damage.verifying().then(|| commands.clone());
         let size = self.surface.size();

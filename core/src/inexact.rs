@@ -67,6 +67,8 @@ pub const NEAR_BITMAP_CACHE: u32 = 1 << 18;
 /// What is drawn entirely behind something solid is left out (`ruffle_core` only defines the flag;
 /// see `ruffle_render_wgpu::damage::SKIP_HIDDEN`).
 pub const SKIP_HIDDEN: u32 = 1 << 19;
+/// What moved too little to see is drawn where it was (see `ruffle_render_wgpu::damage::Settled`).
+pub const SKIP_TINY_MOVES: u32 = 1 << 20;
 
 /// Every optional optimization (empty without the `inexact` feature).
 #[cfg(feature = "inexact")]
@@ -201,6 +203,13 @@ pub const ALL: &[Optimization] = &[Optimization {
         label: "Skip what is hidden",
         gives_up: "Things entirely behind something solid (the room behind the map or a catalogue) \
             aren't drawn. Should look the same; less graphics work.",
+    },
+    Optimization {
+        bit: SKIP_TINY_MOVES,
+        key: "skip_tiny_moves",
+        label: "Skip movement too small to see",
+        gives_up: "Slowly moving things are redrawn once they are an eighth of a pixel from where \
+            they were drawn, not for less. Should look the same; much less graphics work.",
     },
 ];
 #[cfg(not(feature = "inexact"))]

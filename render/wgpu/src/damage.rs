@@ -95,6 +95,82 @@ pub fn drop_transparent(list: &mut CommandList) {
     });
 }
 
+/// Whether `Settled` does anything.
+pub static SKIP_TINY_MOVES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Moves of less than this (target pixels) since something was last drawn anew can't be seen.
+const TINY: f32 = 0.125;
+
+/// Where a frame's shapes and bitmaps were drawn, by their place in it.
+#[derive(Default)]
+pub struct Settled(Vec<Option<(u64, Matrix)>>);
+
+impl Settled {
+    /// Draws what moved too little to see where it was: it then needs no redraw. Never further
+    /// from its true place than `TINY`.
+    pub fn settle(&mut self, list: &mut CommandList) {
+        if !SKIP_TINY_MOVES.load(Relaxed) {
+            return self.0.clear();
+        }
+        self.0.resize(list.commands.len(), None);
+        // A mask's shapes are drawn twice, which must match: they stay exact.
+        let mut drawing: Vec<bool> = Vec::new();
+        for (command, last) in list.commands.iter_mut().zip(&mut self.0) {
+            match command {
+                Command::PushMask => drawing.push(true),
+                Command::ActivateMask | Command::DeactivateMask => {
+                    if let Some(drawing) = drawing.last_mut() {
+                        *drawing = matches!(command, Command::DeactivateMask);
+                    }
+                }
+                Command::PopMask => _ = drawing.pop(),
+                _ => {}
+            }
+            let thing = match command {
+                _ if drawing.contains(&true) => None,
+                Command::RenderShape { shape, transform } => {
+                    let mesh = as_mesh(shape);
+                    mesh.bounds.map(|bounds| (mesh.stamp, bounds, transform, None))
+                }
+                Command::RenderBitmap { bitmap, transform, pixel_snapping, region, .. } => {
+                    let size = [0.0, 0.0, region.width() as f32, region.height() as f32];
+                    Some((as_texture(bitmap).stamp.get(), size, transform, Some(*pixel_snapping)))
+                }
+                _ => None,
+            };
+            // Perspective could make more of a move.
+            let thing = thing.filter(|(_, _, t, _)| t.tz == 0.0 && t.perspective_projection.is_none());
+            let Some((stamp, bounds, transform, snapping)) = thing else {
+                *last = None;
+                continue;
+            };
+            if let Some((_, matrix)) = last.filter(|last| last.0 == stamp)
+                && is_tiny(&matrix, &transform.matrix, bounds)
+                && snapping.is_none_or(|snapping| {
+                    // Whole pixels it is moved to must stay the same.
+                    let [mut a, mut b] = [matrix, transform.matrix];
+                    snapping.apply(&mut a);
+                    snapping.apply(&mut b);
+                    (a, b) == (matrix, transform.matrix) || a == b
+                })
+            {
+                transform.matrix = matrix;
+            }
+            *last = Some((stamp, transform.matrix));
+        }
+    }
+}
+
+/// Whether all corners of `bounds` are less than `TINY` apart under two matrices.
+fn is_tiny(a: &Matrix, b: &Matrix, [x0, y0, x1, y1]: Rect) -> bool {
+    let (tx, ty) = ((b.tx - a.tx).to_pixels() as f32, (b.ty - a.ty).to_pixels() as f32);
+    [[x0, y0], [x1, y0], [x0, y1], [x1, y1]].iter().all(|[x, y]| {
+        let across = (b.a - a.a) * x + (b.c - a.c) * y + tx;
+        let down = (b.b - a.b) * x + (b.d - a.d) * y + ty;
+        across.abs() < TINY && down.abs() < TINY
+    })
+}
+
 /// Whether `drop_hidden` does anything.
 pub static SKIP_HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
@@ -315,6 +391,17 @@ pub fn drop_hidden(list: &mut CommandList, width: f32, height: f32) {
 #[cfg(test)]
 mod hidden_tests {
     use super::*;
+
+    #[test]
+    fn only_tiny_moves_are_tiny() {
+        let at = |x: f64, scale: f32| Matrix { tx: Twips::from_pixels(x), ..Matrix::scale(scale, 1.0) };
+        let bounds = [0.0, 0.0, 100.0, 100.0];
+        assert!(is_tiny(&at(5.0, 1.0), &at(5.1, 1.0), bounds));
+        assert!(!is_tiny(&at(5.0, 1.0), &at(5.15, 1.0), bounds));
+        // Growing by 0.1% is a tenth of a pixel over 100 pixels, but two over 2000.
+        assert!(is_tiny(&at(5.0, 1.0), &at(5.0, 1.001), bounds));
+        assert!(!is_tiny(&at(5.0, 1.0), &at(5.0, 1.001), [0.0, 0.0, 2000.0, 100.0]));
+    }
 
     #[test]
     fn tiles_hide_only_what_they_cover() {
