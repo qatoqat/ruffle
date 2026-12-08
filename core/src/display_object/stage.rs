@@ -112,7 +112,8 @@ pub struct StageData<'gc> {
     letterbox: Cell<Letterbox>,
 
     /// What the letterbox bars are filled with.
-    letterbox_color: Cell<Color>,
+    /// Black, and only with the default alignment, if none is given.
+    letterbox_color: Cell<Option<Color>>,
     /// How much of the movie to leave out at each edge, as a share of its width and height.
     crop: Cell<f64>,
 
@@ -171,7 +172,7 @@ impl<'gc> Stage<'gc> {
                 child: RefLock::new(ChildContainer::new(&movie)),
                 background_color: Cell::new(None),
                 letterbox: Cell::new(Letterbox::Fullscreen),
-                letterbox_color: Cell::new(Color::BLACK),
+                letterbox_color: Cell::new(None),
                 crop: Cell::new(0.0),
                 // This is updated when we set the root movie
                 movie_size: Cell::new((0, 0)),
@@ -244,7 +245,7 @@ impl<'gc> Stage<'gc> {
     }
 
     pub fn set_letterbox_color(self, color: Color) {
-        self.0.letterbox_color.set(color)
+        self.0.letterbox_color.set(Some(color))
     }
 
     /// Get the size of the SWF file.
@@ -506,7 +507,7 @@ impl<'gc> Stage<'gc> {
         // For example, `NoScale` is used to make responsive layouts; don't letterbox over it.
         let letterbox = self.0.letterbox.get();
         self.0.scale_mode.get() == StageScaleMode::ShowAll
-            && self.0.align.get().is_empty()
+            && (self.0.align.get().is_empty() || self.0.letterbox_color.get().is_some())
             && self.0.window_mode.get() != WindowMode::Transparent
             && (letterbox == Letterbox::On
                 || (letterbox == Letterbox::Fullscreen && self.is_fullscreen()))
@@ -575,17 +576,23 @@ impl<'gc> Stage<'gc> {
         let height_delta = viewport_height - movie_height * scale_y;
         // The precedence is important here to match Flash behavior.
         // L > R > "", T > B > "".
+        // Aligned, the first of the movie that shows is at the viewport's edge.
+        let crop = match scale_mode {
+            StageScaleMode::ShowAll => self.0.crop.get(),
+            _ => 0.0,
+        };
+        let (crop_x, crop_y) = (movie_width * scale_x * crop, movie_height * scale_y * crop);
         let tx = if align.contains(StageAlign::LEFT) {
-            0.0
+            -crop_x
         } else if align.contains(StageAlign::RIGHT) {
-            width_delta
+            width_delta + crop_x
         } else {
             width_delta / 2.0
         };
         let ty = if align.contains(StageAlign::TOP) {
-            0.0
+            -crop_y
         } else if align.contains(StageAlign::BOTTOM) {
-            height_delta
+            height_delta + crop_y
         } else {
             height_delta / 2.0
         };
@@ -694,7 +701,7 @@ impl<'gc> Stage<'gc> {
         let viewport_height = viewport_height as f32;
 
         let letterbox_matrix = self.0.letterbox_matrix.get();
-        let color = self.0.letterbox_color.get();
+        let color = self.0.letterbox_color.get().unwrap_or(Color::BLACK);
 
         let (movie_width, movie_height) = self.0.movie_size.get();
         let movie_width = movie_width as f32 * letterbox_matrix.a;
