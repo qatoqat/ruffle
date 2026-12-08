@@ -686,6 +686,48 @@ static FLASHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 static FLASHES: std::sync::Mutex<Vec<Flash>> = std::sync::Mutex::new(Vec::new());
 const FLASH_FRAMES: u32 = 30;
 
+/// Why the target was last redrawn whole, for a frontend's statistics.
+static WHY_WHOLE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+/// Why the target was last redrawn whole; empty if it wasn't since the last call.
+pub fn why_whole() -> String {
+    std::mem::take(&mut *WHY_WHOLE.lock().expect("why lock"))
+}
+
+/// Describes why comparing the last frame with `cur` (drawn by `commands`) made a whole redraw.
+fn explain(s: &Scratch, commands: &CommandList, cur: &[Entry], width: u32, height: u32) -> String {
+    let what = |i: usize| match &commands.commands[i] {
+        Command::RenderBitmap { bitmap, .. } => {
+            let texture = &as_texture(bitmap).texture;
+            format!("a {} x {} bitmap", texture.width(), texture.height())
+        }
+        Command::RenderShape { .. } => "a shape".to_owned(),
+        Command::Blend(_, mode) => format!("a {mode:?} blend"),
+        Command::RenderAlphaMask { .. } => "an alpha mask".to_owned(),
+        _ => "something else".to_owned(),
+    };
+    let changed = || (0..cur.len()).filter(|&i| !s.in_cur.get(i).copied().unwrap_or(true));
+    if let Some(i) = changed().find(|&i| cur[i].bounds.is_none()) {
+        return format!("{} of unknown size changed", what(i));
+    }
+    let unknown = (0..cur.len()).find(|&i| cur[i].bounds.is_none());
+    let sum: u64 = s.parts.iter().map(area).sum();
+    let percent = sum * 100 / (u64::from(width) * u64::from(height)).max(1);
+    let size = |i: usize| {
+        let b = cur[i].bounds.unwrap_or(EMPTY);
+        let [x, y] = [0, 1].map(|k| b[k].max(0.0));
+        let (w, h) = ((b[2].min(width as f32) - x).max(0.0), (b[3].min(height as f32) - y).max(0.0));
+        (w as u32, h as u32)
+    };
+    let largest = changed().max_by_key(|&i| u64::from(size(i).0) * u64::from(size(i).1));
+    let largest = largest.map_or(String::new(), |i| {
+        let (w, h) = size(i);
+        format!(", largest {w} x {h} ({})", what(i))
+    });
+    let unknown = unknown.map_or(String::new(), |i| format!(", with {} of unknown size", what(i)));
+    format!("{} changes of {percent}% in all{largest}{unknown}", s.parts.len())
+}
+
 /// Switches remembering what was redrawn lately, for a frontend to show.
 pub fn set_flashing(on: bool) {
     FLASHING.store(on, Relaxed);
@@ -706,7 +748,8 @@ pub fn flashes() -> Vec<([u32; 4], bool)> {
     parts
 }
 
-fn flash(damage: &Damage, width: u32, height: u32) {
+/// `parts`: what changed, also when all is redrawn for it.
+fn flash(damage: &Damage, parts: &[[u32; 4]], width: u32, height: u32) {
     let mut flashes = FLASHES.lock().expect("flashes lock");
     flashes.retain_mut(|(_, _, left)| {
         *left -= 1;
@@ -717,7 +760,11 @@ fn flash(damage: &Damage, width: u32, height: u32) {
     }
     match damage {
         Damage::None => {}
-        Damage::Full => flashes.push(([0, 0, width, height], true, FLASH_FRAMES)),
+        Damage::Full => {
+            flashes.push(([0, 0, width, height], true, FLASH_FRAMES));
+            let parts = parts.iter().map(|r| [r[0], r[1], r[2] - r[0], r[3] - r[1]]);
+            flashes.extend(parts.map(|part| (part, false, FLASH_FRAMES)));
+        }
         Damage::Rects(parts) | Damage::Scattered(parts) => {
             flashes.extend(parts.iter().map(|&part| (part, false, FLASH_FRAMES)));
         }
@@ -803,6 +850,7 @@ impl State {
         signature_into(commands, &mut cur);
         let key = (key, width, height);
         let off = self.flags().0;
+        let mut compared = false;
         let damage = match &self.prev {
             Some(prev)
                 if !self.force
@@ -811,14 +859,22 @@ impl State {
                     && self.key == Some(key)
                     && self.frames < FULL_EVERY =>
             {
-                diff_in(&mut self.scratch, prev, &cur, width, height)
+                compared = true;
+                let damage = diff_in(&mut self.scratch, prev, &cur, width, height);
+                if damage == Damage::Full {
+                    let why = explain(&self.scratch, commands, &cur, width, height);
+                    *WHY_WHOLE.lock().expect("why lock") = why;
+                }
+                damage
             }
             _ => Damage::Full,
         };
         self.force = false;
         self.key = Some(key);
         self.spare = self.prev.replace(cur).unwrap_or_default();
-        flash(&damage, width, height);
+        // Only a comparison leaves its parts.
+        let parts = if compared { &self.scratch.parts[..] } else { &[] };
+        flash(&damage, parts, width, height);
         self.frames = match damage {
             Damage::Full => 0,
             Damage::None => self.frames,
