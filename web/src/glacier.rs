@@ -452,6 +452,7 @@ pub async fn play(movie: Movie, ready: impl FnOnce()) -> Result<(), Box<dyn std:
     if let Some(before) = PLAYING.replace(Some(ruffle)) {
         before.destroy();
     }
+    ruffle_core::font::forget_shared();
     MOVE.take();
     MOVIE_PAGE.replace(movie.page);
     FONTS.with(|fonts| {

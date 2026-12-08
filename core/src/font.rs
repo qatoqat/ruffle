@@ -304,6 +304,14 @@ thread_local! {
     static FONT_CACHE: std::cell::RefCell<fnv::FnvHashMap<u64, Vec<(u8, crate::tag_utils::SwfBytes, std::rc::Weak<GlyphSource>)>>> = Default::default();
 }
 
+/// Forgets what players share: glyphs already registered with a renderer, and sounds to free. For a
+/// frontend whose next player has a renderer and audio of its own, once the last one has stopped.
+pub fn forget_shared() {
+    FONT_CACHE.with_borrow_mut(|cache| cache.clear());
+    raster::forget_shared();
+    crate::library::forget_dead_sounds();
+}
+
 #[derive(Debug, Clone, Collect, Copy)]
 #[collect(no_drop)]
 pub struct Font<'gc>(Gc<'gc, FontData>);

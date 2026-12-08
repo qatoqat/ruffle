@@ -14,6 +14,14 @@ thread_local! {
     static ATLAS: RefCell<Atlas> = const { RefCell::new(Atlas::new()) };
 }
 
+/// Starts the shared texture over, for another renderer.
+pub(super) fn forget_shared() {
+    ATLAS.with_borrow_mut(|atlas| {
+        let generation = atlas.generation + 1;
+        *atlas = Atlas { generation, ..Atlas::new() };
+    });
+}
+
 /// The side of the texture all rasterized glyphs share: drawing them from one texture spares
 /// the renderer a texture and a binding per glyph (a room of name tags is hundreds of them).
 const ATLAS_SIDE: u32 = 1024;

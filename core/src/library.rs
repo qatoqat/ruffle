@@ -543,6 +543,11 @@ impl<'gc> MovieLibraries<'gc> {
     }
 }
 
+/// Drops the list without freeing anything: for another audio backend.
+pub(crate) fn forget_dead_sounds() {
+    DEAD_SOUNDS.with_borrow_mut(|sounds| sounds.clear());
+}
+
 thread_local! {
     /// Sounds of libraries dropped with their movies, for the player to unregister.
     static DEAD_SOUNDS: std::cell::RefCell<Vec<crate::backend::audio::SoundHandle>> =
