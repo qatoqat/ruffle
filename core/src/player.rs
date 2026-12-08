@@ -1125,6 +1125,15 @@ impl Player {
         });
     }
 
+    /// Zooms and moves the movie with two fingers (see `Stage::pinch`).
+    pub fn pinch_stage(&mut self, factor: f64, from: (f64, f64), to: (f64, f64)) {
+        self.mutate_with_update_context(|context| {
+            let stage = context.stage;
+            stage.pinch(factor, from, to);
+            stage.build_matrices(context);
+        });
+    }
+
     pub fn movie_width(&mut self) -> u32 {
         self.mutate_with_update_context(|context| context.stage.movie_size().0)
     }

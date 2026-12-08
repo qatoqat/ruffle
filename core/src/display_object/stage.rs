@@ -117,6 +117,10 @@ pub struct StageData<'gc> {
     /// How much of the movie to leave out at each edge, as a share of its width and height.
     crop: Cell<f64>,
 
+    /// How much larger than fitting the movie is shown (`StageScaleMode::ShowAll`), and where in the
+    /// viewport the part of it that shows begins then.
+    zoom: Cell<(f64, f64, f64)>,
+
     /// The quality settings of the stage.
     quality: Cell<StageQuality>,
 
@@ -174,6 +178,7 @@ impl<'gc> Stage<'gc> {
                 letterbox: Cell::new(Letterbox::Fullscreen),
                 letterbox_color: Cell::new(None),
                 crop: Cell::new(0.0),
+                zoom: Cell::new((1.0, 0.0, 0.0)),
                 // This is updated when we set the root movie
                 movie_size: Cell::new((0, 0)),
                 quality: Default::default(),
@@ -242,6 +247,25 @@ impl<'gc> Stage<'gc> {
     /// Returns whether that changed; the matrices must be built then.
     pub fn set_crop(self, crop: f64) -> bool {
         self.0.crop.replace(crop) != crop
+    }
+
+    /// Fingers (or the like) around `from` in the viewport went to `to`, and this much further apart:
+    /// the movie goes with them, but is never smaller than fitting. The matrices must be built then.
+    pub fn pinch(self, factor: f64, from: (f64, f64), to: (f64, f64)) {
+        const MOST: f64 = 3.0;
+        let (zoom, ..) = self.0.zoom.get();
+        let new = (zoom * factor).clamp(1.0, MOST);
+        let matrix = self.0.letterbox_matrix.get();
+        let (width, height) = self.0.movie_size.get();
+        let crop = self.0.crop.get();
+        let x = matrix.tx.to_pixels() + f64::from(width) * f64::from(matrix.a) * crop;
+        let y = matrix.ty.to_pixels() + f64::from(height) * f64::from(matrix.d) * crop;
+        let grown = new / zoom;
+        self.0.zoom.set((
+            new,
+            to.0 - (from.0 - x) * grown,
+            to.1 - (from.1 - y) * grown,
+        ));
     }
 
     pub fn set_letterbox_color(self, color: Color) {
@@ -550,7 +574,8 @@ impl<'gc> Stage<'gc> {
                     viewport_height / movie_height
                 } else {
                     viewport_width / movie_width
-                } / (1.0 - 2.0 * self.0.crop.get());
+                } / (1.0 - 2.0 * self.0.crop.get())
+                    * self.0.zoom.get().0;
                 (scale, scale)
             }
             StageScaleMode::NoBorder => {
@@ -595,6 +620,23 @@ impl<'gc> Stage<'gc> {
             height_delta + crop_y
         } else {
             height_delta / 2.0
+        };
+
+        let (zoom, x, y) = self.0.zoom.get();
+        let (tx, ty) = if scale_mode == StageScaleMode::ShowAll && zoom > 1.0 {
+            // No space beside the movie that the movie could fill; what it can't is shared out.
+            let place = |at: f64, shown: f64, viewport: f64| {
+                if shown < viewport {
+                    (viewport - shown) / 2.0
+                } else {
+                    at.clamp(viewport - shown, 0.0)
+                }
+            };
+            let x = place(x, movie_width * scale_x - 2.0 * crop_x, viewport_width);
+            let y = place(y, movie_height * scale_y - 2.0 * crop_y, viewport_height);
+            (x - crop_x, y - crop_y)
+        } else {
+            (tx, ty)
         };
 
         // The viewport can be additionally translated from within the SWF header.
