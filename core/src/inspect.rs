@@ -468,6 +468,40 @@ pub(crate) fn goto_source(clip: DisplayObject) {
     GOTO_SOURCES.with(|g| *g.borrow_mut().entry(key).or_default() += 1);
 }
 
+/// What the live orphans are: how many, and by class (with the movie it is from) how many of them and
+/// of all objects in them.
+pub fn orphan_classes(player: &mut Player) -> String {
+    fn size(o: DisplayObject) -> usize {
+        1 + o.as_container().map_or(0, |c| c.iter_render_list().map(size).sum())
+    }
+    player.mutate_with_update_context(|context| {
+        let (_, live) = context.orphan_manager.live_orphans(context.gc());
+        let mut classes = std::collections::HashMap::<String, (usize, usize)>::new();
+        for orphan in &live {
+            let mut inner = *orphan;
+            let mut names = Vec::new();
+            for _ in 0..4 {
+                let class = inner.object2().map(|o| o.instance_class().name().local_name().to_string());
+                names.push(class.unwrap_or_default());
+                match inner.as_container().and_then(|c| c.iter_render_list().next()) {
+                    Some(child) => inner = child,
+                    None => break,
+                }
+            }
+            let movie = inner.movie();
+            let file = movie.url().split('?').next().unwrap_or_default().rsplit('/').next().unwrap_or_default();
+            let entry = classes.entry(format!("{} {file}", names.join(">"))).or_default();
+            entry.0 += 1;
+            entry.1 += size(*orphan);
+        }
+        let mut classes: Vec<_> = classes.into_iter().collect();
+        classes.sort_by_key(|(_, (_, nodes))| std::cmp::Reverse(*nodes));
+        let total: usize = classes.iter().map(|(_, (_, nodes))| nodes).sum();
+        let top: Vec<String> = classes.iter().take(12).map(|(name, (n, nodes))| format!("{n}x/{nodes} {name}")).collect();
+        format!("{} orphans, {total} objects: {}", live.len(), top.join(" | "))
+    })
+}
+
 /// Counters, orphans and broadcast lists: one summary line, then each live orphan's tree
 /// (`depth` levels) into `out`.
 pub fn walk(player: &mut Player, depth: usize) -> (String, String) {
