@@ -4,12 +4,15 @@
 use crate::avm1::{Activation as Avm1Activation, ActivationIdentifier, ExecutionReason};
 use crate::display_object::{DisplayObject, TDisplayObject, TDisplayObjectContainer, TInteractiveObject};
 use crate::string::AvmString;
+use crate::context::UpdateContext;
 use crate::player::Player;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use swf::Twips;
 use crate::types::Percent;
 use swf::Point;
+use ruffle_render::matrix::Matrix;
+use crate::display_object::BoundsMode;
 
 /// Where the columns go, in stage pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -95,6 +98,18 @@ pub fn tapped(player: &mut Player, tapped: &str, open: [bool; 3]) {
     })
 }
 
+/// Each menu has a large unseen `back_btn` around it that closes it once the pointer is over it:
+/// beside the movie the pointer would cross it on its way from the button, so there it is off
+/// (the buttons close their menus themselves).
+fn hover_closes<'gc>(context: &mut UpdateContext<'gc>, dock: DisplayObject<'gc>, on: bool) {
+    let Some(interface) = dock.parent() else { return };
+    for (_, menu, _) in MENUS {
+        if let Some(back) = child(interface, menu).and_then(|m| child(m, "back_btn")) {
+            back.set_visible(context, on);
+        }
+    }
+}
+
 /// Moves the dock's buttons beside the movie (`Some`), or back (`None`). Returns where each one is
 /// then (stage pixels: x, y, width, height).
 pub fn arrange(player: &mut Player, bar: Option<SideBar>) -> Vec<(&'static str, [f64; 4])> {
@@ -164,6 +179,9 @@ pub fn arrange(player: &mut Player, bar: Option<SideBar>) -> Vec<(&'static str, 
             for (i, object) in chat_box.iter().enumerate() {
                 restore(context, &format!("chat#{i}"), *object);
             }
+            if let Some(background) = background {
+                background.set_matrix(Matrix::IDENTITY);
+            }
             if let (Some(drawer), Some((_, _, sx, sy))) = (drawer, PLACED.with(|p| p.borrow().1.get("log_mc").copied())) {
                 drawer.set_scale_x(Percent::from(sx));
                 drawer.set_scale_y(Percent::from(sy));
@@ -171,6 +189,7 @@ pub fn arrange(player: &mut Player, bar: Option<SideBar>) -> Vec<(&'static str, 
             for o in chat_box.iter().chain(background.iter()) {
                 o.set_visible(context, true);
             }
+            hover_closes(context, dock, true);
             stage.set_lifted(context.gc(), Vec::new());
             return Vec::new();
         };
@@ -179,6 +198,44 @@ pub fn arrange(player: &mut Player, bar: Option<SideBar>) -> Vec<(&'static str, 
         let row = f64::from(height) / 5.0;
         let mut lifted = Vec::new();
         let mut places = Vec::new();
+        // The bar's own panel, stood upright behind each column: the bar's, and a copy of it that
+        // is no child of the dock's (so neither drawn nor picked in place) but drawn as it would be.
+        if let Some(background) = background {
+            let copy = stage.lifted().into_iter().find(|o| {
+                o.parent().is_some_and(|p| DisplayObject::ptr_eq(p, dock)) && !dock.as_container().is_some_and(|c| c.iter_render_list().any(|c| DisplayObject::ptr_eq(c, *o)))
+            });
+            let copy = copy.or_else(|| {
+                let id = background.id();
+                let mc = context.gc();
+                let copy = context.library.library_for_movie_mut(background.movie()).instantiate_by_id(id, mc)?;
+                copy.set_parent(context, Some(dock));
+                Some(copy)
+            });
+            let bounds = background.self_bounds(BoundsMode::Engine);
+            let (left, top) = (bounds.x_min.to_pixels(), bounds.y_min.to_pixels());
+            let (long, thick) = (bounds.width().to_pixels(), bounds.height().to_pixels());
+            let middle = top + thick / 2.0;
+            let height = f64::from(height);
+            // As thick as the buttons are larger, and the stage's height but for a little.
+            let along = (height - 8.0) / long;
+            let width = f64::from(stage.movie_size().0);
+            // Its top edge, which faced the room under it, faces the room beside it. Room each strip has: twice the distance from its column to the movie's edge.
+            for (panel, x, room, flip) in [(Some(background), bar.left, -2.0 * bar.left, -1.0), (copy, bar.right, 2.0 * (bar.right - width), 1.0)] {
+                let Some(panel) = panel else { continue };
+                let across = (bar.scale * 1.15).min((room - 6.0) / thick);
+                let upright = Matrix {
+                    a: 0.0,
+                    b: along as f32,
+                    c: (across * flip) as f32,
+                    d: 0.0,
+                    tx: Twips::from_pixels(x - middle * across * flip),
+                    ty: Twips::from_pixels(4.0 - left * along),
+                };
+                panel.set_matrix(to_local * upright);
+                panel.set_visible(context, true);
+                lifted.push(panel);
+            }
+        }
         for (name, object) in &parts {
             let column = LEFT.iter().position(|n| n == name).map(|i| (bar.left, i)).or_else(|| RIGHT.iter().position(|n| n == name).map(|i| (bar.right, i)));
             let Some((x, i)) = column else { continue };
@@ -223,13 +280,11 @@ pub fn arrange(player: &mut Player, bar: Option<SideBar>) -> Vec<(&'static str, 
                 o.set_scale_y(Percent::from(sy / bar.scale));
             }
         }
-        if let Some(background) = background {
-            background.set_visible(context, false);
-        }
         if let (Some(drawer), Some((_, _, sx, sy))) = (drawer, original("log_mc")) {
             drawer.set_scale_x(Percent::from(sx * bar.drawer));
             drawer.set_scale_y(Percent::from(sy * bar.drawer));
         }
+        hover_closes(context, dock, false);
         stage.set_lifted(context.gc(), lifted);
         // The chat field has the keyboard while it shows.
         let field = chat.and_then(|c| child(c, "chat_input")).and_then(|f| f.as_interactive());
