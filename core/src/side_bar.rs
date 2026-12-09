@@ -228,7 +228,8 @@ pub fn arrange(player: &mut Player, bar: Option<SideBar>) -> Vec<(&'static str, 
             let strips = [(bar.left, -2.0 * bar.left, -1.0), (bar.right, 2.0 * (bar.right - width), 1.0)];
             for (k, copy) in copies.iter().enumerate().take(4) {
                 let (x, room, flip) = strips[k / 2];
-                let size = (bar.scale * 1.15).min((room - 6.0) / thick);
+                // As thick as the strip, whatever the buttons are.
+                let size = (room - 6.0) / thick;
                 // Panel pixels each piece shows along the panel: half the strip's length.
                 let shown = (length / 2.0 / size).min(long / 2.0);
                 let start = if k % 2 == 0 { left } else { left + long - shown };
