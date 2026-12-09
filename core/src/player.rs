@@ -327,6 +327,9 @@ enum RunState {
     Stepping,
 }
 
+/// The name a frontend's stage overlay goes by (`Player::load_stage_overlay`).
+const OVERLAY: &str = "frontend overlay";
+
 pub struct Player {
     /// The version of the player we're emulating.
     ///
@@ -2805,6 +2808,19 @@ impl Player {
     /// as the root movie would: a frontend's own UI, drawn and scaled with the content. The SWF
     /// shares the root movie's security domain. Returns false, loading nothing, until an AVM2
     /// root movie is on the stage.
+    /// Takes away the overlays `load_stage_overlay` put on the stage and loads `bytes` in their place
+    /// (a frontend trying out a new build of its own SWF).
+    pub fn reload_stage_overlay(&mut self, bytes: Vec<u8>) -> bool {
+        self.mutate_with_update_context(|context| {
+            let mut stage = context.stage;
+            let overlays: Vec<_> = stage.iter_render_list().filter(|o| o.name().is_some_and(|n| n.to_string() == OVERLAY)).collect();
+            for overlay in overlays {
+                stage.remove_child(context, overlay);
+            }
+        });
+        self.load_stage_overlay(bytes)
+    }
+
     pub fn load_stage_overlay(&mut self, bytes: Vec<u8>) -> bool {
         self.mutate_with_update_context(|context| {
             let root = context.stage.root_clip();
@@ -2827,6 +2843,11 @@ impl Player {
                 loader.call_public_property(
                     AvmString::new_utf8(activation.gc(), "loadBytes"),
                     FunctionArgs::from_slice(&[data.into()]),
+                    &mut activation,
+                )?;
+                loader.set_public_property(
+                    AvmString::new_utf8(activation.gc(), "name"),
+                    AvmString::new_utf8(activation.gc(), OVERLAY).into(),
                     &mut activation,
                 )?;
                 Avm2Value::from(stage).call_public_property(
