@@ -760,6 +760,8 @@ impl<'gc> Stage<'gc> {
                 tz: 0.0,
             });
             super::DRAWING_LIFTED.with(|d| d.set(true));
+            // Not on a render list (the copies `side_bar` draws), so not readied by its parent.
+            object.pre_render(context);
             object.render(context);
             super::DRAWING_LIFTED.with(|d| d.set(false));
             context.transform_stack.pop();

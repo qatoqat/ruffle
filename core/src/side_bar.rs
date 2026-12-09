@@ -10,7 +10,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use swf::Twips;
 use crate::types::Percent;
-use swf::Point;
+use swf::{Point, Rectangle};
 use ruffle_render::matrix::Matrix;
 use crate::display_object::BoundsMode;
 
@@ -98,6 +98,11 @@ pub fn tapped(player: &mut Player, tapped: &str, open: [bool; 3]) {
     })
 }
 
+/// Whether `object` is on the dock's render list (a copy `arrange` made isn't).
+fn in_dock<'gc>(dock: DisplayObject<'gc>, object: DisplayObject<'gc>) -> bool {
+    dock.as_container().is_some_and(|c| c.iter_render_list().any(|c| DisplayObject::ptr_eq(c, object)))
+}
+
 /// Each menu has a large unseen `back_btn` around it that closes it once the pointer is over it:
 /// beside the movie the pointer would cross it on its way from the button, so there it is off
 /// (the buttons close their menus themselves).
@@ -179,9 +184,6 @@ pub fn arrange(player: &mut Player, bar: Option<SideBar>) -> Vec<(&'static str, 
             for (i, object) in chat_box.iter().enumerate() {
                 restore(context, &format!("chat#{i}"), *object);
             }
-            if let Some(background) = background {
-                background.set_matrix(Matrix::IDENTITY);
-            }
             if let (Some(drawer), Some((_, _, sx, sy))) = (drawer, PLACED.with(|p| p.borrow().1.get("log_mc").copied())) {
                 drawer.set_scale_x(Percent::from(sx));
                 drawer.set_scale_y(Percent::from(sy));
@@ -198,42 +200,55 @@ pub fn arrange(player: &mut Player, bar: Option<SideBar>) -> Vec<(&'static str, 
         let row = f64::from(height) / 5.0;
         let mut lifted = Vec::new();
         let mut places = Vec::new();
-        // The bar's own panel, stood upright behind each column: the bar's, and a copy of it that
-        // is no child of the dock's (so neither drawn nor picked in place) but drawn as it would be.
+        // The bar's own panel, stood upright behind each column: two copies of it a column, each
+        // scaled alike both ways and showing one end (the rounded ends keep their shape), so long
+        // that their straight middles meet. The copies are no children of the dock's (so neither
+        // drawn nor picked in place) but drawn as they would be.
         if let Some(background) = background {
-            let copy = stage.lifted().into_iter().find(|o| {
-                o.parent().is_some_and(|p| DisplayObject::ptr_eq(p, dock)) && !dock.as_container().is_some_and(|c| c.iter_render_list().any(|c| DisplayObject::ptr_eq(c, *o)))
-            });
-            let copy = copy.or_else(|| {
-                let id = background.id();
+            let mut copies: Vec<DisplayObject> = stage
+                .lifted()
+                .into_iter()
+                .filter(|o| o.parent().is_some_and(|p| DisplayObject::ptr_eq(p, dock)) && !in_dock(dock, *o))
+                .collect();
+            while copies.len() < 4 {
                 let mc = context.gc();
-                let copy = context.library.library_for_movie_mut(background.movie()).instantiate_by_id(id, mc)?;
+                let Some(copy) = context.library.library_for_movie_mut(background.movie()).instantiate_by_id(background.id(), mc) else { break };
                 copy.set_parent(context, Some(dock));
-                Some(copy)
-            });
+                copies.push(copy);
+            }
+            background.set_visible(context, false);
             let bounds = background.self_bounds(BoundsMode::Engine);
             let (left, top) = (bounds.x_min.to_pixels(), bounds.y_min.to_pixels());
             let (long, thick) = (bounds.width().to_pixels(), bounds.height().to_pixels());
-            let middle = top + thick / 2.0;
-            let height = f64::from(height);
-            // As thick as the buttons are larger, and the stage's height but for a little.
-            let along = (height - 8.0) / long;
-            let width = f64::from(stage.movie_size().0);
-            // Its top edge, which faced the room under it, faces the room beside it. Room each strip has: twice the distance from its column to the movie's edge.
-            for (panel, x, room, flip) in [(Some(background), bar.left, -2.0 * bar.left, -1.0), (copy, bar.right, 2.0 * (bar.right - width), 1.0)] {
-                let Some(panel) = panel else { continue };
-                let across = (bar.scale * 1.15).min((room - 6.0) / thick);
+            let (width, height) = (f64::from(stage.movie_size().0), f64::from(height));
+            let length = height - 8.0;
+            // Its top edge, which faced the room under it, faces the room beside it. Room each
+            // strip has: twice the distance from its column to the movie's edge.
+            let strips = [(bar.left, -2.0 * bar.left, -1.0), (bar.right, 2.0 * (bar.right - width), 1.0)];
+            for (k, copy) in copies.iter().enumerate().take(4) {
+                let (x, room, flip) = strips[k / 2];
+                let size = (bar.scale * 1.15).min((room - 6.0) / thick);
+                // Panel pixels each piece shows along the panel: half the strip's length.
+                let shown = (length / 2.0 / size).min(long / 2.0);
+                let start = if k % 2 == 0 { left } else { left + long - shown };
+                copy.set_has_scroll_rect(true);
+                copy.set_next_scroll_rect(Rectangle {
+                    x_min: Twips::from_pixels(start),
+                    y_min: Twips::from_pixels(top),
+                    x_max: Twips::from_pixels(start + shown),
+                    y_max: Twips::from_pixels(top + thick),
+                });
                 let upright = Matrix {
                     a: 0.0,
-                    b: along as f32,
-                    c: (across * flip) as f32,
+                    b: size as f32,
+                    c: (size * flip) as f32,
                     d: 0.0,
-                    tx: Twips::from_pixels(x - middle * across * flip),
-                    ty: Twips::from_pixels(4.0 - left * along),
+                    tx: Twips::from_pixels(x - thick / 2.0 * size * flip),
+                    ty: Twips::from_pixels(4.0 + (k % 2) as f64 * (length - shown * size)),
                 };
-                panel.set_matrix(to_local * upright);
-                panel.set_visible(context, true);
-                lifted.push(panel);
+                copy.set_matrix(to_local * upright);
+                copy.set_visible(context, true);
+                lifted.push(*copy);
             }
         }
         for (name, object) in &parts {
