@@ -76,6 +76,9 @@ pub struct StageData<'gc> {
     /// Drawn over the letterbox, where they are: a frontend's use of the space beside the movie.
     lifted: RefLock<Vec<DisplayObject<'gc>>>,
 
+    /// Copies a frontend made of objects (`avm1_bridge`): children of no one's render list.
+    copies: RefLock<Vec<DisplayObject<'gc>>>,
+
     /// A tracker for the current keyboard focused element
     focus_tracker: FocusTracker<'gc>,
 
@@ -208,6 +211,7 @@ impl<'gc> Stage<'gc> {
                 loader_info: Lock::new(None),
                 stage3ds: RefLock::new(vec![]),
                 lifted: RefLock::new(vec![]),
+                copies: RefLock::new(vec![]),
                 movie: Lock::new(movie),
                 viewport_matrix: Cell::new(Matrix::IDENTITY),
                 letterbox_matrix: Cell::new(Matrix::IDENTITY),
@@ -353,6 +357,21 @@ impl<'gc> Stage<'gc> {
             object.base().set_lifted(true);
         }
         unlock!(Gc::write(mc, self.0), StageData, lifted).replace(objects);
+    }
+
+    /// Keeps `copy` (see `copies`); returns its index.
+    pub fn add_copy(self, mc: &Mutation<'gc>, copy: DisplayObject<'gc>) -> usize {
+        let mut copies = unlock!(Gc::write(mc, self.0), StageData, copies).borrow_mut();
+        copies.push(copy);
+        copies.len() - 1
+    }
+
+    pub fn copies(self) -> Vec<DisplayObject<'gc>> {
+        self.0.copies.borrow().clone()
+    }
+
+    pub fn clear_copies(self, mc: &Mutation<'gc>) {
+        unlock!(Gc::write(mc, self.0), StageData, copies).borrow_mut().clear();
     }
 
     /// What `set_lifted` was given.

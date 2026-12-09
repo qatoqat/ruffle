@@ -2811,17 +2811,54 @@ impl Player {
     /// Takes away the overlays `load_stage_overlay` put on the stage and loads `bytes` in their place
     /// (a frontend trying out a new build of its own SWF).
     pub fn reload_stage_overlay(&mut self, bytes: Vec<u8>) -> bool {
-        self.mutate_with_update_context(|context| {
-            let mut stage = context.stage;
-            let overlays: Vec<_> = stage.iter_render_list().filter(|o| o.name().is_some_and(|n| n.to_string() == OVERLAY)).collect();
-            for overlay in overlays {
-                stage.remove_child(context, overlay);
-            }
-        });
+        self.unload_named(OVERLAY);
         self.load_stage_overlay(bytes)
     }
 
+    /// Loads a frontend's module (a SWF over the movie, as `load_stage_overlay`), in place of one
+    /// of that name. It reaches the movie's AVM1 objects through `avm1_bridge`.
+    pub fn load_module(&mut self, name: &str, bytes: Vec<u8>) -> bool {
+        let name = format!("module {name}");
+        self.unload_named(&name);
+        self.load_named(&name, bytes)
+    }
+
+    /// Takes away a module `load_module` loaded.
+    pub fn unload_module(&mut self, name: &str) {
+        self.unload_named(&format!("module {name}"));
+    }
+
+    /// Calls `name` if a script exposed it (`ExternalInterface.addCallback`); else `None`.
+    pub fn call_if_exposed(&mut self, name: &str, args: impl IntoIterator<Item = ExternalValue>) -> Option<ExternalValue> {
+        self.mutate_with_update_context(|context| {
+            let callback = context.external_interface.get_callback(name)?;
+            Some(callback.call(context, name, args))
+        })
+    }
+
+    /// Unloads and takes off the stage its children named `name` (loaders this player added).
+    fn unload_named(&mut self, name: &str) {
+        self.mutate_with_update_context(|context| {
+            let mut stage = context.stage;
+            let loaders: Vec<_> = stage.iter_render_list().filter(|o| o.name().is_some_and(|n| n.to_string() == name)).collect();
+            for loader in loaders {
+                if let Some(object) = loader.object2() {
+                    let mut activation = Avm2Activation::from_nothing(context);
+                    let unload = AvmString::new_utf8(activation.gc(), "unloadAndStop");
+                    if let Err(e) = Avm2Value::from(object).call_public_property(unload, FunctionArgs::from_slice(&[]), &mut activation) {
+                        tracing::warn!("Couldn't unload {name}: {e:?}");
+                    }
+                }
+                stage.remove_child(context, loader);
+            }
+        });
+    }
+
     pub fn load_stage_overlay(&mut self, bytes: Vec<u8>) -> bool {
+        self.load_named(OVERLAY, bytes)
+    }
+
+    fn load_named(&mut self, name: &str, bytes: Vec<u8>) -> bool {
         self.mutate_with_update_context(|context| {
             let root = context.stage.root_clip();
             let Some(stage) = context.stage.object2() else {
@@ -2847,7 +2884,7 @@ impl Player {
                 )?;
                 loader.set_public_property(
                     AvmString::new_utf8(activation.gc(), "name"),
-                    AvmString::new_utf8(activation.gc(), OVERLAY).into(),
+                    AvmString::new_utf8(activation.gc(), name).into(),
                     &mut activation,
                 )?;
                 Avm2Value::from(stage).call_public_property(
@@ -2857,7 +2894,7 @@ impl Player {
                 )
             });
             if let Err(e) = result {
-                tracing::error!("Couldn't load the stage overlay: {e:?}");
+                tracing::error!("Couldn't load {name}: {e:?}");
             }
             true
         })
