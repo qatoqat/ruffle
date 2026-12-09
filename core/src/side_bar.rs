@@ -221,7 +221,8 @@ pub fn arrange(player: &mut Player, bar: Option<SideBar>) -> Vec<(&'static str, 
             let (left, top) = (bounds.x_min.to_pixels(), bounds.y_min.to_pixels());
             let (long, thick) = (bounds.width().to_pixels(), bounds.height().to_pixels());
             let (width, height) = (f64::from(stage.movie_size().0), f64::from(height));
-            let length = height - 8.0;
+            // End to end: from the top edge of the window to its bottom.
+            let length = height;
             // Its top edge, which faced the room under it, faces the room beside it. Room each
             // strip has: twice the distance from its column to the movie's edge.
             let strips = [(bar.left, -2.0 * bar.left, -1.0), (bar.right, 2.0 * (bar.right - width), 1.0)];
@@ -244,7 +245,7 @@ pub fn arrange(player: &mut Player, bar: Option<SideBar>) -> Vec<(&'static str, 
                     c: (size * flip) as f32,
                     d: 0.0,
                     tx: Twips::from_pixels(x - thick / 2.0 * size * flip),
-                    ty: Twips::from_pixels(4.0 + (k % 2) as f64 * (length - shown * size)),
+                    ty: Twips::from_pixels((k % 2) as f64 * (length - shown * size)),
                 };
                 copy.set_matrix(to_local * upright);
                 copy.set_visible(context, true);
