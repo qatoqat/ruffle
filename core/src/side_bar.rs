@@ -26,6 +26,13 @@ pub struct SideBar {
     pub chat: bool,
     /// How much larger the chat log's drawer at the top is.
     pub drawer: f64,
+    /// How much larger the panel behind each column, and its buttons, are than in the bar.
+    pub panel: f64,
+    /// Stage pixels between a button and the next, the panel's ends and its rim; `None`: as far
+    /// as a button was from the bar's rim.
+    pub gap: Option<f64>,
+    /// How many of each column's buttons go at the top; the rest go at the bottom.
+    pub top: usize,
 }
 
 const LEFT: [&str; 5] = ["puffle_btn", "emote_btn", "action_btn", "throw_btn", "safe_btn"];
@@ -197,7 +204,6 @@ pub fn arrange(player: &mut Player, bar: Option<SideBar>) -> Vec<(&'static str, 
         };
         let to_local = dock.global_to_local_matrix().unwrap_or_default();
         let (_, height) = stage.movie_size();
-        let row = f64::from(height) / 5.0;
         let mut lifted = Vec::new();
         let mut places = Vec::new();
         // The bar's own panel, stood upright behind each column, in pieces (below) so its rounded
@@ -205,7 +211,7 @@ pub fn arrange(player: &mut Player, bar: Option<SideBar>) -> Vec<(&'static str, 
         // drawn nor picked in place) but drawn as they would be.
         // Each column's centre and the scale of its buttons: as the bar's panel behind it, and as far
         // from its rim as they were (or else where `bar` says).
-        let mut columns = [(bar.left, bar.scale), (bar.right, bar.scale)];
+        let mut columns = [(bar.left, bar.scale, 4.0), (bar.right, bar.scale, 4.0)];
         if let Some(background) = background {
             let mut copies: Vec<DisplayObject> = stage
                 .lifted()
@@ -234,13 +240,14 @@ pub fn arrange(player: &mut Player, bar: Option<SideBar>) -> Vec<(&'static str, 
             for (k, copy) in copies.iter().enumerate().take(8) {
                 let (inner, room, flip) = strips[k / 4];
                 let (end, outer) = (k % 2, (k / 2) % 2 == 1);
-                let size = bar.drawer.min((room - 6.0) / thick);
+                let size = bar.panel.min((room - 6.0) / thick);
                 // The rim's edge, a little off the movie's.
                 let rim = inner + 3.0 * flip;
                 if k % 4 == 0 {
-                    let gap = PLACED.with(|p| p.borrow().1.get(LEFT[0]).map(|o| o.1 - top));
+                    // From the rim to a button's edge, and so to its centre.
+                    let gap = bar.gap.or_else(|| PLACED.with(|p| p.borrow().1.get(LEFT[0]).map(|o| (o.1 - top - 14.0) * size)));
                     if let Some(gap) = gap {
-                        columns[k / 4] = (rim + flip * gap * size, size);
+                        columns[k / 4] = (rim + flip * (gap + 14.0 * size), size, gap);
                     }
                 }
                 let half = thick / 2.0;
@@ -276,8 +283,14 @@ pub fn arrange(player: &mut Player, bar: Option<SideBar>) -> Vec<(&'static str, 
         }
         for (name, object) in &parts {
             let column = LEFT.iter().position(|n| n == name).map(|i| (columns[0], i)).or_else(|| RIGHT.iter().position(|n| n == name).map(|i| (columns[1], i)));
-            let Some(((x, scale), i)) = column else { continue };
-            let y = row * (i as f64 + 0.5);
+            let Some(((x, scale, gap), i)) = column else { continue };
+            // The first `bar.top` from the top down, the rest from the bottom up, `gap` apart.
+            let step = 28.0 * scale + gap;
+            let y = if i < bar.top {
+                gap + 14.0 * scale + step * i as f64
+            } else {
+                f64::from(height) - gap - 14.0 * scale - step * (LEFT.len() - 1 - i) as f64
+            };
             let at = to_local * Point::new(Twips::from_pixels(x), Twips::from_pixels(y));
             let (_, _, sx, sy) = PLACED.with(|p| p.borrow().1.get(*name).copied()).unwrap_or((0.0, 0.0, 100.0, 100.0));
             object.set_x(at.x);
