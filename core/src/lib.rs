@@ -84,6 +84,7 @@ pub mod external;
 pub mod i18n;
 #[cfg(feature = "inspect")]
 pub mod inspect;
+pub mod side_bar;
 pub mod stub;
 
 pub use context_menu::ContextMenuItem;

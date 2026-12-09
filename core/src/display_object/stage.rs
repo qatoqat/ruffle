@@ -73,6 +73,9 @@ pub struct StageData<'gc> {
     /// An array of AVM2 'Stage3D' instances
     stage3ds: RefLock<Vec<Avm2Stage3DObject<'gc>>>,
 
+    /// Drawn over the letterbox, where they are: a frontend's use of the space beside the movie.
+    lifted: RefLock<Vec<DisplayObject<'gc>>>,
+
     /// A tracker for the current keyboard focused element
     focus_tracker: FocusTracker<'gc>,
 
@@ -204,6 +207,7 @@ impl<'gc> Stage<'gc> {
                 avm2_object: Lock::new(None),
                 loader_info: Lock::new(None),
                 stage3ds: RefLock::new(vec![]),
+                lifted: RefLock::new(vec![]),
                 movie: Lock::new(movie),
                 viewport_matrix: Cell::new(Matrix::IDENTITY),
                 letterbox_matrix: Cell::new(Matrix::IDENTITY),
@@ -337,6 +341,23 @@ impl<'gc> Stage<'gc> {
 
         // Flash Player redraws right away when the quality is changed.
         *context.needs_render = true;
+    }
+
+    /// Has these objects drawn over the letterbox instead of in place (they're still picked
+    /// where they are), so that ones moved beside the movie show.
+    pub fn set_lifted(self, mc: &Mutation<'gc>, objects: Vec<DisplayObject<'gc>>) {
+        for old in self.0.lifted.borrow().iter() {
+            old.base().set_lifted(false);
+        }
+        for object in &objects {
+            object.base().set_lifted(true);
+        }
+        unlock!(Gc::write(mc, self.0), StageData, lifted).replace(objects);
+    }
+
+    /// What `set_lifted` was given.
+    pub fn lifted(self) -> Vec<DisplayObject<'gc>> {
+        self.0.lifted.borrow().clone()
     }
 
     pub fn stage3ds(&self) -> Ref<'_, Vec<Avm2Stage3DObject<'gc>>> {
@@ -727,6 +748,21 @@ impl<'gc> Stage<'gc> {
 
         if self.should_letterbox() {
             self.draw_letterbox(context);
+        }
+
+        let lifted = self.0.lifted.borrow().clone();
+        for object in lifted {
+            let Some(parent) = object.parent() else { continue };
+            context.transform_stack.push(&Transform {
+                matrix: parent.local_to_global_matrix(),
+                color_transform: Default::default(),
+                perspective_projection: None,
+                tz: 0.0,
+            });
+            super::DRAWING_LIFTED.with(|d| d.set(true));
+            object.render(context);
+            super::DRAWING_LIFTED.with(|d| d.set(false));
+            context.transform_stack.pop();
         }
 
         context.transform_stack.pop();

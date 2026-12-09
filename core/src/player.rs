@@ -3601,6 +3601,18 @@ fn run_mouse_pick<'gc>(
     context: &mut UpdateContext<'gc>,
     require_button_mode: bool,
 ) -> Option<InteractiveObject<'gc>> {
+    // Objects drawn over the letterbox first, where they are: their containers' scroll rects and
+    // masks would keep them from being picked beside the movie.
+    let lifted = context.stage.lifted();
+    let point = *context.mouse_position;
+    for object in lifted.iter().rev() {
+        if let Some(interactive) = object.as_interactive()
+            && !object.movie().is_action_script_3()
+            && let Some(hit) = interactive.mouse_pick_avm1(context, point, require_button_mode)
+        {
+            return Some(hit);
+        }
+    }
     context.stage.iter_render_list().rev().find_map(|level| {
         level.as_interactive().and_then(|l| {
             if l.as_displayobject().movie().is_action_script_3() {

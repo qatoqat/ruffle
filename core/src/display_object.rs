@@ -1004,6 +1004,11 @@ impl<'gc> DisplayObjectBase<'gc> {
         self.contains_flag(DisplayObjectFlags::TRANSFORMED_BY_SCRIPT)
     }
 
+    /// Drawn over the letterbox instead of in place (`Stage::set_lifted`).
+    pub(crate) fn set_lifted(&self, value: bool) {
+        self.set_flag(DisplayObjectFlags::LIFTED, value);
+    }
+
     fn set_transformed_by_script(&self, value: bool) {
         self.set_flag(DisplayObjectFlags::TRANSFORMED_BY_SCRIPT, value);
     }
@@ -1191,6 +1196,8 @@ pub fn release_bitmap_caches(object: DisplayObject<'_>) {
 }
 
 thread_local! {
+    /// The objects drawn over the letterbox are being drawn (see `Stage::set_lifted`).
+    pub(crate) static DRAWING_LIFTED: Cell<bool> = const { Cell::new(false) };
     /// Counts changes to any object's matrix, parent or scroll rect (see
     /// `local_to_global_matrix_without_own_scroll_rect`).
     static GEOMETRY: Cell<u32> = const { Cell::new(0) };
@@ -1234,6 +1241,9 @@ pub fn render_base<'gc>(
 ) {
     if options.skip_masks && this.maskee().is_some() {
         // Skip rendering masks (unless we are rendering one explicitly).
+        return;
+    }
+    if this.base().contains_flag(DisplayObjectFlags::LIFTED) && !DRAWING_LIFTED.with(Cell::get) {
         return;
     }
     if this.base().motion.borrow().hidden_after_load() {
@@ -1801,7 +1811,7 @@ pub trait TDisplayObject<'gc>:
     /// its own, it takes the long way.
     #[no_dynamic]
     fn culled(self, context: &RenderContext<'_, 'gc>) -> bool {
-        if context.is_offscreen {
+        if context.is_offscreen || DRAWING_LIFTED.with(Cell::get) {
             return false;
         }
         let stage = context.stage;
@@ -3558,6 +3568,9 @@ bitflags! {
         /// events before removing it. Removing it again with these methods in
         /// the meantime throws an error.
         const BEING_REMOVED_BY_AVM2   = 1 << 17;
+
+        /// Drawn over the letterbox instead of in place (`Stage::set_lifted`).
+        const LIFTED                  = 1 << 31;
 
         /// This object is AVM2 content or has some below it. Set on every ancestor when such
         /// an object is added, and never cleared: the AVM2 frame passes (`enter_frame`,
