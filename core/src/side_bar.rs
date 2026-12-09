@@ -200,17 +200,19 @@ pub fn arrange(player: &mut Player, bar: Option<SideBar>) -> Vec<(&'static str, 
         let row = f64::from(height) / 5.0;
         let mut lifted = Vec::new();
         let mut places = Vec::new();
-        // The bar's own panel, stood upright behind each column: two copies of it a column, each
-        // scaled alike both ways and showing one end (the rounded ends keep their shape), so long
-        // that their straight middles meet. The copies are no children of the dock's (so neither
+        // The bar's own panel, stood upright behind each column, in pieces (below) so its rounded
+        // ends and border keep their shape. The copies are no children of the dock's (so neither
         // drawn nor picked in place) but drawn as they would be.
+        // Each column's centre and the scale of its buttons: as the bar's panel behind it, and as far
+        // from its rim as they were (or else where `bar` says).
+        let mut columns = [(bar.left, bar.scale), (bar.right, bar.scale)];
         if let Some(background) = background {
             let mut copies: Vec<DisplayObject> = stage
                 .lifted()
                 .into_iter()
                 .filter(|o| o.parent().is_some_and(|p| DisplayObject::ptr_eq(p, dock)) && !in_dock(dock, *o))
                 .collect();
-            while copies.len() < 4 {
+            while copies.len() < 8 {
                 let mc = context.gc();
                 let Some(copy) = context.library.library_for_movie_mut(background.movie()).instantiate_by_id(background.id(), mc) else { break };
                 copy.set_parent(context, Some(dock));
@@ -225,28 +227,47 @@ pub fn arrange(player: &mut Player, bar: Option<SideBar>) -> Vec<(&'static str, 
             let length = height;
             // Its top edge, which faced the room under it, faces the room beside it. Room each
             // strip has: twice the distance from its column to the movie's edge.
-            let strips = [(bar.left, -2.0 * bar.left, -1.0), (bar.right, 2.0 * (bar.right - width), 1.0)];
-            for (k, copy) in copies.iter().enumerate().take(4) {
-                let (x, room, flip) = strips[k / 2];
-                // As thick as the strip, whatever the buttons are.
-                let size = (room - 6.0) / thick;
+            // Each column: two ends (top, bottom), each in two halves across: the inner one, with
+            // the rim, as large as the log drawer is drawn (its border as thick); the outer one
+            // stretched only across, out to the window's edge.
+            let strips = [(0.0, -2.0 * bar.left, -1.0), (width, 2.0 * (bar.right - width), 1.0)];
+            for (k, copy) in copies.iter().enumerate().take(8) {
+                let (inner, room, flip) = strips[k / 4];
+                let (end, outer) = (k % 2, (k / 2) % 2 == 1);
+                let size = bar.drawer.min((room - 6.0) / thick);
+                // The rim's edge, a little off the movie's.
+                let rim = inner + 3.0 * flip;
+                if k % 4 == 0 {
+                    let gap = PLACED.with(|p| p.borrow().1.get(LEFT[0]).map(|o| o.1 - top));
+                    if let Some(gap) = gap {
+                        columns[k / 4] = (rim + flip * gap * size, size);
+                    }
+                }
+                let half = thick / 2.0;
+                // Across: the inner half at `size`; the outer from there past the window's edge.
+                let (from, across, at) = if outer {
+                    let reach = (room - 3.0 - half * size + 4.0).max(half * size);
+                    (top + half, reach / half, rim + flip * half * size)
+                } else {
+                    (top, size, rim)
+                };
                 // Panel pixels each piece shows along the panel: half the strip's length.
                 let shown = (length / 2.0 / size).min(long / 2.0);
-                let start = if k % 2 == 0 { left } else { left + long - shown };
+                let start = if end == 0 { left } else { left + long - shown };
                 copy.set_has_scroll_rect(true);
                 copy.set_next_scroll_rect(Rectangle {
                     x_min: Twips::from_pixels(start),
-                    y_min: Twips::from_pixels(top),
+                    y_min: Twips::from_pixels(from),
                     x_max: Twips::from_pixels(start + shown),
-                    y_max: Twips::from_pixels(top + thick),
+                    y_max: Twips::from_pixels(from + half),
                 });
                 let upright = Matrix {
                     a: 0.0,
                     b: size as f32,
-                    c: (size * flip) as f32,
+                    c: (across * flip) as f32,
                     d: 0.0,
-                    tx: Twips::from_pixels(x - thick / 2.0 * size * flip),
-                    ty: Twips::from_pixels((k % 2) as f64 * (length - shown * size)),
+                    tx: Twips::from_pixels(at),
+                    ty: Twips::from_pixels(end as f64 * (length - shown * size)),
                 };
                 copy.set_matrix(to_local * upright);
                 copy.set_visible(context, true);
@@ -254,17 +275,17 @@ pub fn arrange(player: &mut Player, bar: Option<SideBar>) -> Vec<(&'static str, 
             }
         }
         for (name, object) in &parts {
-            let column = LEFT.iter().position(|n| n == name).map(|i| (bar.left, i)).or_else(|| RIGHT.iter().position(|n| n == name).map(|i| (bar.right, i)));
-            let Some((x, i)) = column else { continue };
+            let column = LEFT.iter().position(|n| n == name).map(|i| (columns[0], i)).or_else(|| RIGHT.iter().position(|n| n == name).map(|i| (columns[1], i)));
+            let Some(((x, scale), i)) = column else { continue };
             let y = row * (i as f64 + 0.5);
             let at = to_local * Point::new(Twips::from_pixels(x), Twips::from_pixels(y));
             let (_, _, sx, sy) = PLACED.with(|p| p.borrow().1.get(*name).copied()).unwrap_or((0.0, 0.0, 100.0, 100.0));
             object.set_x(at.x);
             object.set_y(at.y);
-            object.set_scale_x(Percent::from(sx * bar.scale));
-            object.set_scale_y(Percent::from(sy * bar.scale));
+            object.set_scale_x(Percent::from(sx * scale));
+            object.set_scale_y(Percent::from(sy * scale));
             lifted.push(*object);
-            let half = 14.0 * bar.scale;
+            let half = 14.0 * scale;
             places.push((*name, [x - half, y - half, 2.0 * half, 2.0 * half]));
         }
         // Icons go with the button they were over, as much larger.
@@ -272,11 +293,12 @@ pub fn arrange(player: &mut Player, bar: Option<SideBar>) -> Vec<(&'static str, 
         for (name, icon) in &icons {
             let Some((ix, iy, isx, isy)) = original(name) else { continue };
             let over = parts.iter().filter(|(n, _)| *n != "chat_mc").filter_map(|(n, b)| Some((original(n)?, *b))).min_by(|((ax, ..), _), ((bx, ..), _)| (ax - ix).abs().total_cmp(&(bx - ix).abs()));
-            let Some(((bx, by, ..), button)) = over.filter(|((bx, ..), _)| (bx - ix).abs() < 20.0) else { continue };
-            icon.set_x(button.x() + Twips::from_pixels((ix - bx) * bar.scale));
-            icon.set_y(button.y() + Twips::from_pixels((iy - by) * bar.scale));
-            icon.set_scale_x(Percent::from(isx * bar.scale));
-            icon.set_scale_y(Percent::from(isy * bar.scale));
+            let Some(((bx, by, bsx, _), button)) = over.filter(|((bx, ..), _)| (bx - ix).abs() < 20.0) else { continue };
+            let scale = button.scale_x().percent() / bsx;
+            icon.set_x(button.x() + Twips::from_pixels((ix - bx) * scale));
+            icon.set_y(button.y() + Twips::from_pixels((iy - by) * scale));
+            icon.set_scale_x(Percent::from(isx * scale));
+            icon.set_scale_y(Percent::from(isy * scale));
             lifted.push(*icon);
         }
         // The box shows where it was in the bar, though the arrow it was beside isn't.
@@ -293,8 +315,8 @@ pub fn arrange(player: &mut Player, bar: Option<SideBar>) -> Vec<(&'static str, 
                 let at = inverse * was;
                 o.set_x(at.x);
                 o.set_y(at.y);
-                o.set_scale_x(Percent::from(sx / bar.scale));
-                o.set_scale_y(Percent::from(sy / bar.scale));
+                o.set_scale_x(Percent::from(sx / columns[1].1));
+                o.set_scale_y(Percent::from(sy / columns[1].1));
             }
         }
         if let (Some(drawer), Some((_, _, sx, sy))) = (drawer, original("log_mc")) {
