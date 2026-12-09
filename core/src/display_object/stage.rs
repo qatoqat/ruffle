@@ -772,6 +772,9 @@ impl<'gc> Stage<'gc> {
         let lifted = self.0.lifted.borrow().clone();
         for object in lifted {
             let Some(parent) = object.parent() else { continue };
+            if !shown_where_it_is(object) {
+                continue;
+            }
             context.transform_stack.push(&Transform {
                 matrix: parent.local_to_global_matrix(),
                 color_transform: Default::default(),
@@ -1387,4 +1390,17 @@ impl FromStr for WindowMode {
         };
         Ok(window_mode)
     }
+}
+
+/// Whether a lifted object shows where it is: it and every parent visible (the game hides its bar
+/// while loading). Hidden there, it is neither drawn nor picked beside the movie.
+pub(crate) fn shown_where_it_is(object: DisplayObject<'_>) -> bool {
+    let mut at = Some(object);
+    while let Some(o) = at {
+        if !o.visible() {
+            return false;
+        }
+        at = o.parent();
+    }
+    true
 }

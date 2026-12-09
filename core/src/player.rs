@@ -3666,6 +3666,7 @@ fn run_mouse_pick<'gc>(
     for object in lifted.iter().rev() {
         if let Some(interactive) = object.as_interactive()
             && !object.movie().is_action_script_3()
+            && crate::display_object::shown_where_it_is(*object)
             && let Some(hit) = interactive.mouse_pick_avm1(context, point, require_button_mode)
         {
             return Some(hit);

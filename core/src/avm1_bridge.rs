@@ -19,7 +19,7 @@ use swf::{Rectangle, Twips};
 /// - `find(parent, name)`: the path of the first object (breadth first) named `name` whose
 ///   parent is named `parent` (`""`: any), or null.
 /// - `children(path)`: its render list, each as `info` gives it.
-/// - `info(path)`: `{path, name, kind, id, x, y, sx, sy, visible, bounds: [x, y, w, h] (own
+/// - `info(path)`: `{path, name, kind, id, x, y, sx, sy, visible, frame (a clip's, else 0), bounds: [x, y, w, h] (own
 ///   space, children too), world: [x, y, w, h] (stage), matrix: [a, b, c, d, tx, ty] (to the stage)}`.
 /// - `set(path, {x, y, sx, sy, visible, matrix, scroll, stage})`: any of them; `matrix` is
 ///   `[a, b, c, d, tx, ty]`, `scroll` a scroll rect `[x, y, w, h]` (or null for none). With
@@ -207,6 +207,7 @@ fn info<'gc>(context: &UpdateContext<'gc>, object: DisplayObject<'gc>) -> Value 
         ("sx".to_owned(), Value::Number(object.scale_x().percent())),
         ("sy".to_owned(), Value::Number(object.scale_y().percent())),
         ("visible".to_owned(), Value::Bool(object.visible())),
+        ("frame".to_owned(), Value::Number(object.as_movie_clip().map_or(0.0, |c| c.current_frame().into()))),
         // With its children (an AVM1 button's own bounds are empty: its looks are its states).
         ("bounds".to_owned(), rect(object.bounds_with_transform(&Matrix::IDENTITY, BoundsMode::Engine))),
         ("world".to_owned(), rect(object.world_bounds(BoundsMode::Engine))),
