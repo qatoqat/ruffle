@@ -707,7 +707,13 @@ fn hash_command(command: &Command, h: &mut impl Hasher) -> Option<Rect> {
             matrix *= Matrix::scale(region.width() as f32, region.height() as f32);
             known.then(|| transformed(&matrix, UNIT))
         }
-        Command::RenderStage3D { .. } => None,
+        Command::RenderStage3D { bitmap, transform } => {
+            // Each Context3D.present() touches the front buffer, so a new Stage3D frame changes
+            // the hash. The bounds stay unknown (the back buffer may be any size): a full redraw.
+            h.write_u64(as_texture(bitmap).stamp.get());
+            hash_transform(transform, h);
+            None
+        }
         Command::RenderShape { shape, transform } => {
             let mesh = as_mesh(shape);
             h.write_u64(mesh.stamp);

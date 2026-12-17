@@ -1269,6 +1269,10 @@ impl Context3D for WgpuContext3D {
             &mut self.front_buffer_depth_texture_view,
         );
 
+        // The front buffer now holds a new frame: partial redraw (`damage`) must see it as changed,
+        // or a Stage3D movie whose display list stands still is never drawn again.
+        crate::as_texture(&self.front_buffer_raw_texture_handle).touch();
+
         self.set_render_to_back_buffer();
         self.seen_clear_command = false;
         self.clear_color = None;
