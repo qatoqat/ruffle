@@ -66,6 +66,15 @@ pub struct ExternalNavigatorBackend<F: FutureSpawner<Error>, I: NavigatorInterfa
     interface: I,
 }
 
+/// A name resolver for every client made from now on (`set_dns_resolver`), in place of reqwest's.
+static DNS_RESOLVER: std::sync::OnceLock<std::sync::Arc<dyn reqwest::dns::Resolve>> = std::sync::OnceLock::new();
+
+/// Sets the name resolver of all clients made from now on, e.g. one that keeps only IPv4
+/// addresses. Once.
+pub fn set_dns_resolver(resolver: std::sync::Arc<dyn reqwest::dns::Resolve>) {
+    let _ = DNS_RESOLVER.set(resolver);
+}
+
 /// Certificate authorities to trust in place of the platform's own check, which on Android needs
 /// the app's Java side.
 #[cfg(feature = "rustls-tls")]
@@ -135,6 +144,10 @@ impl<F: FutureSpawner<Error>, I: NavigatorInterface> ExternalNavigatorBackend<F,
 
         #[cfg(feature = "rustls-tls")]
         let builder = with_tls_roots(builder);
+        let builder = match DNS_RESOLVER.get() {
+            Some(resolver) => builder.dns_resolver(resolver.clone()),
+            None => builder,
+        };
         let client = builder.build().ok().map(Rc::new);
 
         // Force replace the last segment with empty. //
